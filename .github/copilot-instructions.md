@@ -31,3 +31,5 @@ contexts) for this repository. For complete, tool-neutral instructions
 
 ## Full instruction set
 See [`../AGENTS.md`](../AGENTS.md).
+
+This service is part of **Veryathis**. Develop from `C:\Users\vshls\Veryathis\Market-Broker-Data-Cluster` and publish through `origin` to [the primary GitHub repository](https://github.com/vishalsgite/Market-Broker-Data-Cluster). Keep owner-local configuration and evidence out of Git.

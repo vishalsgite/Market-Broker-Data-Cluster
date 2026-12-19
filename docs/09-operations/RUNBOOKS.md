@@ -57,7 +57,7 @@ The F.3A isolated legacy repair reconciled all 32 missing identities on a copy, 
 
 Keep the preceding run and evidence in their existing namespace. Initialize the next qualification in a separate labelled Compose project with its own durable broker, PostgreSQL, Redis, Garage, Flink checkpoints and gateway spools. The Garage image is shell-less. Its readiness probe invokes /garage status directly. Initialize new named application log and spool mounts for the configured non-root application UID before starting the app.
 
-On the first deployment, wait for the instrument master and all selected canonical mappings. Verify the BSS callback registration, the BSS session state, the committed source pin and the single restricted gateway. The owner authenticates manually after both services pass pre-feed. [BSS migration and manual login](https://github.com/vishal-gite/broker-session-service/blob/main/docs/OPERATIONS.md)
+On the first deployment, wait for the instrument master and all selected canonical mappings. Verify the BSS callback registration, the BSS session state, the committed source pin and the single restricted gateway. The owner authenticates manually after both services pass pre-feed. [BSS migration and manual login](https://github.com/vishalsgite/broker-session-service/blob/main/docs/OPERATIONS.md)
 
 ## Kafka data directory verification
 
@@ -135,7 +135,7 @@ for the maintenance job details before enabling.
 
 ## Single live gateway and historical replicas
 
-Kite login, rotation and logout go through BSS. Use the protected S1 session status to check credential usability independently of WebSocket connectivity and database readiness. Gateway replacement still requires the exact S1 database fence. If a process also left a BSS socket allocation held, clear that claim through BSS after confirming the old process and transports are fenced. [BSS socket recovery](https://github.com/vishal-gite/broker-session-service/blob/main/docs/OPERATIONS.md#socket-recovery)
+Kite login, rotation and logout go through BSS. Use the protected S1 session status to check credential usability independently of WebSocket connectivity and database readiness. Gateway replacement still requires the exact S1 database fence. If a process also left a BSS socket allocation held, clear that claim through BSS after confirming the old process and transports are fenced. [BSS socket recovery](https://github.com/vishalsgite/broker-session-service/blob/main/docs/OPERATIONS.md#socket-recovery)
 
 After a terminal network error or close timeout the gateway stops using the affected transport and can open a replacement within its BSS allocation. If every granted slot is still charged, connectivity reports `SUSPENDED` pending peer confirmation or operator fencing. A late peer close lets the watchdog retry. Keep the old claim if closure is uncertain and the old process can still reach the broker. Check the current generation, fresh authorized subscriptions and the source coverage gap after recovery. [BSS consumer settings](CONFIGURATION_REFERENCE.md#broker-session-client)
 
@@ -151,7 +151,7 @@ The stop waits for the application without a forced-kill timeout. Confirm the ga
 
 ### NIFTY-first restricted gateway
 
-Use the [cross-service controlled NIFTY checklist](https://github.com/vishal-gite/market-analytics-service/blob/main/docs/09-operations/CONFIGURATION_REFERENCE.md#controlled-nifty-market-data-test) as the single session checklist. This runbook owns the MBDC-specific gateway, manual login and replacement steps.
+Use the [cross-service controlled NIFTY checklist](https://github.com/vishalsgite/Quantitative-Financial-Analytics-Engine/blob/main/docs/09-operations/CONFIGURATION_REFERENCE.md#controlled-nifty-market-data-test) as the single session checklist. This runbook owns the MBDC-specific gateway, manual login and replacement steps.
 
 Before starting the controlled gateway, apply the [single-underlying policy checklist](CONFIGURATION_REFERENCE.md#single-underlying-deployment) to effective configuration and the shared manifest. For a controlled test use the existing gateway artifact with the `nifty-first` Spring profile. Merge `docker-compose.nifty-first.yml` with the existing Compose file and set `MBDC_LIVE_SCOPE_MANIFEST_PATH` to the exact read-only file mounted by QFAE. Select NIFTY 50, NIFTY futures, NIFTY CE/PE and India VIX through the profile's existing adaptive policy. The planned cap is 48 instruments across two option expiries. The gateway requests FULL for the bounded pinned cohort. An ATM move does not replace membership. The gateway rejects a profile/manifest mismatch and independently configured live feeds before claiming ownership. Historical workers use their existing profile and role.
 
@@ -200,7 +200,7 @@ For rolling back or replacing a gateway:
 4. Verify the old process's BSS socket claim was released. If it remains after
    external fencing and proven socket closure, compare the exact BSS instance UUID
    and release it through the owner fence endpoint. This claim is separate from
-   the S1 database gateway UUID. [BSS socket recovery](https://github.com/vishal-gite/broker-session-service/blob/main/docs/OPERATIONS.md#socket-recovery)
+   the S1 database gateway UUID. [BSS socket recovery](https://github.com/vishalsgite/broker-session-service/blob/main/docs/OPERATIONS.md#socket-recovery)
 5. Start exactly one replacement gateway. Verify its new gateway UUID, configured
    BSS scope, and manifest before accepting socket and subscription continuity.
    Use the S1 service API bearer for `GET /api/v1/broker-session/kite/status`
@@ -212,7 +212,7 @@ For rolling back or replacing a gateway:
    URL privately in a browser. Kite returns to the registered BSS
    `GET /callback/v1/kite`. Reserve `POST /owner/v1/kite/revoke` for an
    intentional owner action on the shared generation. A gateway replacement
-   can reuse the existing usable generation. [BSS manual login](https://github.com/vishal-gite/broker-session-service/blob/main/docs/OPERATIONS.md#manual-login)
+   can reuse the existing usable generation. [BSS manual login](https://github.com/vishalsgite/broker-session-service/blob/main/docs/OPERATIONS.md#manual-login)
 
 Before the first V45 gateway rollout, stop and externally fence any predecessor
 build that lacks this guard. The same requirement applies when reverting to such

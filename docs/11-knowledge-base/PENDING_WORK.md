@@ -5,7 +5,7 @@
 - Verify derivative wire fields for the required analytics. The current tier policy can request `QUOTE` for extended options. Its implemented tradable packet has no wire exchange timestamp, OI or depth, which are expected by corresponding QFAE calculations. Measure the actual mix and approve targeted mode/coverage changes before qualifying those outputs.
 - Establish how moving MBDC membership matches the epoch-pinned QFAE reference cohort. A common digest verifies configured scope at startup. It does not assert that all pinned contracts are subscribed at a given cut. Verify omissions, ATM movements and expiry transitions with recorded coordinates.
 - Reproduce temporarily skipped subscriptions after a reconnect with cold spot context. Saved rows excluded from immediate replay can still be present in the ledger. Verify that a subsequent eligible selection re-enrolls them and receives ticks. A dispatched/active row alone cannot prove socket membership.
-- Preserve the [QFAE live eligibility and recovery gates](https://github.com/vishal-gite/market-analytics-service/blob/main/docs/11-roadmap/EXECUTION_TRACKER.md). Complete the controlled NIFTY test before considering BANKNIFTY activation, multi-host qualification or final consumer authority.
+- Preserve the [QFAE live eligibility and recovery gates](https://github.com/vishalsgite/Quantitative-Financial-Analytics-Engine/blob/main/docs/11-roadmap/EXECUTION_TRACKER.md). Complete the controlled NIFTY test before considering BANKNIFTY activation, multi-host qualification or final consumer authority.
 
 Work that is approved/scoped but not yet complete, distinct from
 [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) (confirmed defects) and
