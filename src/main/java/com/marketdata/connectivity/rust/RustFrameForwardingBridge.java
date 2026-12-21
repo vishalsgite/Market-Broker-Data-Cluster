@@ -83,6 +83,22 @@ public class RustFrameForwardingBridge implements AutoCloseable {
     /** A2: tracks whether the final drain-on-close completed within its bounded timeout. */
     private final AtomicBoolean shutdownDrainedCleanly = new AtomicBoolean(true);
 
+    private com.marketdata.rustsidecar.nativefeed.NativeRelay shadow;
+    private boolean versioned;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RustFrameForwardingBridge(Optional<RustSidecarLifecycleManager> lifecycleManager,
+                                     MarketDataIngestionService service, RawFrameDiskSpooler legacy,
+                                     Optional<com.marketdata.rustsidecar.nativefeed.NativeRelay> relay) {
+        this(lifecycleManager, service, legacy);
+        this.shadow = relay.orElse(null);
+        this.versioned = true;
+    }
+
+    public void captureDisconnect(byte[] bytes, String connection) {
+        if (shadow != null) tryForward(bytes, connection, "dhan");
+    }
+
     public RustFrameForwardingBridge(Optional<RustSidecarLifecycleManager> lifecycleManager,
                                       MarketDataIngestionService javaFallbackIngestionService,
                                       RawFrameDiskSpooler rawFrameSpooler) {
@@ -125,6 +141,20 @@ public class RustFrameForwardingBridge implements AutoCloseable {
      *         also never claim success when persistence failed).
      */
     public boolean tryForward(byte[] rawFrame, String connectionId, String provider) {
+        // Protocol 3 has no authority over live Java effects. A lost IPC reply can only replay shadow custody.
+        if (versioned && ("kite".equals(provider) || "dhan".equals(provider))) {
+            if (shadow == null || !acceptingFrames.get()) return false;
+            var receipt = java.time.Instant.now();
+            long monotonic = System.nanoTime();
+            var id = com.marketdata.observation.Delivery.accept();
+            boolean admitted = shadow.admit(rawFrame, connectionId, provider, id, receipt, monotonic);
+            if (!hasJavaDecoder(provider)) return admitted;
+            if (javaFallbackIngestionService instanceof ReceivedFrameSink sink) {
+                sink.handleCapturedFrame(rawFrame, connectionId, monotonic, receipt, id);
+                return true;
+            }
+            throw new IllegalStateException("Kite requires shared Java receipt capture");
+        }
         if (!acceptingFrames.get()) {
             // A2: shutdown already started -- never admit a new frame into a queue that
             // is being drained and torn down; route it straight to the same durable
@@ -240,6 +270,8 @@ public class RustFrameForwardingBridge implements AutoCloseable {
     /** Package-private for direct test invocation without waiting for a real event. */
     int replaySpooledFrames() {
         return rawFrameSpooler.replayPending((provider, connectionId, rawFrame) -> {
+            // Pre-v3 files have no stable capture or roster. Never retire them on a queue offer.
+            if (versioned && ("kite".equals(provider) || "dhan".equals(provider))) return false;
             if (!isSidecarHealthy()) {
                 return false; // still not ready -- leave spooled for the next attempt.
             }

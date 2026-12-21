@@ -136,3 +136,11 @@ A bounded admission window cannot prove historical uniqueness after process loss
 ### KI-76 Pre-acknowledgement durability and replay limits
 
 Identified publication reservations are bounded and volatile. A process loss before Kafka acknowledgement or publication of a synced spool file can leave unresolved work. A failed disk and Kafka attempt requires recovery of the exact input. Monitor critical refusal, spool and shutdown errors. Ambiguous sends may append twice. Require durable consumer reconciliation. Host failure, directory durability, cluster fencing and saturated storage need independent qualification. See the [custody contract](../verification/VYT-E2E-DHAN-02AB-R2/04-PUBLICATION-CUSTODY-CONTRACT.md).
+
+## DHAN-02C qualification update
+
+KI-70 and KI-71 above describe the legacy path. IPC v3 retains the signed word and separate timestamps in shadow. KI-75 and KI-76 remain open for live custody. [Evidence and limits](../verification/VYT-E2E-DHAN-02C/19-REMAINING-GAPS.md).
+
+### KI-77 Native shadow capacity and continuity
+
+The isolated sync-per-frame route accumulates deadline misses under load. A pinned mapping change can stop pending recovery. The new group lacks the live consumer?s topic-epoch and retention fences. Keep disabled pending paced backlog, handover and retention-loss qualification. Do not relax sync or acknowledgement checks.

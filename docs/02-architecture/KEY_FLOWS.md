@@ -112,3 +112,7 @@ sequenceDiagram
 See [`../09-operations/DEPLOYMENT_TOPOLOGY.md`](../09-operations/DEPLOYMENT_TOPOLOGY.md)
 for the full service/port/dependency diagram in table form (reflects the
 actual `docker-compose.yml` services).
+
+## Optional native shadow
+
+A complete message receives one Java capture. The optional [v3 path](../verification/VYT-E2E-DHAN-02C/04-NATIVE-DATA-FLOW.md) syncs it before IPC. Rust publishes per-packet evidence to a separate internal topic. Java reconciles it in V53 and projects approved components into V51. Kite continues through Java for live effects. Shadow recovery cannot feed candles, live Redis or subscribers.

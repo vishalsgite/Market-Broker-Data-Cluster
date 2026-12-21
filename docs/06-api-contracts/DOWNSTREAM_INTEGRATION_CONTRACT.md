@@ -427,3 +427,7 @@ Live normalized tick schema v1 gains optional payload.wireObservation. Existing 
 - fields.packetLength records actual bytes. fields.divisorPowerOfTen describes conversion of integer prices. dayOpen, dayHigh, dayLow and close are normalized decimals or absent. Use close as a provider reference only.
 - fields.indexChangeRaw and extensionRaw preserve signed 32-bit patterns without claiming units. exchangeSeconds and lastTradeSeconds distinguish a present zero word from an absent field. Use timestampSource for effective time. systemIngressTimestamp records application ingestion before asynchronous work.
 - The extension supplies neither exchange sequence nor subscription intent. Never infer venue time from receipt, cache freshness, Kafka time or publication. Replay of rows lacking V49 evidence marks source MISSING.
+
+## IPC v3 isolation
+
+The disabled [native evidence contract](../verification/VYT-E2E-DHAN-02C/09-IPC-PROTOCOL.md) requires its own Kafka topic and group. It carries raw integral words and partial observations. Never bind an existing downstream trade or quote reader to it. Existing topic names, event IDs and keys remain unchanged.

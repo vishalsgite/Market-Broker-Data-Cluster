@@ -16,6 +16,7 @@ import java.util.List;
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
 @JsonSubTypes({
+        @JsonSubTypes.Type(value = ControlMessage.Observe.class, name = "Observe"),
         @JsonSubTypes.Type(value = ControlMessage.Handshake.class, name = "Handshake"),
         @JsonSubTypes.Type(value = ControlMessage.MappingSnapshot.class, name = "MappingSnapshot"),
         @JsonSubTypes.Type(value = ControlMessage.MappingDelta.class, name = "MappingDelta"),
@@ -27,11 +28,14 @@ import java.util.List;
 public sealed interface ControlMessage {
 
     /**
-     * Must exactly match {@code rust::sidecar::protocol::PROTOCOL_VERSION}. Bumped to
-     * 2 for the Phase 2 correlation-ID protocol change — see that constant's Rust
-     * doc comment for the full list of wire changes gated behind this version.
+     * Must exactly match {@code rust::sidecar::protocol::PROTOCOL_VERSION}.
+     * Version 3 requires packet outcomes for Kite and Dhan.
      */
-    int PROTOCOL_VERSION = 2;
+    int PROTOCOL_VERSION = 3;
+
+    record Observe(@JsonProperty("request_id") String requestId,
+                   com.marketdata.rustsidecar.nativefeed.NativeWire.Capture capture,
+                   String payload) implements ControlMessage {}
 
     record Handshake(
             @JsonProperty("protocol_version") int protocolVersion,

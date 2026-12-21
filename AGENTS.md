@@ -79,3 +79,15 @@ Other AI tool instruction files in this repo
 ([`CLAUDE.md`](CLAUDE.md), [`.github/copilot-instructions.md`](.github/copilot-instructions.md))
 should be kept consistent with this file — update all three together when
 core instructions change, rather than letting them diverge.
+
+## Owner workflow for MBDC
+
+Develop and publish verified changes directly on `main` at `origin`. Fetch first, reconcile
+divergence and preserve owner edits. Use fast-forward-only updates for a clean local
+branch behind the remote. Stop on concurrent changes, protection or authentication
+failures. Never create a development branch or pull request, publish to the former
+development branch, rewrite history, force-push or bypass hooks. Keep credentials and
+local operational data out of Git. Inspect an explicit staging inventory, run the
+applicable isolated verification gates, document residual risks and publish sanitized
+review evidence under `docs/verification/`. Fetch again to verify the published commit.
+This workflow grants no deployment, broker or database authorization.

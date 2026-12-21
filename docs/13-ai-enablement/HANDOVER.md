@@ -15,3 +15,15 @@ Start with the [current release status](../01-overview/IMPLEMENTATION_STATUS.md)
 The 15 December live run verified pinned FULL delivery, normalized-tick persistence and same-gateway reconnection. Before repeating live qualification, use the [3L execution evidence](https://github.com/vishalsgite/Quantitative-Financial-Analytics-Engine/blob/main/docs/11-roadmap/EXECUTION_TRACKER.md#prompt-102b2b3l-live-qualification) and confirm the Kafka data path. Preserve the existing broker container and its observations. The confirmed candle correction gap blocks complete qualification.
 
 Prior implementation reports and datasets remain [archived](../archive/README.md). Live and historical ownership stay independent.
+
+## Owner workflow for MBDC
+
+Develop and publish verified changes directly on `main` at `origin`. Fetch first, reconcile
+divergence and preserve owner edits. Use fast-forward-only updates for a clean local
+branch behind the remote. Stop on concurrent changes, protection or authentication
+failures. Never create a development branch or pull request, publish to the former
+development branch, rewrite history, force-push or bypass hooks. Keep credentials and
+local operational data out of Git. Inspect an explicit staging inventory, run the
+applicable isolated verification gates, document residual risks and publish sanitized
+review evidence under `docs/verification/`. Fetch again to verify the published commit.
+This workflow grants no deployment, broker or database authorization.

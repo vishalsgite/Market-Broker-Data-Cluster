@@ -1,0 +1,83 @@
+package com.marketdata.rustsidecar.nativefeed;
+
+
+import com.marketdata.config.kafka.KafkaTopicProperties;
+import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
+import com.marketdata.observation.ObservationJournal;
+import com.marketdata.rustsidecar.config.RustSidecarProperties;
+import com.marketdata.rustsidecar.lifecycle.RustSidecarLifecycleManager;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.listener.*;
+
+import java.io.IOException;
+import java.time.Clock;
+import java.util.Map;
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name="marketdata.native-shadow.enabled", havingValue="true")
+public class NativeConfiguration {
+    @Bean NativeSettings nativeSettings(Environment environment, KafkaTopicProperties topics,
+                                        RustSidecarProperties rust) throws ReflectiveOperationException {
+        var settings = Binder.get(environment).bind("marketdata.native-shadow", NativeSettings.class).get();
+        if (!rust.enabled() || settings.topic().equals(rust.defaultTopic()))
+            throw new IllegalStateException("Requires an isolated native shadow topic");
+        for (var part : KafkaTopicProperties.class.getRecordComponents())
+            if (settings.topic().equals(part.getAccessor().invoke(topics)))
+                throw new IllegalStateException("Native topic overlaps an existing contract");
+        return settings;
+    }
+
+    @Bean NativeSpool nativeSpool(NativeSettings settings) throws IOException {
+        return new NativeSpool(settings);
+    }
+
+    @Bean NativeRelay nativeRelay(NativeSettings settings, NativeSpool spool, RustSidecarLifecycleManager manager,
+                                  LiveGatewayOwnership ownership, MeterRegistry metrics) {
+        return new NativeRelay(settings, spool, manager, ownership, metrics);
+    }
+
+    @Bean NativeInbox nativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings) {
+        return new NativeInbox(jdbc, journal, settings, Clock.systemUTC());
+    }
+
+    @Bean KafkaMessageListenerContainer<String,String> nativeListener(NativeSettings settings,
+            RustSidecarProperties rust, NativeInbox inbox, MeterRegistry metrics) {
+        var consumer = new DefaultKafkaConsumerFactory<String,String>(Map.of(
+                "bootstrap.servers", rust.kafkaBrokers(), "group.id", settings.group(),
+                "auto.offset.reset", "earliest", "isolation.level", "read_committed",
+                "enable.auto.commit", false, "allow.auto.create.topics", false),
+                new StringDeserializer(), new StringDeserializer());
+        var props = new ContainerProperties(settings.topic());
+        props.setAckMode(ContainerProperties.AckMode.RECORD);
+        props.setSyncCommits(true);
+        props.setMessageListener((MessageListener<String,String>) record -> {
+            try {
+                var result = inbox.accept(record);
+                metrics.counter("native.shadow.sql", "result", result.name()).increment();
+            } catch (RuntimeException failure) {
+                metrics.counter("native.shadow.sql", "result", "failed").increment();
+                throw new IllegalStateException("Native reconciliation failed at partition "
+                        + record.partition() + " offset " + record.offset());
+            }
+        });
+        var listener = new KafkaMessageListenerContainer<>(consumer, props);
+        listener.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+        return listener;
+    }
+
+    @Bean org.springframework.boot.actuate.health.HealthIndicator nativeConsumerHealth(
+            @org.springframework.beans.factory.annotation.Qualifier("nativeListener")
+            KafkaMessageListenerContainer<String,String> listener) {
+        return () -> (listener.isRunning() && listener.getAssignedPartitions() != null
+                && !listener.getAssignedPartitions().isEmpty() ? org.springframework.boot.actuate.health.Health.up()
+                : org.springframework.boot.actuate.health.Health.down()).build();
+    }
+}

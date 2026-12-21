@@ -9,19 +9,12 @@
 //! heartbeats carrying real cumulative pipeline counters; the foreground thread
 //! reads NDJSON control commands and responds synchronously.
 //!
-//! Degraded mode: the sidecar starts and accepts control connections even if Kafka
-//! is unreachable. A `ProcessRawFrames`/`GenerateSyntheticLoad` command only fails
-//! (reported in `BatchResult`, never silently) if the Kafka connect/publish step
-//! itself fails - the control channel and the process as a whole stay alive. This
-//! satisfies the mandate's requirement that Rust process/dependency failure must not
-//! silently kill Service 1.
-//!
-//! Production vs. test data paths (mandate Section 9.1): `ProcessRawFrames` is the
-//! only command that may run in production — it decodes real, provider-originated
-//! frame bytes forwarded verbatim by Java. `GenerateSyntheticLoad` synthesizes Kite
-//! LTP packets and exists solely for integration tests/load generators; production
-//! Java code must never send it.
+//! Observe is the only Kite/Dhan frame path. Each packet has a separate custody result.
+//! Legacy batch counters apply only to the other decoder and the synthetic test command.
+mod evidence;
 mod protocol;
+#[cfg(test)]
+mod legacy_controls;
 
 use data_plane::kafka_publisher::KafkaEventPublisher;
 use data_plane::mapping::{InMemoryInstrumentMapper, InstrumentMapper};
@@ -29,7 +22,7 @@ use data_plane::metrics::PipelineMetrics;
 use data_plane::pipeline::{Outcome, Pipeline};
 use protocol::{ControlMessage, SidecarMessage, PROTOCOL_VERSION};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Write, Read};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -287,7 +280,7 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
     eprintln!("sidecar: control connection accepted from {peer}");
 
     let writer = Arc::new(Mutex::new(stream.try_clone().expect("clone tcp stream")));
-    let reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream);
 
     // Background heartbeat thread: real cumulative counters, not synthetic.
     let hb_writer = Arc::clone(&writer);
@@ -319,26 +312,48 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
     });
 
     let mut handshaken = false;
-    for line in reader.lines() {
-        let line = match line {
-            Ok(l) => l,
-            Err(_) => break, // connection dropped
-        };
+    let mut route = evidence::Route::configured();
+    const MAX_LINE: u64 = 16 * 1024 * 1024;
+    loop {
+        let mut line = String::new();
+        match reader.by_ref().take(MAX_LINE).read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) if !line.ends_with('\n') => break,
+            Ok(_) => {}
+        }
         if line.trim().is_empty() {
             continue;
         }
         let parsed: Result<ControlMessage, _> = serde_json::from_str(&line);
         let msg = match parsed {
             Ok(m) => m,
-            Err(e) => {
-                let _ = send(&writer, &SidecarMessage::Error { request_id: None, message: format!("bad message: {e}") });
+            Err(_) => {
+                let _ = send(&writer, &SidecarMessage::Error { request_id: None, message: "Invalid IPC request".into() });
                 continue;
             }
         };
 
+        if !handshaken && !matches!(&msg, ControlMessage::Handshake { .. }) {
+            let _ = send(&writer, &SidecarMessage::HandshakeRejected { reason: "Handshake required".into() });
+            break;
+        }
         match msg {
-            ControlMessage::Handshake { protocol_version, client } => {
-                if protocol_version != PROTOCOL_VERSION {
+            ControlMessage::Observe { request_id, capture, payload } => {
+                if request_id.is_empty() || request_id.len()>128 {
+                    let _ = send(&writer, &SidecarMessage::Error { request_id: None, message: "Invalid request id".into() });
+                    continue;
+                }
+                let native_micros = wall_clock_epoch_micros();
+                let response = match route.observe(&capture, &payload, &state.mapper) {
+                    Ok(results) => SidecarMessage::Observed {
+                        request_id, results, native_micros, completed_micros: wall_clock_epoch_micros()
+                    },
+                    Err(reason) => SidecarMessage::Error { request_id: Some(request_id), message: reason.into() },
+                };
+                if send(&writer, &response).is_err() { break; }
+            }
+            ControlMessage::Handshake { protocol_version, client: _ } => {
+                if handshaken || protocol_version != PROTOCOL_VERSION {
                     let _ = send(
                         &writer,
                         &SidecarMessage::HandshakeRejected {
@@ -349,7 +364,7 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
                     );
                     break;
                 }
-                eprintln!("sidecar: handshake OK from client={client}");
+                eprintln!("sidecar: handshake OK");
                 handshaken = true;
                 let _ = send(
                     &writer,
@@ -402,8 +417,8 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
                 }
             }
             ControlMessage::ProcessRawFrames { request_id, provider, frames_base64, kafka_brokers, topic } => {
-                if !handshaken {
-                    let _ = send(&writer, &SidecarMessage::Error { request_id: Some(request_id), message: "ProcessRawFrames before Handshake".into() });
+                if matches!(provider.as_str(), "dhan" | "kite" | "") {
+                    let _ = send(&writer, &SidecarMessage::Error { request_id: Some(request_id), message: "Typed Observe required".into() });
                     continue;
                 }
                 // Captured as close as possible to the actual IPC receipt of the raw
@@ -482,6 +497,10 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
                 }
                 // TEST/BENCHMARK ONLY: frames are synthesized here, never in the
                 // ProcessRawFrames production branch above. See protocol.rs doc comment.
+                if count > 100_000 {
+                    let _ = send(&writer, &SidecarMessage::Overloaded { request_id, reason: "Synthetic limit".into() });
+                    continue;
+                }
                 let frames: Vec<Vec<u8>> = (0..count)
                     .map(|i| ltp_frame(256265, 100_000 + i as i32))
                     .collect();
@@ -542,6 +561,7 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
 
 fn main() {
     let bind_addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:7878".to_string());
+    assert!(bind_addr.parse::<std::net::SocketAddr>().is_ok_and(|x| x.ip().is_loopback()), "Loopback address required");
     let listener = TcpListener::bind(&bind_addr).unwrap_or_else(|e| {
         eprintln!("FATAL: could not bind sidecar control channel on {bind_addr}: {e}");
         std::process::exit(1);

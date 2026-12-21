@@ -218,3 +218,7 @@ Before the first V45 gateway rollout, stop and externally fence any predecessor
 build that lacks this guard. The same requirement applies when reverting to such
 a build, since it ignores the ownership table. Keep the additive table on
 rollback. This procedure trades automatic takeover for producer exclusion.
+
+## Offline native shadow incident
+
+On refusal, failed consumer health or quarantine, fence admissions and preserve pending files, Kafka coordinates and the original mapping. Use [the recovery procedure](../verification/VYT-E2E-DHAN-02C/11-SPOOL-AND-RECOVERY.md). Never replay shadow files into live sinks or skip a conflicting offset.

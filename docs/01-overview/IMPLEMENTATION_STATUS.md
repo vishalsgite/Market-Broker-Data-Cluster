@@ -221,3 +221,7 @@ This phase does not qualify live capacity or broker takeover.
 ## Delivery and candle review checkpoint
 
 The Java publication path distinguishes local admission from completion of Kafka or fallback custody. A retained unresolved ticket permits a publication-only retry. The live minute buffer now uses the ordered closing cumulative quantity for its successor. Bound quotes require captured venue and segment. See the [R2 verification ledger](../verification/VYT-E2E-DHAN-02AB-R2/01-EXECUTIVE-VERDICT.md) for limits and independent reproduction. This checkpoint does not authorize production activation.
+
+## DHAN-02C disabled checkpoint
+
+[Offline native evidence](../verification/VYT-E2E-DHAN-02C/01-EXECUTIVE-VERDICT.md) covers IPC v3, an independent shadow topic, process restart and transactional journal replay. Keep native shadow and live providers off. The current restricted deployment still prohibits this sidecar. Capacity, routing authority, retention, recovery and provider qualification remain open.

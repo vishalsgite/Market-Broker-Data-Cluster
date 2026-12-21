@@ -86,38 +86,29 @@ public class RustSidecarLifecycleManager {
         supervisorThread.start();
     }
 
-    /**
-     * D4 (Java/Rust schema-compatibility audit): this component only exists at all
-     * when {@code marketdata.rust-sidecar.enabled=true} ({@link RustSidecarEnabledCondition}),
-     * so this warning is only ever logged when an operator has explicitly opted in.
-     *
-     * <p>When enabled, {@code RustFrameForwardingBridge} forwards healthy-path Kite
-     * frames to this sidecar <em>instead of</em> the existing Java decode pipeline
-     * (no double-decoding, Phase 2 mandate). The sidecar publishes the resulting
-     * {@code CanonicalEvent} JSON to {@link RustSidecarProperties#defaultTopic()} — a
-     * topic that is intentionally separate from the Java-owned
-     * {@code kafka.topics.normalized-ticks} topic, so the two independently-shaped
-     * payloads never collide on the wire. However, as of this audit, nothing in this
-     * repository consumes {@code defaultTopic()}: candle aggregation, TimescaleDB
-     * persistence, the Redis quote cache, and every S2/S3 downstream consumer are all
-     * wired exclusively off the Java-native {@code marketdata.ticks.normalized}
-     * publish path. Frames forwarded to this sidecar therefore reach Kafka but are
-     * NOT candled, persisted, cached, or visible to any analytics/feature-engineering
-     * consumer until a consumer for {@code defaultTopic()} is built and wired — that
-     * consumer is not implemented here because no operational requirement for it has
-     * been demonstrated yet (the sidecar remains disabled by default and is not part
-     * of the live production path). This warning exists so enabling the flag is never
-     * a silent functional regression.</p>
-     */
+    private com.marketdata.rustsidecar.nativefeed.NativeSettings shadow;
+
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    public void configureShadow(com.marketdata.rustsidecar.nativefeed.NativeSettings settings) {
+        this.shadow = settings;
+    }
+
     private void logDownstreamConsumerGapWarning() {
-        log.warn("rust-sidecar: ENABLED. Forwarded frames will be decoded/validated/deduplicated by the Rust "
-                        + "sidecar and published as CanonicalEvent JSON to Kafka topic '{}', which is SEPARATE from "
-                        + "the Java-native 'marketdata.ticks.normalized' topic. No consumer for '{}' currently exists "
-                        + "in this service: candle aggregation, TimescaleDB persistence, the Redis quote cache, and "
-                        + "all S2/S3 downstream consumers are wired only off the Java-native publish path. Until a "
-                        + "consumer for '{}' is implemented, forwarded frames will NOT produce candles, will NOT be "
-                        + "persisted, and will NOT reach any downstream analytics/feature-engineering service.",
-                properties.defaultTopic(), properties.defaultTopic(), properties.defaultTopic());
+        log.warn("Native shadow enabled={} Separate evidence only. No native live authority.", shadow != null);
+    }
+
+    public SidecarMessage.Observed observe(com.marketdata.rustsidecar.nativefeed.NativeWire.Frame frame)
+            throws IOException, InterruptedException {
+        RustSidecarClient c = client.get();
+        if (c == null || !isReadyForProductionFrames()) throw new IOException("Sidecar not synchronized");
+        String id = RustSidecarClient.newRequestId();
+        var response = c.sendAndAwait(id, new ControlMessage.Observe(id,frame.capture(),frame.payload()),
+                properties.connectTimeout());
+        if (response instanceof SidecarMessage.Observed observed) return observed;
+        if (response instanceof SidecarMessage.Error error &&
+                java.util.Set.of("COUNT","TRUNCATED_HEADER","LENGTH","EMPTY","CAPACITY").contains(error.message()))
+            throw new com.marketdata.rustsidecar.nativefeed.NativeSpool.MalformedFrame();
+        throw new IOException("Sidecar refused native capture");
     }
 
     @PreDestroy
@@ -359,6 +350,13 @@ public class RustSidecarLifecycleManager {
         String binaryPath = resolveBinaryPath();
         log.info("rust-sidecar: launching {} with bind address {}", binaryPath, bindAddr);
         ProcessBuilder pb = new ProcessBuilder(binaryPath, bindAddr);
+        // Only the launching process chooses a Kafka destination for v3.
+        pb.environment().keySet().removeIf(k -> k.startsWith("MBDC_SHADOW_"));
+        if (shadow != null) {
+            pb.environment().put("MBDC_SHADOW_BROKERS", properties.kafkaBrokers());
+            pb.environment().put("MBDC_SHADOW_TOPIC", shadow.topic());
+            pb.environment().put("MBDC_SHADOW_ACK_MS", Integer.toString(shadow.ackMillis()));
+        }
         pb.redirectErrorStream(true);
         java.io.File logDir = new java.io.File("target/rust-sidecar-logs");
         logDir.mkdirs();
@@ -388,6 +386,8 @@ public class RustSidecarLifecycleManager {
             if (!(ack instanceof SidecarMessage.HandshakeAck handshakeAck)) {
                 throw new IOException("rust sidecar sent unexpected first message: " + ack);
             }
+            if (handshakeAck.protocolVersion() != ControlMessage.PROTOCOL_VERSION)
+                throw new IOException("Incompatible IPC version");
             log.info("rust-sidecar: handshake OK, pid={}, protocol_version={}", handshakeAck.pid(), handshakeAck.protocolVersion());
             restartAttempts.set(0);
             mappingSynced.set(false);

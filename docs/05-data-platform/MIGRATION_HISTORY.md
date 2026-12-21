@@ -160,3 +160,7 @@ typed_market_observations stores independently supplied adapter messages only. N
 ## V52 identified projection recovery
 
 Fence writers through V50 to V52. Before rollout verify registry, read view and physical tick schema. V52 examines identified physical projections, inserts missing evidence with its original delivery key and checks exact stored equality. Invalid coordinates or differing evidence abort the transaction. Preserve physical rows and original migration checksums. Plan a maintenance window for the scan and registry growth. On failure leave writers stopped, preserve evidence, compare keys and resolve the installation or source conflict before retry. A compatible application rollback leaves both stores in place.
+
+## V53 native packet evidence
+
+V53 adds a separate PostgreSQL table keyed by packet delivery ID with a unique first Kafka coordinate and nanosecond journal cutoff. It leaves V50?V52 and existing rows intact. [Custody and commit rules](../verification/VYT-E2E-DHAN-02C/10-CUSTODY-STATE-MACHINE.md).

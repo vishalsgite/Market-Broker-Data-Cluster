@@ -45,6 +45,17 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
 
     private void accept(byte[] payload, int offset, int length, String connectionId,
                         long ingressNanos, java.time.Instant receivedAt) {
+        accept(payload, offset, length, connectionId, ingressNanos, receivedAt, com.marketdata.observation.Delivery.accept());
+    }
+
+    @Override
+    public void handleCapturedFrame(byte[] payload, String connectionId, long ingressNanos, java.time.Instant receivedAt,
+                                    com.marketdata.observation.Delivery.Capture capture) {
+        accept(payload, 0, payload.length, connectionId, ingressNanos, receivedAt, capture);
+    }
+
+    private void accept(byte[] payload, int offset, int length, String connectionId, long ingressNanos,
+                        java.time.Instant receivedAt, com.marketdata.observation.Delivery.Capture capture) {
         if (!ownership.acceptsLiveWork()) {
             metrics.recordUnownedGatewayFrameRejected();
             return;
@@ -61,7 +72,7 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
                 length,
                 ingressNanos,
                 java.util.Objects.requireNonNull(receivedAt),
-                connectionId
+                connectionId, capture
         );
 
         // Enqueue into lock-free ring buffer

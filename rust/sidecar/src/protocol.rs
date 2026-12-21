@@ -1,27 +1,10 @@
 //! Wire protocol for the Java <-> Rust sidecar control channel.
 //!
-//! Transport: TCP loopback (127.0.0.1), chosen over Unix domain sockets / Windows
-//! named pipes because:
-//!   - The project must run identically on Windows dev machines (no UDS/named-pipe
-//!     parity needed in application code) and Linux containers in docker-compose.
-//!   - TCP loopback has negligible overhead for a low-frequency control channel
-//!     (handshake, heartbeats, batch commands, shutdown) - this is NOT the
-//!     per-tick hot path, which stays entirely inside the Rust process and goes
-//!     straight to Kafka (see data-plane::kafka_publisher). No per-tick RPC.
-//!   - It avoids a second platform-specific code path in Java (java.nio does not
-//!     have portable named-pipe support without extra native libraries).
-//!
-//! Framing: newline-delimited JSON (NDJSON). One message per line. This is a
-//! control-plane protocol, not a tick-data protocol, so JSON's overhead is
-//! irrelevant to end-to-end tick latency.
+//! IPC v3 uses bounded NDJSON over TCP loopback. Observe carries one complete frame
+//! and returns one result per packet. A successful socket write is not durable custody.
 use serde::{Deserialize, Serialize};
 
-/// Bumped to 2 for the Phase 2 correlation-ID protocol change (request_id added to
-/// ProcessRawFrames/GenerateSyntheticLoad/MappingSnapshot/MappingDelta/Ping and their
-/// responses, plus the new Overloaded response) — an old Java client speaking v1
-/// would send messages missing a required `request_id` field and must be rejected at
-/// handshake rather than failing unpredictably mid-stream.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Default provider for `ProcessRawFrames` messages that omit the field (pre-Phase-5
 /// Java clients). Kite was the only production provider before Phase 5, so this
@@ -34,6 +17,7 @@ fn default_provider() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ControlMessage {
+    Observe { request_id: String, capture: crate::evidence::Capture, payload: String },
     /// First message on a new connection. Rust replies with HandshakeAck or
     /// rejects the connection (version mismatch) and closes it.
     Handshake { protocol_version: u32, client: String },
@@ -133,6 +117,7 @@ pub struct MappingEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SidecarMessage {
+    Observed { request_id: String, results: Vec<serde_json::Value>, native_micros: i64, completed_micros: i64 },
     HandshakeAck { protocol_version: u32, pid: u32, server: String },
     HandshakeRejected { reason: String },
     /// Full snapshot applied successfully; the sidecar's mapper is now at

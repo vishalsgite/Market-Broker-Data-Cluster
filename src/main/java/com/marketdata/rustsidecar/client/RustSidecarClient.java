@@ -119,10 +119,20 @@ public final class RustSidecarClient implements AutoCloseable {
         return UUID.randomUUID().toString();
     }
 
+    private static String boundedLine(BufferedReader reader) throws IOException {
+        StringBuilder line = new StringBuilder();
+        for (int ch; (ch = reader.read()) != -1;) {
+            if (ch == '\n') return line.toString();
+            if (line.length() >= 16 * 1024 * 1024) throw new IOException("Excessive IPC response");
+            line.append((char) ch);
+        }
+        return null;
+    }
+
     private void readLoop(BufferedReader reader) {
         try {
             String line;
-            while (!closed.get() && (line = reader.readLine()) != null) {
+            while (!closed.get() && (line = boundedLine(reader)) != null) {
                 if (line.isBlank()) {
                     continue;
                 }
@@ -130,7 +140,7 @@ public final class RustSidecarClient implements AutoCloseable {
                     SidecarMessage msg = mapper.readValue(line, SidecarMessage.class);
                     dispatch(msg);
                 } catch (Exception parseError) {
-                    log.warn("rust-sidecar: failed to parse message line '{}': {}", line, parseError.toString());
+                    log.warn("Rejected malformed sidecar response ({})", parseError.getClass().getSimpleName());
                 }
             }
         } catch (IOException e) {
@@ -184,6 +194,7 @@ public final class RustSidecarClient implements AutoCloseable {
 
     public synchronized void send(ControlMessage message) throws IOException {
         byte[] line = (mapper.valueToTree(message).toString() + "\n").getBytes(StandardCharsets.UTF_8);
+        if (line.length > 16 * 1024 * 1024) throw new IOException("Excessive IPC request");
         out.write(line);
         out.flush();
     }
@@ -230,7 +241,7 @@ public final class RustSidecarClient implements AutoCloseable {
         }
         try {
             send(message);
-        } catch (IOException sendFailure) {
+        } catch (IOException | RuntimeException sendFailure) {
             pending.remove(requestId);
             throw sendFailure;
         }

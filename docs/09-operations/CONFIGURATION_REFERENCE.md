@@ -114,3 +114,7 @@ Environment variables set by `docker-compose.yml` override
 Never hardcode a secret value in `application.yml` or any committed file —
 secrets must only ever be supplied via `.env` (untracked) or a secret
 manager in production.
+
+## Experimental native shadow
+
+Leave `marketdata.native-shadow.enabled` absent. Enabling requires an isolated roster, directory, topic and explicit limits listed in [the offline configuration contract](../verification/VYT-E2E-DHAN-02C/22-CONFIGURATION-AND-ACTIVATION-DEPENDENCIES.md). The restricted and historical role fences still apply.

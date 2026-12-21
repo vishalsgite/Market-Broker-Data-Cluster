@@ -137,6 +137,8 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             int reason = DhanFeedDisconnect.parseReasonCode(completePayload).orElse(-1);
             log.error("Dhan Feed Disconnect received on [{}]: reason {} ({})", connection.getConnectionId(),
                     reason, DhanFeedDisconnect.describe(reason));
+            if (rustForwardingBridge != null)
+                rustForwardingBridge.captureDisconnect(completePayload, connection.getConnectionId().value());
             feedDisconnectHandler.accept(reason);
             return;
         }
