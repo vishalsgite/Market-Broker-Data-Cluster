@@ -1,0 +1,9 @@
+# Sealed segments
+
+Use the existing Java custody directory, lock and checksum envelope. The prior implementation forced and renamed one file per frame. R2 groups adjacent waiting admissions into one immutable segment. This amortizes filesystem work without an in-place mutable tail, compaction process, separate checkpoint database or new dependencies.
+
+A one-member segment remains a v3 frame. A multi-member segment uses .group.ready and a version 1 JSON object with frames sorted by original generation string and frame number. Multi-record and legacy files share a four-byte big-endian body length, 64 ASCII SHA-256 hex characters and UTF-8 body. The earliest member supplies the filename. Every member retains the complete R1 capture, financial digest, topic and provider bytes. Packet keys are derived deterministically under the same roster. Limits cap records, bytes, group envelope and queue before admission. The in-memory ownership index maps each pending coordinate to exactly one file. Index reconstruction streams one file at a time. It does not retain the entire backlog in memory.
+
+No migration of existing files is required. Never let two releases own a directory at once. A smaller segment budget refuses incompatible pending groups. Reopen with matching original limits and roster. Missing R1 authority stays withheld. Unbound legacy evidence is operator work. Retain .writing and .bad for investigation. Never discard pending evidence to unlock capacity.
+
+Each confirmed segment can be retired by deleting one complete file. If retirement stops halfway through a batch, retained files replay against SQL identity and evidence. No mid-segment checkpoint or compaction state exists to tear. Crash tests cover process restart on this filesystem. Power loss, parent directory sync, storage firmware and replicated disk durability remain outside qualification.

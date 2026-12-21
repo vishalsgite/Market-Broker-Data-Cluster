@@ -1,0 +1,5 @@
+Path,Frames,Service p50 us,Service p95 us,Service p99 us,Service max us,CPU ns per frame,Allocated B per frame,File bytes,Flush count
+frame1,1024,43,161,477,1849,61035,3172,0,0
+force1,1024,4389,8983,10763,24678,4364013,9731,613121,1024
+frame8,1024,6,12,27,585,15258,3072,0,0
+force8,1024,3689,5440,7878,32008,442504,4324,556289,128

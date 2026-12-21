@@ -1,0 +1,26 @@
+Case,Evidence,Verdict,Boundary
+Empty and singleton,NativeContractTest,VERIFIED,Compatible bound v3
+Multi record,SegmentReviewTest,VERIFIED,Ordered group read and retirement
+Partial header or payload,tornGroupNeverHidesTheNextSegment,VERIFIED,Retained damaged bytes and usable successor
+Bad checksum and length,tornGroupNeverHidesTheNextSegment,VERIFIED,Changed length and payload
+Abandoned writing file,forcedWriteFailureAndAbandonedTemporaryDoNotSignalCustody,VERIFIED,Exclusive create fails
+Before force,StorageFault,PARTIALLY VERIFIED,Injected write exception. No actual kill during OS force
+After force and rename,BacklogProbe,VERIFIED,Child process halt and restart
+Before admission response,NativeGroupWriter,PARTIALLY VERIFIED,Waiters complete after seal by source inspection
+After append before retirement,fullGroupReplyLostBeforeRetirementAcrossBothRestarts,VERIFIED,Kill then withhold one result. Three recovered
+Partial receipt,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,No premature removal
+Out of order,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,No premature removal
+Unknown acknowledgement,missingConfirmationHoldsWholeGroupAndConcurrentReplayHasOneWinner,VERIFIED,Simulated status
+Corrupt checkpoint and compaction,NativeSpool,DEFERRED WITH EXPLICIT DEPENDENCY,No mutable checkpoint or compaction path
+Concurrent writer and restart,boundedFlushConcurrentWaitersAndRepeatedRestart,VERIFIED,File lock and two restarts
+Concurrent replay,missingConfirmationHoldsWholeGroupAndConcurrentReplayHasOneWinner,VERIFIED,Own one replay critical section
+Capacity,writerQueueDeniesExcessBeforeDurability,VERIFIED,No false success
+Permissions,FileChannel,PARTIALLY VERIFIED,Create failure observed. OS ACL changes untested
+Roster drift,changedInterpretationCannotReplayRecoveredGroup,VERIFIED,Withheld with both pending
+Populated unbound v3,StorageFault,VERIFIED,No automatic migration
+Populated bound v3,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,Read coexistence
+Broker unavailable,BacklogProbe,VERIFIED,Loopback refusal before submission
+SQL blocked,BacklogProbe,VERIFIED,Verify offset zero while SQL blocked
+SQL rewrite,batchConflictOrInvalidMiddleRollsBackWholePoll,VERIFIED,Both JDBC settings
+Distributed ownership,R1 report 15,DEFERRED WITH EXPLICIT DEPENDENCY,Needs an external lease and topic continuity
+Hardware interruption,R1 report 15,DEFERRED WITH EXPLICIT DEPENDENCY,Device power loss not qualified

@@ -1,0 +1,21 @@
+ID,Case,R2 exercise,Verdict,Test boundary
+A,Normal,NativeContractTest and OpenLoop,VERIFIED,"Isolated Kafka, PostgreSQL and true sidecar"
+B,Offline before ingress,ContextProbe,PARTIALLY VERIFIED,Admission before mapping. No full supervisor boot outage
+C,Death after admission,BacklogProbe,VERIFIED,Halt 19 after eight seals
+D,Death mid batch,SegmentReviewTest,PARTIALLY VERIFIED,Partial receipt withheld. No kill between broker partition requests
+E,After append,fullGroupReplyLostBeforeRetirementAcrossBothRestarts,VERIFIED,Kill after confirmation. Inject incomplete reply at custody boundary
+F,Kafka unavailable,BacklogProbe,VERIFIED,Unavailable producer retained all 64 frames
+G,Unknown acknowledgement,missingConfirmationHoldsWholeGroupAndConcurrentReplayHasOneWinner,PARTIALLY VERIFIED,Status injection. No response wire drop
+H,Rust spool,legacy_controls,DEFERRED WITH EXPLICIT DEPENDENCY,Legacy corrupt record handling still requires supervised recovery
+I,Java spool,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,Populated bound v3 coexists with grouped segments
+J,Restart both,CrashProbe and BacklogProbe,VERIFIED,Process exit then recovery
+K,Concurrent recovery,SegmentReviewTest,VERIFIED,Exclusive directory owner and serialized replay
+L,Disk exhaustion,StorageFault,PARTIALLY VERIFIED,Simulated ENOSPC without exhausting real disk
+M,Poison,tornGroupNeverHidesTheNextSegment,VERIFIED,Damaged group remains in quarantine
+N,Capacity,writerQueueDeniesExcessBeforeDurability,VERIFIED,Refusal at bounded writer queue
+O,Shutdown,boundedFlushConcurrentWaitersAndRepeatedRestart,PARTIALLY VERIFIED,Pending data across close. Blocked force remains unqualified
+P,SQL failure,batchConflictOrInvalidMiddleRollsBackWholePoll,VERIFIED,Both driver modes plus SQL blocking in BacklogProbe
+Q,Redis,RestartGate,PARTIALLY VERIFIED,Live store distinct from disabled shadow
+R,Mapping change,changedInterpretationCannotReplayRecoveredGroup,PARTIALLY VERIFIED,Withheld under changed venue. No automatic roster handoff
+S,Session crossover,ReviewStateTest,PARTIALLY VERIFIED,Scope isolation. No cross-session load qualification
+T,Point in time,ReductionProbe,VERIFIED,T1-T7 before and at cutoffs

@@ -1,0 +1,7 @@
+Repository,Branch,Local,Remote,Upstream,Base,Cached before fetch,Ahead,Behind,Worktrees,Staged,Modified,Untracked,Local branches before,Remote branches before,Local after,Remote after
+broker-session-service,main,0e650e4fbe1fa72a6f28433f3ee3e44f31c89f40,0e650e4fbe1fa72a6f28433f3ee3e44f31c89f40,origin/main,0e650e4fbe1fa72a6f28433f3ee3e44f31c89f40,0e650e4fbe1fa72a6f28433f3ee3e44f31c89f40,0,0,2,0,0,0,1,1,1,1
+feature-engineering,main,9a1c90cee241f92a82e0e03fce9583ee37050ecd,9a1c90cee241f92a82e0e03fce9583ee37050ecd,origin/main,9a1c90cee241f92a82e0e03fce9583ee37050ecd,9a1c90cee241f92a82e0e03fce9583ee37050ecd,0,0,2,0,0,0,1,1,1,1
+global-market-intelligence-engine,main,ef9d56e7c8077eb0b8c906c9539cf8ec5ccd2365,ef9d56e7c8077eb0b8c906c9539cf8ec5ccd2365,origin/main,ef9d56e7c8077eb0b8c906c9539cf8ec5ccd2365,ef9d56e7c8077eb0b8c906c9539cf8ec5ccd2365,0,0,2,0,0,0,1,1,1,1
+Market-Broker-Data-Cluster,main,41bb441f45aba7b41259bc1c1fc4abf58f7c31a2,41bb441f45aba7b41259bc1c1fc4abf58f7c31a2,origin/main,41bb441f45aba7b41259bc1c1fc4abf58f7c31a2,41bb441f45aba7b41259bc1c1fc4abf58f7c31a2,0,0,5,0,0,0,2,2,1,1
+nifty50-sentinel,main,525390de12d909c1f88e024b095fd174f7618986,525390de12d909c1f88e024b095fd174f7618986,origin/main,525390de12d909c1f88e024b095fd174f7618986,525390de12d909c1f88e024b095fd174f7618986,0,0,2,0,0,0,1,1,1,1
+Quantitative-Financial-Analytics-Engine,main,7031f001a1f75923cbd139f1b599b1cdd34fff54,7031f001a1f75923cbd139f1b599b1cdd34fff54,origin/main,7031f001a1f75923cbd139f1b599b1cdd34fff54,7031f001a1f75923cbd139f1b599b1cdd34fff54,0,0,2,0,0,0,1,1,1,1

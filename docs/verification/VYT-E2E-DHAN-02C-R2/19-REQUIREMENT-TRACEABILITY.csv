@@ -1,0 +1,32 @@
+ID,Requirement,Disposition,Source or gate
+G04,Separate economic and knowledge clocks,Open,02C report 18
+G16,Preserve acquired fields,Open,02C report 18
+G24,Vintage and archive identity,Open,02C report 18
+G25,Observe without price,Open,02C report 18
+KI-69,Mapping convergence,Open,02C report 18
+KI-70,Signed index word,Open,02C report 18
+KI-71,Native delivery,Open,02C report 18
+KI-72,Legacy identity,Open,02C report 18
+KI-73,Retention and ownership,Open,02C report 18
+KI-74,Consumer adoption,Open,02C report 18
+KI-75,Bounded admission,Open,02C report 18
+KI-76,Pre-ack durability,Open,02C report 18
+KI-77,Shadow throughput,Open,02C report 18
+D04,Independent OI and references,Open,02C report 18
+D05,Clock authority,Open,02C report 18
+D06,Economic mutations,Open,02C report 18
+D07,Partial data,Open,02C report 18
+D20,Checked domains,Open,02C report 18
+D22,Typed contract,Open,02C report 18
+D24,Day close,Open,02C report 18
+R1-01,Socket isolation,Retained,AuthorityReviewTest and report 04
+R1-02,Control validation,Retained,AuthorityReviewTest and report 05
+R1-03,Immutable binding,Retained,AuthorityReviewTest and report 06
+R1-04,Semantic receipt,Retained,AuthorityReviewTest and report 07
+R1-05,Diagnostic privacy,Retained,AuthorityReviewTest and report 08
+R2-01,Single main and exact branch deletion,VERIFIED,git.csv and reports 02 and 03
+R2-02,Durable group writer,PARTIALLY VERIFIED,NativeGroupWriter and SegmentReviewTest
+R2-03,IPC and partition confirmations,PARTIALLY VERIFIED,sidecar evidence.rs and NativeContractTest
+R2-04,Atomic SQL and offsets,VERIFIED,NativeInbox and BacklogProbe within tested single partition
+R2-05,Bounded backpressure,PARTIALLY VERIFIED,NativeRelay and reports 10 and 11
+KI-77-R2,Stable planning rate,FAILED,14-END-TO-END-CAPACITY.csv
