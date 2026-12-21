@@ -37,7 +37,8 @@ public class MemoryBoundedTickDeduplicator implements TickDeduplicator {
     }
 
     public static boolean sameDelivery(NormalizedTick previous, NormalizedTick tick) {
-        return previous.systemIngressTimestamp().equals(tick.systemIngressTimestamp())
+        return previous.instrumentToken() == tick.instrumentToken()
+                && previous.systemIngressTimestamp().equals(tick.systemIngressTimestamp())
                 && Objects.equals(previous.wireObservation(), tick.wireObservation()) && sameBusiness(previous, tick);
     }
 

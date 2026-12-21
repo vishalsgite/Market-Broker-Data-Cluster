@@ -23,6 +23,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
+import com.marketdata.publishing.service.TickCustody;
+import com.marketdata.publishing.service.TickCustody.Outcome;
+import java.util.concurrent.CompletionStage;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -107,36 +110,56 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
 
         NormalizedTick tick = enrichedEvent.tick();
 
-        // 3. Validate Normalized Tick through Quality Gate
-        Instrument resolvedInstrument = enrichedEvent.context().instrument();
-        QualityCheckResult qualityResult = instrumentResolver.withCurrentInstrument(tick.instrumentToken(),
-                current -> qualityValidator.validate(tick, PIPELINE_SOURCE_KITE_WS,
-                        Objects.equals(resolvedInstrument, current.orElse(null)) ? resolvedInstrument : null));
+        TickCustody.Ticket ticket = null;
+        if (tick.wireObservation() != null && tick.wireObservation().delivery() != null) {
+            try {
+                ticket = publishingService.reserveIdentified(tick, traceId).orElse(null);
+            } catch (RuntimeException rejected) {
+                log.error("Tick reservation refused delivery={} type={}", tick.wireObservation().delivery().key(),
+                        rejected.getClass().getSimpleName());
+                return NormalizationResult.failure("Custody admission refused", System.nanoTime() - startNanos);
+            }
+            // Recovery reuses the validated envelope. It cannot repeat local market effects.
+            if (ticket != null && ticket.retry()) return result(enrichedEvent, startNanos, ticket.send());
+        }
 
+        Instrument resolvedInstrument = enrichedEvent.context().instrument();
+        QualityCheckResult qualityResult;
+        try {
+            qualityResult = instrumentResolver.withCurrentInstrument(tick.instrumentToken(),
+                    current -> qualityValidator.validate(tick, PIPELINE_SOURCE_KITE_WS,
+                            Objects.equals(resolvedInstrument, current.orElse(null)) ? resolvedInstrument : null));
+        } catch (RuntimeException failure) {
+            if (ticket != null) ticket.cancelAdmission();
+            throw failure;
+        }
         if (!qualityResult.isValid() || qualityResult.isQuarantined()) {
-            // Tick was rejected and routed to Kafka DLQ by MarketDataQualityValidator
+            if (ticket != null) ticket.cancelAdmission();
             return NormalizationResult.failure("Quarantined by quality validator", System.nanoTime() - startNanos);
         }
 
-        // Keep ATM selection current before downstream publication or persistence can fail.
+        // Send outside the resolver/validation lock, before any optional local effect can throw.
+        var custody = ticket == null ? null : ticket.send();
+        if (custody != null) custody.thenAccept(outcome -> {
+            if (outcome == Outcome.ACKNOWLEDGED) recordLatency(rawPacket);
+        });
         atmOptionStrategy.updateSpotPriceFromTick(tick, resolvedInstrument);
-
-        // 4. Route Validated Tick to In-Memory 1-Minute Candle Aggregator
         candleAggregator.processTick(tick);
-
-        // 5. Publish Validated Tick to Kafka Topic (marketdata.ticks.normalized)
-        publishingService.publishNormalizedTick(tick, traceId)
-                .whenComplete((receipt, ex) -> {
-                    if (ex == null && rawPacket.ingressNanos() > 0) {
-                        long totalE2eNanos = System.nanoTime() - rawPacket.ingressNanos();
-                        metricsFacade.recordE2eLatency(totalE2eNanos);
-                    }
-                });
-
-        // 6. Emit EnrichedNormalizedEvent for local Redis Quote Cache / Persistence Buffer
+        if (ticket == null) {
+            publishingService.publishNormalizedTick(tick, traceId).thenAccept(receipt -> recordLatency(rawPacket));
+        }
         eventPublisher.publishEvent(enrichedEvent);
+        return custody == null ? NormalizationResult.success(enrichedEvent, System.nanoTime() - startNanos)
+                : result(enrichedEvent, startNanos, custody);
+    }
 
-        long totalDurationNanos = System.nanoTime() - startNanos;
-        return NormalizationResult.success(enrichedEvent, totalDurationNanos);
+    private void recordLatency(RawQuotePacket raw) {
+        if (raw.ingressNanos() > 0) metricsFacade.recordE2eLatency(System.nanoTime() - raw.ingressNanos());
+    }
+
+    private NormalizationResult result(EnrichedNormalizedEvent event, long started, CompletionStage<Outcome> custody) {
+        boolean failed = custody.toCompletableFuture().getNow(null) == Outcome.UNRESOLVED;
+        return new NormalizationResult(!failed, event, failed ? "Unresolved tick custody" : null,
+                System.nanoTime() - started, custody);
     }
 }

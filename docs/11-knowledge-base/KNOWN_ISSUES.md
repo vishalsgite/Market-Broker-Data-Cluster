@@ -132,3 +132,7 @@ The internal adapter and bounded state require one explicitly bound owner per pr
 ### KI-75 Delivery review limits
 
 A bounded admission window cannot prove historical uniqueness after process loss. Reconcile from durable Kafka and SQL before switching owners. Delayed positions outside the retained window require explicit investigation. An unresolved mapping cannot migrate across masters by receipt order. Only verified routing context qualifies a cache read. Redis cold recovery assumes a surviving marker and evidence pair. Do not mix writers across deployments or rely on an expired key as a generation fence. Multi-instance handover, journal producer availability, catalog convergence and production retention sizing remain open.
+
+### KI-76 Pre-acknowledgement durability and replay limits
+
+Identified publication reservations are bounded and volatile. A process loss before Kafka acknowledgement or publication of a synced spool file can leave unresolved work. A failed disk and Kafka attempt requires recovery of the exact input. Monitor critical refusal, spool and shutdown errors. Ambiguous sends may append twice. Require durable consumer reconciliation. Host failure, directory durability, cluster fencing and saturated storage need independent qualification. See the [custody contract](../verification/VYT-E2E-DHAN-02AB-R2/04-PUBLICATION-CUSTODY-CONTRACT.md).

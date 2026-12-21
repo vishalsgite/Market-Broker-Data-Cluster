@@ -1,6 +1,10 @@
 package com.marketdata.candle.builder;
 
 import com.marketdata.observation.DeliveryWindow;
+import com.marketdata.common.models.NormalizedTick;
+import java.util.NavigableMap;
+import java.util.TreeMap;
+import java.util.UUID;
 
 import com.marketdata.candle.model.CandleBar;
 import com.marketdata.candle.model.CandleKey;
@@ -11,7 +15,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.Comparator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,66 +30,114 @@ public class RollingCandleBuffer {
     // Latest finalized closed candle per instrument token
     private final Map<Long, CandleBar> lastFinalizedCandles = new ConcurrentHashMap<>(4096);
 
-    private record ObservedVolume(Instant eventAt, Instant ingressAt, long amount) {
-        boolean isBefore(Instant event, Instant ingress) {
-            int marketOrder = eventAt.compareTo(event);
-            return marketOrder < 0 || (marketOrder == 0 && !ingressAt.isAfter(ingress));
-        }
-
-        LocalDate tradingDate() {
-            return eventAt.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
+    private record Owner(LocalDate day, String provider, UUID generation, UUID master) {
+        static Owner of(Instant start, NormalizedTick tick) {
+            var wire = tick == null ? null : tick.wireObservation();
+            var delivery = wire == null ? null : wire.delivery();
+            return new Owner(start.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(),
+                    delivery == null ? null : delivery.provider(), delivery == null ? null : delivery.generation(),
+                    wire == null ? null : wire.masterVersion());
         }
     }
 
-    private final Map<Long, ObservedVolume> latestVolume = new ConcurrentHashMap<>(4096);
+    private record SeriesKey(long token, TimeFrame frame) {}
+    private record Open(Owner owner, MutableCandleBucket bucket) {}
+    private static final class Series {
+        final NavigableMap<Instant, Open> open = new TreeMap<>();
+        Instant closedThrough;
+        Owner previous;
+        long closingVolume = -1;
+    }
 
-    public MutableCandleBucket getOrCreateBucket(
-            long token,
-            Instant bucketStart,
-            Instant bucketEnd,
-            TimeFrame timeFrame
-    ) {
-        CandleKey key = new CandleKey(token, bucketStart, timeFrame);
-        return activeBuckets.computeIfAbsent(key, k -> {
-            MutableCandleBucket newBucket = new MutableCandleBucket(token, bucketStart, bucketEnd, timeFrame, deliveryWindow);
-            LocalDate bucketTradingDate = bucketStart.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
-            ObservedVolume previous = latestVolume.get(token);
-            if (previous != null && bucketTradingDate.equals(previous.tradingDate())
-                    && previous.eventAt().isBefore(bucketStart)) {
-                newBucket.seedBaselineVolume(previous.amount());
+    private final Map<SeriesKey, Series> series = new ConcurrentHashMap<>();
+
+    private Series series(CandleKey key) {
+        return series.computeIfAbsent(new SeriesKey(key.instrumentToken(), key.timeFrame()), ignored -> new Series());
+    }
+
+    public MutableCandleBucket getOrCreateBucket(long token, Instant start, Instant end, TimeFrame frame) {
+        var key = new CandleKey(token, start, frame);
+        Series history = series(key);
+        synchronized (history) {
+            return open(history, key, end, Owner.of(start, null));
+        }
+    }
+
+    private MutableCandleBucket open(Series history, CandleKey key, Instant end, Owner owner) {
+        Instant start = key.bucketStartTime();
+        var current = history.open.get(start);
+        if (current != null) {
+            if (!current.owner.equals(owner)) throw new IllegalStateException("Conflicting candle owner");
+            return current.bucket;
+        }
+        var bucket = new MutableCandleBucket(key.instrumentToken(), start, end, key.timeFrame(), deliveryWindow);
+        var prior = history.open.lowerEntry(start);
+        if (prior != null && owner.equals(prior.getValue().owner)) {
+            bucket.seedBaselineVolume(prior.getValue().bucket.getLastDayVolume());
+        } else if (prior == null && owner.equals(history.previous)) {
+            bucket.seedBaselineVolume(history.closingVolume);
+        }
+        history.open.put(start, new Open(owner, bucket));
+        activeBuckets.put(key, bucket);
+        return bucket;
+    }
+
+    /** Returns false only for a closed or unopenable late bucket. Never calls external handlers under lock. */
+    public boolean recordTick(CandleKey key, Instant end, Instant floor, Instant eventTime, NormalizedTick tick) {
+        Series history = series(key);
+        synchronized (history) {
+            var start = key.bucketStartTime();
+            if (history.closedThrough != null && !start.isAfter(history.closedThrough)) return false;
+            if (start.isBefore(floor) && !history.open.containsKey(start)) return false;
+            var owner = Owner.of(start, tick);
+            var bucket = open(history, key, end, owner);
+            if (!bucket.tryUpdateWithTick(tick.lastPrice(), tick.totalVolume(), tick.openInterest(),
+                    eventTime, tick.systemIngressTimestamp(),
+                    tick.wireObservation() == null ? null : tick.wireObservation().delivery()))
+                return !bucket.isClosed();
+
+            // The bucket owns the complete event/receipt/delivery order. Never use
+            // the latest callback argument as a proxy for its ordered close.
+            if (tick.totalVolume() != null && tick.totalVolume() >= 0 && start.isBefore(history.open.lastKey())) {
+                long close = bucket.getLastDayVolume();
+                for (var following : history.open.tailMap(start, false).values()) {
+                    if (!owner.equals(following.owner)) break;
+                    following.bucket.replaceBaselineVolume(close);
+                    if (following.bucket.hasObservedVolume()) break;
+                }
             }
-            return newBucket;
-        });
-    }
-
-    public void recordObservedCumulativeVolume(
-            CandleKey key, Instant eventAt, Instant ingressAt, Long cumulativeDayVolume) {
-        if (cumulativeDayVolume == null || cumulativeDayVolume < 0) return;
-        ObservedVolume current = new ObservedVolume(eventAt, ingressAt, cumulativeDayVolume);
-        ObservedVolume latest = latestVolume.compute(key.instrumentToken(),
-                (token, previous) -> previous == null || previous.isBefore(eventAt, ingressAt) ? current : previous);
-        if (current == latest || !current.tradingDate().equals(latest.tradingDate())) return;
-
-        // A prior-minute update can arrive while its successor is still open.
-        // Carry the last event-ordered cumulative reading into that successor.
-        MutableCandleBucket preceding = activeBuckets.get(key);
-        if (preceding == null) return;
-        activeBuckets.entrySet().stream()
-                .filter(entry -> entry.getKey().instrumentToken() == key.instrumentToken()
-                        && entry.getKey().timeFrame() == key.timeFrame()
-                        && entry.getKey().bucketStartTime().isAfter(key.bucketStartTime())
-                        && entry.getKey().bucketStartTime().atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate()
-                                .equals(current.tradingDate()))
-                .min(Comparator.comparing(entry -> entry.getKey().bucketStartTime()))
-                .ifPresent(entry -> entry.getValue().replaceBaselineVolume(preceding.getLastDayVolume()));
+            return true;
+        }
     }
 
     public Optional<MutableCandleBucket> getBucket(CandleKey key) {
         return Optional.ofNullable(activeBuckets.get(key));
     }
 
+    /** Finalize under the same series lock as successor rebasing. Concurrent sweeps publish once. */
+    public Optional<CandleBar> close(CandleKey key, MutableCandleBucket expected,
+                                     java.util.function.Consumer<CandleBar> validate) {
+        var history = series(key);
+        synchronized (history) {
+            if (activeBuckets.get(key) != expected || !key.bucketStartTime().equals(history.open.firstKey()))
+                return Optional.empty();
+            CandleBar bar = expected.toImmutable(true);
+            validate.accept(bar);
+            archiveAndEvict(key, bar);
+            return Optional.of(bar);
+        }
+    }
+
     public void archiveAndEvict(CandleKey key, CandleBar finalizedBar) {
-        activeBuckets.remove(key);
+        var history = series(key);
+        synchronized (history) {
+            var closed = history.open.remove(key.bucketStartTime());
+            if (closed == null) return;
+            history.previous = closed.owner;
+            history.closingVolume = closed.bucket.getLastDayVolume();
+            history.closedThrough = key.bucketStartTime();
+            activeBuckets.remove(key, closed.bucket);
+        }
         lastFinalizedCandles.merge(key.instrumentToken(), finalizedBar,
                 (old, newer) -> newer.bucketStartTime().isAfter(old.bucketStartTime()) ? newer : old);
     }

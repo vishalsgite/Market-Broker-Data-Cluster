@@ -217,3 +217,7 @@ selector universe binds derivative underlyings to resolved spot-index symbols.
 The default universe remains NIFTY and BANKNIFTY plus the existing benchmark
 set. See the [gateway deployment and replacement procedure](../09-operations/RUNBOOKS.md#single-live-gateway-and-historical-replicas).
 This phase does not qualify live capacity or broker takeover.
+
+## Delivery and candle review checkpoint
+
+The Java publication path distinguishes local admission from completion of Kafka or fallback custody. A retained unresolved ticket permits a publication-only retry. The live minute buffer now uses the ordered closing cumulative quantity for its successor. Bound quotes require captured venue and segment. See the [R2 verification ledger](../verification/VYT-E2E-DHAN-02AB-R2/01-EXECUTIVE-VERDICT.md) for limits and independent reproduction. This checkpoint does not authorize production activation.

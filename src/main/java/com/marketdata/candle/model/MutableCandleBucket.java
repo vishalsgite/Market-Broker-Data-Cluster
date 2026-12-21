@@ -188,6 +188,7 @@ public class MutableCandleBucket {
     public synchronized int getTickCount() { return tickCount; }
     public synchronized BigDecimal getClose() { return close; }
     public synchronized long getLatestOpenInterest() { return latestOpenInterest; }
+    public synchronized boolean hasObservedVolume() { return !cumulativeVolumes.isEmpty(); }
     public synchronized long getLastDayVolume() {
         var last = cumulativeVolumes.lastEntry();
         return last != null ? last.getValue() : baselineVolume != null ? baselineVolume : -1L;

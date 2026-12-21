@@ -82,7 +82,30 @@ public class FallbackDiskSpooler {
             throw new SpoolWriteException("Failed to serialize event for emergency fallback disk spool", e);
         }
 
-        try (FileOutputStream fos = new FileOutputStream(targetFile.toFile(), true)) {
+        // Identified ticks use immutable files. A reader can never remove an append
+        // racing its own acknowledgement, nor see a partially written envelope.
+        boolean identified = envelope.payload() instanceof com.marketdata.common.models.NormalizedTick tick
+                && tick.wireObservation() != null && tick.wireObservation().delivery() != null;
+        try {
+            if (identified) {
+                Path pending = Files.createTempFile(spoolDirectory, "tick-", ".pending");
+                write(pending, json, false);
+                Files.move(pending, pending.resolveSibling(pending.getFileName() + ".spool"),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } else {
+                write(targetFile, json, true);
+            }
+        } catch (IOException e) {
+            recordFailure("write", e);
+            throw new SpoolWriteException("Failed to store emergency fallback event", e);
+        }
+        lastWriteFailed.set(false);
+        consecutiveFailures.set(0);
+        totalSuccesses.incrementAndGet();
+    }
+
+    private void write(Path targetFile, String json, boolean append) throws IOException {
+        try (FileOutputStream fos = new FileOutputStream(targetFile.toFile(), append)) {
             fos.write(json.getBytes(StandardCharsets.UTF_8));
             fos.flush();
             try {
@@ -95,15 +118,7 @@ public class FallbackDiskSpooler {
                 throw new SpoolWriteException(
                         "Failed to fsync emergency fallback disk spool file " + targetFile, syncFailure);
             }
-        } catch (IOException e) {
-            recordFailure("write", e);
-            throw new SpoolWriteException(
-                    "Failed to append event to emergency fallback disk spool file " + targetFile, e);
         }
-
-        lastWriteFailed.set(false);
-        consecutiveFailures.set(0);
-        totalSuccesses.incrementAndGet();
     }
 
     private void recordFailure(String phase, Throwable cause) {

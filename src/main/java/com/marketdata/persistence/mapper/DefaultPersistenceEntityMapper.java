@@ -78,6 +78,11 @@ public class DefaultPersistenceEntityMapper implements PersistenceEntityMapper {
         }
 
         // Preserve null for volume and openInterest when unavailable (e.g., spot indices or LTP packets)
+        var instrument = event.context().instrument();
+        var wire = tick.wireObservation();
+        boolean bound = instrument != null && instrument.isActive() && wire != null
+                && tick.instrumentToken() == instrument.instrumentToken()
+                && instrument.versionId() != null && instrument.versionId().equals(wire.masterVersion());
         return new QuoteSnapshot(
                 tick.instrumentToken(),
                 tick.lastPrice(),
@@ -92,7 +97,8 @@ public class DefaultPersistenceEntityMapper implements PersistenceEntityMapper {
                 new QuoteSnapshot.Evidence(tick.wireObservation() == null ? null : tick.wireObservation().masterVersion(),
                         tick.exchangeTimestamp(), tick.timestampSource(),
                         tick.wireObservation() == null ? null : tick.wireObservation().delivery(),
-                        tick.wireObservation() == null ? null : tick.wireObservation().fields().indexChangeRaw()), null
+                        tick.wireObservation() == null ? null : tick.wireObservation().fields().indexChangeRaw(),
+                        null, false, bound ? instrument.exchange() : null, bound ? instrument.segment() : null), null
         );
     }
 }

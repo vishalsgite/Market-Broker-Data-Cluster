@@ -12,7 +12,7 @@ import static com.marketdata.observation.MarketObservation.Field.*;
 /** A bounded projection. Journal replay, not this latest-value map, owns arbitrary historical cuts. */
 public final class TemporalMarketState {
     public enum Result { APPLIED, NO_UPDATE, INVALID, FUTURE, LATE, REDELIVERY, REVISION_MISMATCH, VOLUME_DECREASE }
-    public enum Eligibility { ELIGIBLE, UNKNOWN_AUTHORITY, NO_BUDGET, NOT_KNOWN, STALE, WITHDRAWN }
+    public enum Eligibility { ELIGIBLE, NO_CUTOFF, UNKNOWN_AUTHORITY, NO_BUDGET, NOT_KNOWN, STALE, WITHDRAWN }
 
     /** Independent high-water marks survive packets which do not contain that clock. */
     public record Cell(Value value, MarketObservation origin, Instant exchangeFloor, Instant updateFloor) {
@@ -30,6 +30,7 @@ public final class TemporalMarketState {
             return floor == null || (time != null && time.isAfter(floor)) ? time : floor;
         }
         public Eligibility eligibility(Instant cutoff, Duration budget) {
+            if (cutoff == null) return Eligibility.NO_CUTOFF;
             var clocks = origin.clocks();
             if (clocks.knownAt().isAfter(cutoff)) return Eligibility.NOT_KNOWN;
             if (value.presence() == Presence.WITHDRAWN) return Eligibility.WITHDRAWN;

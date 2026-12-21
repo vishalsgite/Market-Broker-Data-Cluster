@@ -23,7 +23,7 @@ public class PublishingDlqHandler {
         log.warn("Diverting dropped market event to fallback spool. Token: {}, EventType: {}, Cause: {}",
                 envelope.metadata().instrumentToken(),
                 envelope.metadata().eventType(),
-                failureReason.getMessage());
+                failureReason.getClass().getSimpleName());
 
         try {
             diskSpooler.spoolToFile(envelope);

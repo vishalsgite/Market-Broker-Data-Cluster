@@ -25,7 +25,15 @@ import java.util.UUID;
 @ConditionalOnProperty(prefix = "marketdata.candle", name = "committed-reconstruction", havingValue = "true")
 public class CommittedCandleStore {
     record Key(String provider, UUID canonicalId, long token, Instant bucket) {}
-    record Observation(BigDecimal price, Long volume, Long oi) {}
+    record Observation(BigDecimal price, Long volume, Long oi, String authority) {
+        Observation(BigDecimal price, Long volume, Long oi) { this(price, volume, oi, null); }
+    }
+
+    private static final String AUTHORITY = """
+            jsonb_build_array(observation_provenance #>> '{wire,delivery,provider}',
+                              observation_provenance #>> '{wire,delivery,generation}',
+                              observation_provenance #>> '{wire,masterVersion}')::text
+            """;
 
     private static final String SCOPE = """
             candle_provider = :provider AND canonical_instrument_id = :canonical AND instrument_token = :token
@@ -96,21 +104,22 @@ public class CommittedCandleStore {
 
     List<Observation> observations(Key key, Instant start, Instant end) {
         return jdbc.query("""
-                SELECT last_price, volume_traded, open_interest FROM
-                """ + observationsTable() + " WHERE " + SCOPE + """
+                SELECT last_price, volume_traded, open_interest,
+                """ + AUTHORITY + " AS authority FROM " + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end
                 ORDER BY
                 """ + ObservationOrder.sql(false), range(key, start, end), (rs, n) -> new Observation(rs.getBigDecimal("last_price"),
-                rs.getObject("volume_traded", Long.class), rs.getObject("open_interest", Long.class)));
+                rs.getObject("volume_traded", Long.class), rs.getObject("open_interest", Long.class), rs.getString("authority")));
     }
 
-    Long priorVolume(Key key, Instant sessionStart, Instant since) {
+    Long priorVolume(Key key, Instant sessionStart, Instant since, String authority) {
         return jdbc.query("""
-                SELECT volume_traded FROM
-                """ + observationsTable() + " WHERE " + SCOPE + """
+                SELECT CASE WHEN
+                """ + AUTHORITY + " = :authority THEN volume_traded END FROM " + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end AND volume_traded >= 0
                 ORDER BY
-                """ + ObservationOrder.sql(true) + " LIMIT 1", range(key, sessionStart, since), (rs, n) -> rs.getLong(1)).stream().findFirst().orElse(null);
+                """ + ObservationOrder.sql(true) + " LIMIT 1", range(key, sessionStart, since)
+                        .addValue("authority", authority), rs -> rs.next() ? rs.getObject(1, Long.class) : null);
     }
 
     Optional<Instant> followingVolume(Key key, Instant after, Instant sessionEnd) {

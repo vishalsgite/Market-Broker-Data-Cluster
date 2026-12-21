@@ -258,8 +258,10 @@ public class RedisQuoteCacheWriter {
         if (scope.role() != com.marketdata.observation.MarketObservation.Role.LIVE) return Optional.empty();
         return getLatestQuote(scope.securityId()).filter(q -> {
             var e = q.evidence();
-            return e != null && e.delivery() != null && scope.provider().equals(e.delivery().provider())
+            return q.instrumentToken() == scope.securityId() && q.lastUpdated() != null
+                    && e != null && e.delivery() != null && scope.provider().equals(e.delivery().provider())
                     && scope.generation().equals(e.delivery().generation()) && scope.master().equals(e.masterVersion())
+                    && scope.venue().equals(e.venue()) && scope.segment().equals(e.segment())
                     && scope.canonical().toString().equals(q.canonicalInstrumentId())
                     && scope.session().equals(q.lastUpdated().atZone(
                             com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID).toLocalDate());

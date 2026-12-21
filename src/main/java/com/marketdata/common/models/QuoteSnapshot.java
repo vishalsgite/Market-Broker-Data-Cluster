@@ -60,7 +60,7 @@ public record QuoteSnapshot(
     public record Evidence(java.util.UUID masterVersion, Instant exchangeTime,
                            com.marketdata.normalization.model.TimestampSource source,
                            Delivery delivery, Integer indexChangeRaw, Instant exchangeFloor,
-                           boolean unavailable) {
+                           boolean unavailable, String venue, String segment) {
         public Evidence {
             if (exchangeTime != null && source == com.marketdata.normalization.model.TimestampSource.EXCHANGE_WIRE)
                 exchangeFloor = exchangeTime;
@@ -68,7 +68,7 @@ public record QuoteSnapshot(
 
         public Evidence(java.util.UUID masterVersion, Instant exchangeTime,
                         com.marketdata.normalization.model.TimestampSource source, Delivery delivery, Integer indexChangeRaw) {
-            this(masterVersion, exchangeTime, source, delivery, indexChangeRaw, null, false);
+            this(masterVersion, exchangeTime, source, delivery, indexChangeRaw, null, false, null, null);
         }
 
         public Evidence(java.util.UUID masterVersion, Instant exchangeTime,
@@ -88,9 +88,12 @@ public record QuoteSnapshot(
         if (evidence == null || evidence.delivery == null || previous.evidence == null
                 || previous.evidence.delivery == null) return withPrior(previous);
         String old = previous.canonicalInstrumentId;
-        boolean blocked = old != null && !old.equals(canonicalInstrumentId);
+        boolean blocked = old != null && !old.equals(canonicalInstrumentId)
+                || previous.evidence.venue != null && (!previous.evidence.venue.equals(evidence.venue)
+                || !java.util.Objects.equals(previous.evidence.segment, evidence.segment));
         var next = new Evidence(evidence.masterVersion, evidence.exchangeTime, evidence.source, evidence.delivery,
-                evidence.indexChangeRaw, previous.evidence.exchangeFloor, blocked);
+                evidence.indexChangeRaw, previous.evidence.exchangeFloor, blocked, blocked ? previous.evidence.venue : evidence.venue,
+                blocked ? previous.evidence.segment : evidence.segment);
         if (blocked) return new QuoteSnapshot(instrumentToken, null, null, null, null, null,
                 null, null, null, lastUpdated, old, next, null);
         return new QuoteSnapshot(instrumentToken, lastPrice, changePercent, volume, openInterest, highPrice,
@@ -107,6 +110,8 @@ public record QuoteSnapshot(
             return this;
         if (evidence == null || previous.evidence == null
                 || !java.util.Objects.equals(canonicalInstrumentId, previous.canonicalInstrumentId)
+                || !java.util.Objects.equals(evidence.venue(), previous.evidence.venue())
+                || !java.util.Objects.equals(evidence.segment(), previous.evidence.segment())
                 || !java.util.Objects.equals(evidence.masterVersion(), previous.evidence.masterVersion())) {
             return this;
         }
