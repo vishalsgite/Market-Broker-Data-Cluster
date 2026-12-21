@@ -3,6 +3,7 @@ package com.marketdata.subscription.model;
 import com.marketdata.instrument.model.DerivativeContract;
 import com.marketdata.instrument.model.Instrument;
 import com.marketdata.instrument.model.InstrumentType;
+import com.marketdata.instrument.model.MasterIdentity;
 import com.marketdata.subscription.selection.SubscriptionTier;
 
 import java.math.BigDecimal;
@@ -102,17 +103,17 @@ public record SubscriptionTarget(
 
     public static String contractSegment(DerivativeContract contract) {
         String suffix = contract.isOption() ? "OPT" : "FUT";
-        String exchange = contract.exchange().trim().toUpperCase();
+        String exchange = MasterIdentity.text(contract.exchange());
         if (contract.contractType() != null && !contract.contractType().isBlank()
                 && !contract.contractType().equalsIgnoreCase("OPTIONS")
                 && !contract.contractType().equalsIgnoreCase("FUTURES")) {
-            return contract.contractType().trim().toUpperCase();
+            return MasterIdentity.text(contract.contractType());
         }
         return exchange + "-" + suffix;
     }
 
     private static String normalize(String value) {
-        return value == null ? "" : value.trim().toUpperCase();
+        return MasterIdentity.text(value);
     }
 
     @Override

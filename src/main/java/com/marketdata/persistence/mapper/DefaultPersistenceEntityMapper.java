@@ -6,6 +6,7 @@ import com.marketdata.common.models.QuoteSnapshot;
 import com.marketdata.normalization.model.EnrichedNormalizedEvent;
 import com.marketdata.persistence.entity.CandleEntity;
 import com.marketdata.persistence.entity.TickEntity;
+import com.marketdata.persistence.entity.TickProvenance;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -41,7 +42,8 @@ public class DefaultPersistenceEntityMapper implements PersistenceEntityMapper {
                 tick.exchangeTimestamp(),
                 tick.lastTradedTimestamp(),
                 tick.marketDepth(),
-                null
+                null, null, new TickProvenance(tick.systemIngressTimestamp(), tick.exchangeTimestamp(),
+                        tick.timestampSource(), tick.wireObservation())
         );
     }
 
@@ -65,7 +67,7 @@ public class DefaultPersistenceEntityMapper implements PersistenceEntityMapper {
     public QuoteSnapshot toQuoteSnapshot(EnrichedNormalizedEvent event) {
         NormalizedTick tick = event.tick();
         BigDecimal prevClose = event.previousClose();
-        BigDecimal changePercent = BigDecimal.ZERO;
+        BigDecimal changePercent = null;
 
         if (prevClose != null && prevClose.compareTo(BigDecimal.ZERO) > 0) {
             changePercent = tick.lastPrice()
@@ -86,7 +88,11 @@ public class DefaultPersistenceEntityMapper implements PersistenceEntityMapper {
                 event.dayLow(),
                 event.dayOpen(),
                 prevClose,
-                tick.systemIngressTimestamp()
+                tick.systemIngressTimestamp(), null,
+                new QuoteSnapshot.Evidence(tick.wireObservation() == null ? null : tick.wireObservation().masterVersion(),
+                        tick.exchangeTimestamp(), tick.timestampSource(),
+                        tick.wireObservation() == null ? null : tick.wireObservation().delivery(),
+                        tick.wireObservation() == null ? null : tick.wireObservation().fields().indexChangeRaw()), null
         );
     }
 }

@@ -20,15 +20,17 @@ public enum InstrumentType {
     }
 
     public static InstrumentType fromKiteType(String raw) {
-        if (raw == null || raw.isBlank()) return EQ;
-        String normalized = raw.trim().toUpperCase();
+        if (raw == null || raw.isBlank()) throw new IllegalArgumentException("instrument_type");
+        String normalized = raw.trim().toUpperCase(java.util.Locale.ROOT);
         return switch (normalized) {
             case "EQ" -> EQ;
             case "FUT" -> FUT;
             case "CE" -> CE;
             case "PE" -> PE;
             case "INDEX" -> INDEX;
-            default -> EQ;
+            case "PREF" -> PREF;
+            case "COMMODITY" -> COMMODITY;
+            default -> throw new IllegalArgumentException("instrument_type");
         };
     }
 }

@@ -19,6 +19,14 @@ public record EnrichedNormalizedEvent(
         OrderBookDepth orderBookDepth,
         NormalizationContext context
 ) {
+    public com.marketdata.observation.MarketObservation observation(
+            com.marketdata.observation.MarketObservation.Scope scope, java.time.Instant knownAt) {
+        var instrument = Objects.requireNonNull(context.instrument(), "Unresolved instrument");
+        if (!scope.segment().equals(instrument.segment()) || !scope.venue().equals(instrument.exchange()))
+            throw new IllegalArgumentException("Venue mismatch");
+        return com.marketdata.observation.TickObservationAdapter.project(tick, scope, knownAt);
+    }
+
     public EnrichedNormalizedEvent {
         Objects.requireNonNull(tick, "tick cannot be null");
         Objects.requireNonNull(sourceTickType, "sourceTickType cannot be null");

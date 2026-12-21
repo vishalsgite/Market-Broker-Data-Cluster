@@ -70,20 +70,14 @@ public class HistoricalStreamReplayEngine implements ReplayEngine {
         }
 
         if (request.replayTicks()) {
-            List<TickEntity> ticks = tickRepository.findTicksByTokenAndTimeRange(
-                    request.instrumentToken(),
-                    request.fromTimestamp(),
-                    request.toTimestamp(),
-                    10000
-            );
-            for (TickEntity t : ticks) {
-                TimestampSource inferredSource = t.exchangeTimestamp() != null
-                        ? TimestampSource.EXCHANGE_WIRE
-                        : TimestampSource.MISSING;
+            ticksReplayed = tickRepository.replay(request.instrumentToken(), request.fromTimestamp(),
+                    request.toTimestamp(), t -> {
+                var provenance = t.provenance();
+                TimestampSource source = provenance == null ? TimestampSource.MISSING : provenance.source();
 
                 NormalizedTick normTick = new NormalizedTick(
                         t.instrumentToken(),
-                        t.time(),
+                        t.systemIngressTimestamp(),
                         t.lastPrice(),
                         t.lastTradedQuantity(),
                         t.volumeTraded(),
@@ -92,15 +86,14 @@ public class HistoricalStreamReplayEngine implements ReplayEngine {
                         t.openInterestDayHigh(),
                         t.openInterestDayLow(),
                         t.exchangeTimestamp(),
-                        inferredSource,
+                        source,
                         t.marketDepth(),
                         t.totalBuyQuantity(),
                         t.totalSellQuantity(),
-                        t.lastTradedTimestamp()
+                        t.lastTradedTimestamp(), provenance == null ? null : provenance.wire()
                 );
                 publishingService.publishReplayedTick(normTick, traceId);
-                ticksReplayed++;
-            }
+            });
         }
 
         long elapsedMs = System.currentTimeMillis() - startMs;

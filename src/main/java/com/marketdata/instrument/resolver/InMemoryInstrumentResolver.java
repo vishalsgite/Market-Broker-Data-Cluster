@@ -3,6 +3,7 @@ package com.marketdata.instrument.resolver;
 import com.marketdata.instrument.model.DerivativeContract;
 import com.marketdata.instrument.model.Instrument;
 import com.marketdata.instrument.model.OptionType;
+import com.marketdata.instrument.model.MasterIdentity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -10,28 +11,29 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Function;
-import java.util.UUID;
 
 @Component
 public class InMemoryInstrumentResolver implements InstrumentResolver {
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryInstrumentResolver.class);
 
-    // Immutable internal lookup state record
+    private record Chain(String underlying, LocalDate expiry) {}
+
     private record ResolverLookupState(
+            UUID version,
             Map<Long, Instrument> tokenMap,
             Map<String, Instrument> symbolMap,
-            Map<String, DerivativeContract> exactOptionMap,
-            Map<String, List<DerivativeContract>> chainMap,
+            Map<MasterIdentity.Contract, DerivativeContract> exactOptionMap,
+            Map<Chain, List<DerivativeContract>> optionChains,
+            Map<String, List<DerivativeContract>> futures,
             Map<String, List<LocalDate>> expiriesMap
     ) {}
 
     private final AtomicReference<ResolverLookupState> activeState = new AtomicReference<>(
-            new ResolverLookupState(Map.of(), Map.of(), Map.of(), Map.of(), Map.of())
+            new ResolverLookupState(null, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of())
     );
     private final ReentrantReadWriteLock snapshotLock = new ReentrantReadWriteLock(true);
 
@@ -53,7 +55,7 @@ public class InMemoryInstrumentResolver implements InstrumentResolver {
     @Override
     public Optional<Instrument> resolveBySymbol(String tradingSymbol) {
         if (tradingSymbol == null) return Optional.empty();
-        return Optional.ofNullable(activeState.get().symbolMap().get(tradingSymbol.trim().toUpperCase()));
+        return Optional.ofNullable(activeState.get().symbolMap().get(MasterIdentity.text(tradingSymbol)));
     }
 
     @Override
@@ -66,113 +68,120 @@ public class InMemoryInstrumentResolver implements InstrumentResolver {
         if (underlying == null || expiry == null || strike == null || optionType == null) {
             return Optional.empty();
         }
-        String key = buildExactOptionKey(underlying, expiry, strike, optionType);
+        var key = new MasterIdentity.Contract(underlying, expiry, strike, optionType);
         return Optional.ofNullable(activeState.get().exactOptionMap().get(key));
     }
 
     @Override
     public Optional<DerivativeContract> resolveNearestFuture(String underlying, LocalDate targetExpiry) {
-        String chainKey = underlying.trim().toUpperCase();
-        List<DerivativeContract> list = activeState.get().chainMap().get(chainKey);
-        if (list == null) return Optional.empty();
-
-        return list.stream()
-                .filter(DerivativeContract::isFuture)
+        if (targetExpiry == null) return Optional.empty();
+        List<DerivativeContract> list = getActiveFutures(underlying);
+        var nearest = list.stream()
                 .filter(c -> !c.expiryDate().isBefore(targetExpiry))
                 .min(Comparator.comparing(DerivativeContract::expiryDate));
+        return nearest.filter(match -> list.stream().noneMatch(other ->
+                other.instrumentToken() != match.instrumentToken() && other.expiryDate().equals(match.expiryDate())));
     }
 
     @Override
     public List<DerivativeContract> getActiveOptionChain(String underlying, LocalDate expiry) {
-        String key = underlying.trim().toUpperCase() + "|" + expiry.toString();
-        List<DerivativeContract> chain = activeState.get().chainMap().get(key);
-        return chain != null ? chain.stream().filter(DerivativeContract::isOption).toList() : List.of();
+        var key = new Chain(MasterIdentity.text(underlying), expiry);
+        return activeState.get().optionChains().getOrDefault(key, List.of());
     }
 
     @Override
     public List<DerivativeContract> getActiveFutures(String underlying) {
-        List<DerivativeContract> chain = activeState.get().chainMap().get(underlying.trim().toUpperCase());
-        return chain != null ? chain.stream().filter(DerivativeContract::isFuture).toList() : List.of();
+        return activeState.get().futures().getOrDefault(MasterIdentity.text(underlying), List.of());
     }
 
     @Override
     public List<LocalDate> getAvailableExpiries(String underlying) {
-        List<LocalDate> expiries = activeState.get().expiriesMap().get(underlying.trim().toUpperCase());
-        return expiries != null ? expiries : List.of();
+        return activeState.get().expiriesMap().getOrDefault(MasterIdentity.text(underlying), List.of());
     }
 
     @Override
     public UUID getActiveMasterVersion() {
-        ResolverLookupState state = activeState.get();
-        return state.tokenMap().values().stream()
-                .map(Instrument::versionId)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElseGet(() -> state.chainMap().values().stream()
-                        .flatMap(Collection::stream)
-                        .map(DerivativeContract::versionId)
-                        .filter(Objects::nonNull)
-                        .findFirst()
-                        .orElse(null));
+        return activeState.get().version();
     }
 
     @Override
     public synchronized void reloadCache(List<Instrument> instruments, List<DerivativeContract> derivatives) {
+        prepareReload(instruments, derivatives).run();
+    }
+
+    @Override
+    public Runnable prepareReload(List<Instrument> instruments, List<DerivativeContract> derivatives) {
         log.info("Hot-reloading in-memory Instrument Resolver cache (Instruments: {}, Derivatives: {})...",
                 instruments.size(), derivatives.size());
 
-        Map<Long, Instrument> newTokenMap = new ConcurrentHashMap<>(instruments.size());
-        Map<String, Instrument> newSymbolMap = new ConcurrentHashMap<>(instruments.size());
-        Map<String, DerivativeContract> newOptionMap = new ConcurrentHashMap<>(derivatives.size());
-        Map<String, List<DerivativeContract>> newChainMap = new ConcurrentHashMap<>();
-        Map<String, Set<LocalDate>> newExpiriesBuilder = new ConcurrentHashMap<>();
+        var expected = activeState.get();
+        UUID version = !instruments.isEmpty() ? instruments.getFirst().versionId()
+                : derivatives.isEmpty() ? null : derivatives.getFirst().versionId();
+        var tokens = HashMap.<Long, Instrument>newHashMap(instruments.size());
+        var symbols = HashMap.<String, Instrument>newHashMap(instruments.size());
+        var options = HashMap.<MasterIdentity.Contract, DerivativeContract>newHashMap(derivatives.size());
+        Map<Chain, List<DerivativeContract>> chains = new HashMap<>();
+        Map<String, List<DerivativeContract>> futures = new HashMap<>();
+        Map<String, Set<LocalDate>> dates = new HashMap<>();
+        var listings = new HashSet<MasterIdentity.Listing>();
+        var contracts = new HashSet<MasterIdentity.VenueContract>();
+        var contractTokens = new HashSet<Long>();
+        var ambiguousSymbols = new HashSet<String>();
+        var ambiguousOptions = new HashSet<MasterIdentity.Contract>();
 
         for (Instrument inst : instruments) {
-            newTokenMap.put(inst.instrumentToken(), inst);
-            newSymbolMap.put(inst.tradingSymbol().toUpperCase(), inst);
+            var listing = new MasterIdentity.Listing(inst);
+            if (!inst.versionId().equals(version) || !listings.add(listing)
+                    || tokens.putIfAbsent(inst.instrumentToken(), inst) != null) {
+                throw new IllegalArgumentException("Duplicate or foreign instrument in resolver snapshot");
+            }
+            if (symbols.putIfAbsent(listing.symbol(), inst) != null) ambiguousSymbols.add(listing.symbol());
         }
 
         for (DerivativeContract deriv : derivatives) {
-            String und = deriv.underlying().toUpperCase();
-            newExpiriesBuilder.computeIfAbsent(und, k -> new TreeSet<>()).add(deriv.expiryDate());
-
+            var venueContract = new MasterIdentity.VenueContract(deriv);
+            if (!deriv.versionId().equals(version) || !contracts.add(venueContract)
+                    || !contractTokens.add(deriv.instrumentToken())) {
+                throw new IllegalArgumentException("Duplicate or foreign contract in resolver snapshot");
+            }
+            var key = venueContract.key();
+            String underlying = key.underlying();
+            dates.computeIfAbsent(underlying, k -> new TreeSet<>()).add(key.expiry());
             if (deriv.isOption()) {
-                String exactKey = buildExactOptionKey(deriv.underlying(), deriv.expiryDate(), deriv.strikePrice(), deriv.optionType());
-                newOptionMap.put(exactKey, deriv);
-
-                String chainKey = und + "|" + deriv.expiryDate().toString();
-                newChainMap.computeIfAbsent(chainKey, k -> new ArrayList<>()).add(deriv);
-            } else if (deriv.isFuture()) {
-                newChainMap.computeIfAbsent(und, k -> new ArrayList<>()).add(deriv);
+                if (options.putIfAbsent(key, deriv) != null) ambiguousOptions.add(key);
+                chains.computeIfAbsent(new Chain(underlying, key.expiry()), k -> new ArrayList<>()).add(deriv);
+            } else {
+                futures.computeIfAbsent(underlying, k -> new ArrayList<>()).add(deriv);
             }
         }
 
-        Map<String, List<LocalDate>> finalExpiriesMap = new HashMap<>();
-        newExpiriesBuilder.forEach((k, v) -> finalExpiriesMap.put(k, new ArrayList<>(v)));
+        // Retain every venue in lists and token lookups. Unqualified scalar lookups must abstain.
+        ambiguousSymbols.forEach(symbols::remove);
+        ambiguousOptions.forEach(options::remove);
+        Map<String, List<LocalDate>> expiries = new HashMap<>();
+        dates.forEach((k, v) -> expiries.put(k, List.copyOf(v)));
+        chains.replaceAll((k, v) -> List.copyOf(v));
+        futures.replaceAll((k, v) -> List.copyOf(v));
 
-        // Atomic reference swap: readers experience zero interruption
-        snapshotLock.writeLock().lock();
-        try {
-            activeState.set(new ResolverLookupState(
-                    Collections.unmodifiableMap(newTokenMap),
-                    Collections.unmodifiableMap(newSymbolMap),
-                    Collections.unmodifiableMap(newOptionMap),
-                    Collections.unmodifiableMap(newChainMap),
-                    Collections.unmodifiableMap(finalExpiriesMap)
-            ));
-        } finally {
-            snapshotLock.writeLock().unlock();
-        }
-
-        log.info("Instrument Resolver memory tables successfully swapped. Total cached tokens: {}", newTokenMap.size());
+        // All builders are method-local. No mutable collection escapes the prepared snapshot.
+        var prepared = new ResolverLookupState(version, Collections.unmodifiableMap(tokens),
+                Collections.unmodifiableMap(symbols), Collections.unmodifiableMap(options),
+                Collections.unmodifiableMap(chains), Collections.unmodifiableMap(futures),
+                Collections.unmodifiableMap(expiries));
+        return () -> {
+            snapshotLock.writeLock().lock();
+            try {
+                if (!activeState.compareAndSet(expected, prepared)) {
+                    throw new IllegalStateException("Stale or already installed resolver snapshot");
+                }
+            } finally {
+                snapshotLock.writeLock().unlock();
+            }
+        };
     }
 
     @Override
     public int totalLoadedInstruments() {
         return activeState.get().tokenMap().size();
-    }
-
-    private String buildExactOptionKey(String underlying, LocalDate expiry, BigDecimal strike, OptionType optionType) {
-        return underlying.trim().toUpperCase() + "|" + expiry.toString() + "|" + strike.stripTrailingZeros().toPlainString() + "|" + optionType.name();
     }
 }

@@ -7,6 +7,7 @@ public interface IngestionMetricsRecorder {
     default void recordUnownedGatewayFrameRejected() {}
     void recordPacketIngested(RawTickType type);
     void recordPacketCorrupt(String reason);
+    default void recordUnsupportedPacket() {}
     void recordPipelineLatency(long latencyMicros);
 
     /**

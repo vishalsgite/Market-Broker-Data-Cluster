@@ -21,8 +21,33 @@ public record NormalizedTick(
         OrderBookDepth marketDepth,
         Integer totalBuyQuantity,
         Integer totalSellQuantity,
-        Instant lastTradedTimestamp
+        Instant lastTradedTimestamp,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        WireObservation wireObservation
 ) {
+    public NormalizedTick(
+        long instrumentToken,
+        Instant systemIngressTimestamp,
+        BigDecimal lastPrice,
+        Integer lastTradedQuantity,
+        Long totalVolume,
+        BigDecimal averagePrice,
+        Long openInterest,
+        Long oiDayHigh,
+        Long oiDayLow,
+        Instant exchangeTimestamp,
+        TimestampSource timestampSource,
+        OrderBookDepth marketDepth,
+        Integer totalBuyQuantity,
+        Integer totalSellQuantity,
+        Instant lastTradedTimestamp
+    ) {
+        this(instrumentToken, systemIngressTimestamp, lastPrice, lastTradedQuantity,
+                totalVolume, averagePrice, openInterest, oiDayHigh,
+                oiDayLow, exchangeTimestamp, timestampSource, marketDepth,
+                totalBuyQuantity, totalSellQuantity, lastTradedTimestamp, null);
+    }
+
     public NormalizedTick {
         Objects.requireNonNull(systemIngressTimestamp, "systemIngressTimestamp cannot be null");
         Objects.requireNonNull(lastPrice, "lastPrice cannot be null");

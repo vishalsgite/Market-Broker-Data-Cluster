@@ -99,6 +99,29 @@ class WebSocketFrameListenerTest {
     }
 
     @Test
+    void reassemblesBeforeValidationAndNeverForwardsCorruptPrefixToSidecar() {
+        var connection = new WebSocketConnection(ConnectionIdentifier.primary());
+        var socket = mock(WebSocket.class);
+        connection.setSocket(socket);
+        var ingestion = mock(MarketDataIngestionService.class);
+        var bridge = mock(com.marketdata.connectivity.rust.RustFrameForwardingBridge.class);
+        var listener = new WebSocketFrameListener(connection, ingestion, mock(HeartbeatMonitor.class),
+                mock(WebSocketLivenessHealthIndicator.class), () -> {}, bridge);
+        var bad = java.util.HexFormat.of().parseHex("000200080000000100000064");
+        var good = java.util.HexFormat.of().parseHex("000100080000000100000064");
+        listener.onBinary(socket, ByteBuffer.wrap(bad), false);
+        org.mockito.Mockito.verifyNoInteractions(bridge, ingestion);
+        listener.onBinary(socket, ByteBuffer.allocate(0), true);
+        verify(ingestion).handleIncomingBinaryFrame(eq(bad), eq("WS_CONN_0"));
+        org.mockito.Mockito.verifyNoInteractions(bridge);
+        org.mockito.Mockito.when(bridge.tryForward(any(), any(), any())).thenReturn(true);
+        listener.onBinary(socket, ByteBuffer.allocateDirect(3).put(good, 0, 3).flip(), false);
+        listener.onBinary(socket, ByteBuffer.wrap(good, 3, good.length - 3), true);
+        verify(bridge).tryForward(eq(good), eq("WS_CONN_0"), eq("kite"));
+        org.mockito.Mockito.verifyNoMoreInteractions(ingestion, bridge);
+    }
+
+    @Test
     void oversizedFragmentedMessageIsRejectedAndTrailingFragmentsNeverReassembled() {
         WebSocketConnection connection = new WebSocketConnection(ConnectionIdentifier.primary());
         MarketDataIngestionService ingestion = mock(MarketDataIngestionService.class);

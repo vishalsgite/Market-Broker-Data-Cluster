@@ -15,6 +15,7 @@ public class MicrometerIngestionMetrics implements IngestionMetricsRecorder {
     private final Counter totalBytesReceived;
     private final Counter totalPacketsIngested;
     private final Counter unownedGatewayRejections;
+    private final Counter unsupportedPackets;
     private final Counter corruptPackets;
     private final Counter queueOverflowRejections;
     private final Counter envelopeProcessingFailures;
@@ -23,6 +24,7 @@ public class MicrometerIngestionMetrics implements IngestionMetricsRecorder {
 
     public MicrometerIngestionMetrics(MeterRegistry registry) {
         this.registry = registry;
+        this.unsupportedPackets = registry.counter("marketdata.ingestion.packets.unsupported");
         this.totalBytesReceived = Counter.builder("marketdata.ingestion.bytes.total")
                 .description("Total binary bytes received from Kite WebSocket")
                 .register(registry);
@@ -71,6 +73,11 @@ public class MicrometerIngestionMetrics implements IngestionMetricsRecorder {
     public void recordPacketIngested(RawTickType type) {
         totalPacketsIngested.increment();
         registry.counter("marketdata.ingestion.ticks.by_type", "type", type.name()).increment();
+    }
+
+    @Override
+    public void recordUnsupportedPacket() {
+        unsupportedPackets.increment();
     }
 
     @Override

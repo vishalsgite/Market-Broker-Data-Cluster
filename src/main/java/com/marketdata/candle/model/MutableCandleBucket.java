@@ -1,5 +1,7 @@
 package com.marketdata.candle.model;
 
+import com.marketdata.observation.DeliveryWindow;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.NavigableMap;
@@ -17,7 +19,8 @@ public class MutableCandleBucket {
     private BigDecimal low;
     private BigDecimal close;
 
-    private record ObservationOrder(Instant eventAt, Instant ingressAt, int admittedIndex)
+    private record ObservationOrder(Instant eventAt, Instant ingressAt,
+                                    com.marketdata.observation.Delivery delivery, int admittedIndex)
             implements Comparable<ObservationOrder> {
         @Override
         public int compareTo(ObservationOrder other) {
@@ -25,6 +28,16 @@ public class MutableCandleBucket {
             if (eventComparison != 0) return eventComparison;
             int ingressComparison = ingressAt.compareTo(other.ingressAt);
             if (ingressComparison != 0) return ingressComparison;
+            if (delivery != null || other.delivery != null) {
+                if (delivery == null) return -1;
+                if (other.delivery == null) return 1;
+                int provider = delivery.provider().compareTo(other.delivery.provider());
+                if (provider != 0) return provider;
+                int generation = delivery.generation().toString().compareTo(other.delivery.generation().toString());
+                if (generation != 0) return generation;
+                int position = delivery.comparePosition(other.delivery);
+                if (position != 0) return position;
+            }
             return Integer.compare(admittedIndex, other.admittedIndex);
         }
     }
@@ -38,9 +51,17 @@ public class MutableCandleBucket {
     private long latestOpenInterest = 0L;
     private int tickCount = 0;
 
+    private record Contribution(BigDecimal price, Long volume, Long oi, Instant event, Instant receipt) {}
+    private final DeliveryWindow<Contribution> deliveries;
     private boolean closed = false;
 
     public MutableCandleBucket(long instrumentToken, Instant bucketStartTime, Instant bucketEndTime, TimeFrame timeFrame) {
+        this(instrumentToken, bucketStartTime, bucketEndTime, timeFrame, DeliveryWindow.DEFAULT_LIMIT);
+    }
+
+    public MutableCandleBucket(long instrumentToken, Instant bucketStartTime, Instant bucketEndTime,
+                               TimeFrame timeFrame, int deliveryWindow) {
+        deliveries = new DeliveryWindow<>(deliveryWindow);
         this.instrumentToken = instrumentToken;
         this.bucketStartTime = bucketStartTime;
         this.bucketEndTime = bucketEndTime;
@@ -75,11 +96,23 @@ public class MutableCandleBucket {
 
     public synchronized boolean tryUpdateWithTick(BigDecimal price, Long cumulativeDayVolume, Long openInterest,
                                                   Instant eventAt, Instant ingressAt) {
+        return tryUpdateWithTick(price, cumulativeDayVolume, openInterest, eventAt, ingressAt, null);
+    }
+
+    public synchronized boolean tryUpdateWithTick(BigDecimal price, Long cumulativeDayVolume, Long openInterest,
+                                                   Instant eventAt, Instant ingressAt,
+                                                   com.marketdata.observation.Delivery delivery) {
         if (closed) return false;
+
+        var contribution = new Contribution(price, cumulativeDayVolume, openInterest, eventAt, ingressAt);
+        var status = deliveries.inspect(delivery, contribution, java.util.Objects::equals);
+        if (status == DeliveryWindow.Status.REPEAT) return false;
+        if (status != DeliveryWindow.Status.NEW) throw new IllegalStateException("Candle delivery " + status);
+        deliveries.record(delivery, contribution);
 
         // Provider exchange time may tie within a second. Use observed ingress order,
         // then the instrument lane's admission order if ingress clocks also tie.
-        var order = new ObservationOrder(eventAt, ingressAt, tickCount);
+        var order = new ObservationOrder(eventAt, ingressAt, delivery, tickCount);
         if (firstPrice == null || order.compareTo(firstPrice) < 0) {
             open = price;
             firstPrice = order;

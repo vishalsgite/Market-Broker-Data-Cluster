@@ -1,5 +1,7 @@
 package com.marketdata.candle.builder;
 
+import com.marketdata.observation.DeliveryWindow;
+
 import com.marketdata.candle.model.CandleBar;
 import com.marketdata.candle.model.CandleKey;
 import com.marketdata.candle.model.MutableCandleBucket;
@@ -16,6 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class RollingCandleBuffer {
+    @org.springframework.beans.factory.annotation.Value("${marketdata.quality.delivery-window:64}")
+    private int deliveryWindow = DeliveryWindow.DEFAULT_LIMIT;
 
     // (instrumentToken + bucketStart + timeFrame) -> Mutable Active Bucket
     private final Map<CandleKey, MutableCandleBucket> activeBuckets = new ConcurrentHashMap<>(8192);
@@ -44,7 +48,7 @@ public class RollingCandleBuffer {
     ) {
         CandleKey key = new CandleKey(token, bucketStart, timeFrame);
         return activeBuckets.computeIfAbsent(key, k -> {
-            MutableCandleBucket newBucket = new MutableCandleBucket(token, bucketStart, bucketEnd, timeFrame);
+            MutableCandleBucket newBucket = new MutableCandleBucket(token, bucketStart, bucketEnd, timeFrame, deliveryWindow);
             LocalDate bucketTradingDate = bucketStart.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
             ObservedVolume previous = latestVolume.get(token);
             if (previous != null && bucketTradingDate.equals(previous.tradingDate())

@@ -54,6 +54,29 @@ class RedisQuoteCacheWriterTest {
         writer = new RedisQuoteCacheWriter(redisTemplate, Runnable::run, metricsFacade);
     }
 
+    @Test
+    void partialUpdatesKeepPriorIsolatedAndTimed() {
+        // An authoritative cold miss requires a working value reader and no ordering marker.
+        when(redisTemplate.opsForValue()).thenReturn(mock(org.springframework.data.redis.core.ValueOperations.class));
+        when(redisTemplate.hasKey("mds:quote:token:257:ts")).thenReturn(false);
+        var mapper = new com.marketdata.persistence.mapper.DefaultPersistenceEntityMapper();
+        var time = com.marketdata.ingestion.parser.KiteObservationTest.RECEIPT;
+        for (int n : new int[]{184, 44, 8}) {
+            var data = com.marketdata.ingestion.parser.KiteObservationTest.frame(n);
+            writer.updateQuoteCache(mapper.toQuoteSnapshot(
+                    com.marketdata.ingestion.parser.KiteObservationTest.event(data, time.plusMillis(184 - n))));
+        }
+        verify(redisTemplate).hasKey("mds:quote:token:257:ts");
+        var latest = writer.getLatestQuote(257).orElseThrow();
+        assertEquals(null, latest.openPrice());
+        assertEquals(null, latest.openInterest());
+        assertEquals(time.plusMillis(140), latest.prior().receipt());
+        assertEquals(time, latest.prior().oiReceipt());
+        assertEquals(1500L, latest.prior().oi());
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> writer.getAllL1Quotes().clear());
+    }
+
     private QuoteSnapshot snapshot(long token, Instant ts) {
         return new QuoteSnapshot(token, BigDecimal.TEN, BigDecimal.ZERO, 100L, 10L,
                 BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN, BigDecimal.TEN, ts, "canon-" + token);

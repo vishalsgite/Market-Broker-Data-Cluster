@@ -1,15 +1,28 @@
 package com.marketdata.ingestion.pipeline;
 
+import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.ingestion.buffer.IngestionRingBuffer;
+import com.marketdata.ingestion.service.MarketDataIngestionServiceImpl;
 import com.marketdata.ingestion.metrics.IngestionMetricsRecorder;
 import com.marketdata.ingestion.model.RawPacketEnvelope;
 import com.marketdata.ingestion.model.RawQuotePacket;
 import com.marketdata.ingestion.model.RawTickType;
+import com.marketdata.ingestion.parser.KiteBinaryPacketDecoder;
 import com.marketdata.ingestion.parser.PacketDecoder;
 import com.marketdata.ingestion.routing.InstrumentPartitionRouter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.marketdata.connectivity.connection.WebSocketConnection;
+import com.marketdata.connectivity.heartbeat.HeartbeatMonitor;
+import com.marketdata.connectivity.model.ConnectionIdentifier;
+import com.marketdata.connectivity.rust.RustFrameForwardingBridge;
+import com.marketdata.connectivity.websocket.WebSocketFrameListener;
+import com.marketdata.observability.health.WebSocketLivenessHealthIndicator;
+
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
@@ -24,6 +37,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * Verifies the mandate Section 3.3 batch exception isolation fix: a failure in any
@@ -186,6 +205,96 @@ class IngestionWorkerBatchIsolationTest {
                 "the exact set of non-failing envelope packets must have been delivered");
     }
 
+    @Test
+    void corruptKiteFrameCannotDispatchItsValidPrefix() {
+        var metrics = new RecordingMetrics(new CountDownLatch(0));
+        var queue = new TestRingBuffer();
+        var delivered = new CopyOnWriteArrayList<Long>();
+        router = new InstrumentPartitionRouter(1, 256, LANE_SUBMIT_TIMEOUT_MILLIS,
+                new RecordingAdapter(delivered, new CountDownLatch(0)), metrics);
+        router.start();
+        var ownership = org.mockito.Mockito.mock(LiveGatewayOwnership.class);
+        org.mockito.Mockito.when(ownership.acceptsLiveWork()).thenReturn(true);
+        var service = new MarketDataIngestionServiceImpl(queue, metrics, ownership);
+        var hex = java.util.HexFormat.of();
+        var control = hex.parseHex("000100080000000100000064");
+        service.handleIncomingBinarySlice(control, Integer.MAX_VALUE, 2, "test");
+        service.handleIncomingBinaryFrame(hex.parseHex("000200080000000100000064"), "test");
+        service.handleIncomingBinaryFrame(hex.parseHex("000200080000000100000064000800"), "test");
+        service.handleIncomingBinaryFrame(hex.parseHex("000100080000000100000064ff"), "test");
+        service.handleIncomingBinaryFrame(control, "test");
+        dispatcher = new IngestionWorker(queue, new KiteBinaryPacketDecoder(metrics), router, metrics);
+        dispatcher.stop();
+        dispatcher.run(); // deterministically drain all envelopes before closing the lane
+        router.stop(2000);
+        router = null;
+        assertEquals(List.of(1L), delivered);
+        assertEquals(List.of("INVALID_SLICE", "MISSING_PACKET_LENGTH", "TRUNCATED_PACKET", "TRAILING_BYTES"),
+                metrics.corrupt);
+        assertEquals(0, metrics.envelopeFailures.get());
+    }
+
+    @Test
+    void twoLtpThenFullRejectsAll207PrefixesAtDecodeAndBothIngressGates() {
+        // Build independently of the decoder test helpers. Two LTPs precede one FULL.
+        ByteBuffer wire = ByteBuffer.allocate(208).order(ByteOrder.BIG_ENDIAN);
+        wire.putShort((short) 3);
+        wire.putShort((short) 8).putInt(101).putInt(10001);
+        wire.putShort((short) 8).putInt(102).putInt(10002);
+        wire.putShort((short) 184).putInt(103).putInt(10003);
+        for (int field : new int[]{4, 10000, 17, 5, 6, 9900, 10100, 9800, 9850,
+                1766999900, 90, 100, 80, 1767000000}) {
+            wire.putInt(field);
+        }
+        for (int rank = 0; rank < 10; rank++) {
+            wire.putInt(10 + rank).putInt(rank < 5 ? 10002 - rank : 9999 + rank)
+                    .putShort((short) 1).putShort((short) 0);
+        }
+        assertEquals(208, wire.position());
+        byte[] frame = wire.array();
+        var expected = List.of(101L, 102L, 103L);
+        var decoder = new KiteBinaryPacketDecoder();
+        var queue = new TestRingBuffer();
+        var metrics = new RecordingMetrics(new CountDownLatch(0));
+        var delivered = new CopyOnWriteArrayList<Long>();
+        router = new InstrumentPartitionRouter(1, 256, LANE_SUBMIT_TIMEOUT_MILLIS,
+                new RecordingAdapter(delivered, new CountDownLatch(0)), metrics);
+        router.start();
+        var ownership = mock(LiveGatewayOwnership.class);
+        when(ownership.acceptsLiveWork()).thenReturn(true);
+        var service = new MarketDataIngestionServiceImpl(queue, metrics, ownership);
+        var socket = mock(WebSocket.class);
+        var connection = new WebSocketConnection(ConnectionIdentifier.primary());
+        connection.setSocket(socket);
+        var bridge = mock(RustFrameForwardingBridge.class);
+        when(bridge.tryForward(any(), any(), any())).thenReturn(true);
+        var listener = new WebSocketFrameListener(connection, service, mock(HeartbeatMonitor.class),
+                mock(WebSocketLivenessHealthIndicator.class), () -> {}, bridge);
+
+        for (int length = 1; length < frame.length; length++) {
+            var slice = new RawPacketEnvelope(frame, 0, length, 17, Instant.EPOCH, "test");
+            assertTrue(decoder.decode(slice).isEmpty(), "prefix length " + length);
+            assertEquals(expected, decoder.decode(RawPacketEnvelope.wrap(frame, "test"))
+                    .stream().map(RawQuotePacket::instrumentToken).toList(), "recovery after " + length);
+            service.handleIncomingBinarySlice(frame, 0, length, "test");
+            listener.onBinary(socket, ByteBuffer.wrap(frame, 0, length), true);
+        }
+        listener.onBinary(socket, ByteBuffer.wrap(frame), true);
+        verify(bridge).tryForward(eq(new byte[]{0}), any(), eq("kite"));
+        verify(bridge).tryForward(eq(frame), any(), eq("kite"));
+        verifyNoMoreInteractions(bridge);
+
+        service.handleIncomingBinaryFrame(frame, "test");
+        dispatcher = new IngestionWorker(queue, new KiteBinaryPacketDecoder(metrics), router, metrics);
+        dispatcher.stop();
+        dispatcher.run();
+        router.stop(2000);
+        router = null;
+        assertEquals(2 * 206, metrics.corrupt.size()); // one byte is a heartbeat on both paths
+        assertEquals(0, metrics.envelopeFailures.get());
+        assertEquals(expected, delivered);
+    }
+
     private void startDispatcher(TestRingBuffer ringBuffer, PacketDecoder decoder, RecordingMetrics metrics) {
         dispatcher = new IngestionWorker(ringBuffer, decoder, router, metrics);
         dispatcherExecutor = Executors.newSingleThreadExecutor();
@@ -267,7 +376,9 @@ class IngestionWorkerBatchIsolationTest {
         public void recordPacketIngested(RawTickType type) {}
 
         @Override
-        public void recordPacketCorrupt(String reason) {}
+        public void recordPacketCorrupt(String reason) { corrupt.add(reason); }
+
+        final List<String> corrupt = new CopyOnWriteArrayList<>();
 
         @Override
         public void recordPipelineLatency(long latencyMicros) {}

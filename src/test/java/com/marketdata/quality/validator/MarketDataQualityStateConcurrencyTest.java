@@ -298,7 +298,10 @@ class MarketDataQualityStateConcurrencyTest {
         MarketDataQualityValidatorImpl validator = validator(List.of(new MonotonicVolumeRule()));
         assertEquals(QualityViolationType.INSTRUMENT_IDENTITY_UNAVAILABLE,
                 validator.validate(tick(100, 0), "test").violations().get(0).violationType());
-        Instrument absentVersion = instrument("FIRST", null);
+        assertThrows(NullPointerException.class, () -> instrument("FIRST", null));
+        // Simulate a malformed external identity even though the constructor now prevents it.
+        Instrument absentVersion = spy(instrument("FIRST", UUID.randomUUID()));
+        doReturn(null).when(absentVersion).versionId();
         assertEquals(QualityViolationType.INSTRUMENT_IDENTITY_UNAVAILABLE,
                 validator.validate(tick(100, 0), "test", absentVersion).violations().get(0).violationType());
         assertEquals(QualityViolationType.INSTRUMENT_IDENTITY_UNAVAILABLE,

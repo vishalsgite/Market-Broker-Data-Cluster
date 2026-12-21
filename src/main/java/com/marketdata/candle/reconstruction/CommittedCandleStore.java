@@ -1,5 +1,7 @@
 package com.marketdata.candle.reconstruction;
 
+import com.marketdata.observation.ObservationOrder;
+
 import com.marketdata.candle.model.CandleBar;
 import com.marketdata.candle.model.TimeFrame;
 import com.marketdata.persistence.entity.TickEntity;
@@ -88,29 +90,33 @@ public class CommittedCandleStore {
                 """, params(key).addValue("retryAt", time(retryAt)).addValue("reason", reason));
     }
 
+    private String observationsTable() {
+        return ObservationOrder.registry(jdbc.getJdbcOperations()) ? "market_tick_observations" : "market_ticks";
+    }
+
     List<Observation> observations(Key key, Instant start, Instant end) {
         return jdbc.query("""
-                SELECT last_price, volume_traded, open_interest FROM market_ticks WHERE
-                """ + SCOPE + """
+                SELECT last_price, volume_traded, open_interest FROM
+                """ + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end
-                ORDER BY time, system_ingress_time, tick_id
-                """, range(key, start, end), (rs, n) -> new Observation(rs.getBigDecimal("last_price"),
+                ORDER BY
+                """ + ObservationOrder.sql(false), range(key, start, end), (rs, n) -> new Observation(rs.getBigDecimal("last_price"),
                 rs.getObject("volume_traded", Long.class), rs.getObject("open_interest", Long.class)));
     }
 
     Long priorVolume(Key key, Instant sessionStart, Instant since) {
         return jdbc.query("""
-                SELECT volume_traded FROM market_ticks WHERE
-                """ + SCOPE + """
+                SELECT volume_traded FROM
+                """ + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end AND volume_traded >= 0
-                ORDER BY time DESC, system_ingress_time DESC, tick_id DESC LIMIT 1
-                """, range(key, sessionStart, since), (rs, n) -> rs.getLong(1)).stream().findFirst().orElse(null);
+                ORDER BY
+                """ + ObservationOrder.sql(true) + " LIMIT 1", range(key, sessionStart, since), (rs, n) -> rs.getLong(1)).stream().findFirst().orElse(null);
     }
 
     Optional<Instant> followingVolume(Key key, Instant after, Instant sessionEnd) {
         return jdbc.query("""
-                SELECT time FROM market_ticks WHERE
-                """ + SCOPE + """
+                SELECT time FROM
+                """ + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end AND volume_traded >= 0
                 ORDER BY time LIMIT 1
                 """, range(key, after, sessionEnd), (rs, n) -> rs.getTimestamp(1).toInstant()).stream().findFirst();

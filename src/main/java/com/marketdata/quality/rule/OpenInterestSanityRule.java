@@ -36,7 +36,7 @@ public class OpenInterestSanityRule implements QualityRule {
             ));
         }
 
-        if (previousState == null || previousState.openInterest() == 0 || tick.openInterest() == null) {
+        if (previousState == null || previousState.openInterest() == null || tick.openInterest() == null) {
             return Optional.empty();
         }
 

@@ -229,7 +229,8 @@ class CandleCorrectionEnginePostgresTest {
                         null, null, "controlled closure", null),
                 new VerifiedSessionController.ImportDay(fri.plusDays(2), VerifiedSessionController.Type.CLOSED,
                         null, null, "controlled closure", null)));
-        var earlier = Instant.now();
+        var earlier = recordedCalendarCut();
+        assertEquals("UNAVAILABLE", calendar.resolve(segment, monday, earlier.minusNanos(1_000), 2).status());
         var verified = calendar.resolve(segment, monday, earlier, 2);
         assertEquals("COMPLETE", verified.status());
         assertEquals(List.of(fri, monday), verified.sessions().stream().map(VerifiedSessionController.Day::date).toList());
@@ -237,10 +238,23 @@ class CandleCorrectionEnginePostgresTest {
         assertEquals(mondayStart.plusSeconds(2700), verified.sessions().getLast().expiringIndexContractsEnd());
         calendar.record(segment, List.of(new VerifiedSessionController.ImportDay(monday, VerifiedSessionController.Type.SPECIAL,
                 mondayStart, mondayStart.plusSeconds(1800), "controlled early closure revision", null)));
-        var revised = calendar.resolve(segment, monday, Instant.now(), 2);
+        var revisionCut = recordedCalendarCut();
+        assertTrue(revisionCut.isAfter(earlier));
+        var revised = calendar.resolve(segment, monday, revisionCut, 2);
         assertEquals(mondayStart.plusSeconds(1800), revised.sessions().getLast().end());
         assertEquals(verified.sessions(), calendar.resolve(segment, monday, earlier, 2).sessions());
         assertEquals("UNAVAILABLE", calendar.resolve(MarketSegment.NSE_EQUITY, monday, Instant.now(), 2).status());
+    }
+
+    private Instant recordedCalendarCut() {
+        // PostgreSQL assigns recorded_at. Immediately sampling the JVM clock can predate the insert.
+        var cut = jdbc.queryForObject("SELECT max(recorded_at) FROM verified_trading_session_evidence",
+                Timestamp.class).toInstant();
+        // resolve rejects future cuts. Also ensure the next revision can have a distinct database time.
+        await().atMost(Duration.ofSeconds(10)).until(() -> !Instant.now().isBefore(cut)
+                && Boolean.TRUE.equals(jdbc.queryForObject("SELECT clock_timestamp() > ?",
+                        Boolean.class, Timestamp.from(cut))));
+        return cut;
     }
 
     @Test

@@ -49,9 +49,20 @@ public class InMemoryCandleAggregator implements CandleAggregator {
     @org.springframework.beans.factory.annotation.Value("${marketdata.candle.committed-reconstruction:false}")
     private boolean committedReconstruction;
 
+    @org.springframework.beans.factory.annotation.Value("${marketdata.quality.max-staleness-ms:10000}")
+    private Long exchangeBudgetMillis;
+
     @Override
     public void processTick(NormalizedTick tick) {
         if (committedReconstruction) return;
+        if (tick.wireObservation() != null && tick.wireObservation().delivery() != null) {
+            Instant cutoff = clock.instant();
+            if (exchangeBudgetMillis == null || exchangeBudgetMillis < 0
+                    || tick.timestampSource() != com.marketdata.normalization.model.TimestampSource.EXCHANGE_WIRE
+                    || tick.exchangeTimestamp() == null || tick.exchangeTimestamp().isAfter(tick.systemIngressTimestamp())
+                    || tick.systemIngressTimestamp().isAfter(cutoff)
+                    || tick.exchangeTimestamp().isBefore(cutoff.minusMillis(exchangeBudgetMillis))) return;
+        }
         Instant eventTime = tick.exchangeTimestamp() != null ? tick.exchangeTimestamp() : tick.systemIngressTimestamp();
         TimeFrame baseFrame = TimeFrame.ONE_MINUTE;
 
@@ -72,8 +83,9 @@ public class InMemoryCandleAggregator implements CandleAggregator {
             bucket = candleBuffer.getOrCreateBucket(tick.instrumentToken(), bucketStart, bucketEnd, baseFrame);
         }
         if (!bucket.tryUpdateWithTick(tick.lastPrice(), tick.totalVolume(), tick.openInterest(),
-                eventTime, tick.systemIngressTimestamp())) {
-            lateTickHandler.handleLateArrivingTick(tick, key);
+                eventTime, tick.systemIngressTimestamp(),
+                tick.wireObservation() == null ? null : tick.wireObservation().delivery())) {
+            if (bucket.isClosed()) lateTickHandler.handleLateArrivingTick(tick, key);
             return;
         }
 

@@ -24,7 +24,7 @@ public class MonotonicVolumeRule implements QualityRule {
 
     @Override
     public Optional<QualityViolationRecord> evaluate(NormalizedTick tick, TickSanityState previousState) {
-        if (previousState == null || previousState.totalVolume() == 0 || tick.totalVolume() == null) {
+        if (previousState == null || previousState.totalVolume() == null || tick.totalVolume() == null) {
             return Optional.empty(); // Initial state, cannot validate delta
         }
 

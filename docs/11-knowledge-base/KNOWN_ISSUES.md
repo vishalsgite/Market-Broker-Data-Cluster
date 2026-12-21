@@ -1,5 +1,14 @@
 # Known Issues
 
+## VYT-E2E-02A Run 1 ? unresolved boundaries
+
+- **KI-69 ? G24**. The asynchronous Kite mapping listener can skip an overlapping sync in KiteInstrumentMappingSyncService.sync. Snapshot and contract-spec recording can also fail independently of SQL activation. A valid local cache does not certify complete historical mappings. Reconcile per-version mappings, specs and snapshots after overlap and crash before relying on replay. Preserve historical rows.
+- **KI-70 / G16**. Java retains the signed index word under wireObservation.fields.indexChangeRaw. Scale and equivalence to a close-based calculation remain unconfirmed. The Rust path still skips the word. Consumer adoption and real-feed parity remain open.
+- **KI-71 / G04**. Legacy SQL rows lack a timestamp source. Java replay labels them MISSING. The Rust decoder can substitute last trade for exchange time without keeping both. Require separate route qualification.
+- **KI-72 / G16**. Legacy SQL tick IDs omit additive fields. An equal ID with conflicting stored provenance now fails the write. Resolve any such batch before advancing offsets. A durable unique frame key, producer sequence and wider signed quantity contracts remain unqualified.
+
+See [02A verification](../08-testing/IMPLEMENTATION_02A.md).
+
 ## F.4R actual power interruption and live reconnect evidence
 
 The broker-free BSS-01R follow-up fixed local terminal handling, deferred peer-close accounting, and generation reconciliation on the replacement S1 branch. The original deployed F.4R result remains retained. See the [recovery review and live gates](../08-testing/BROKER_SESSION_RECOVERY.md).
@@ -113,3 +122,13 @@ boundary for this restructuring effort.
 | ID | Description | Status | Evidence |
 | --- | --- | --- | --- |
 | KI-68 | PostgreSQL detected a `market_ticks` insert deadlock during the 18 December live smoke. The async writer diverted a 34-tick batch to disk. | Recovered in the observation window. Recurrence has not been measured. | S1 replayed the same spool file about 18 seconds later. All 19,411 accepted identities were present in Kafka and TimescaleDB at the bounded cutoff. The affected persistence and replay source matched the pre-extraction baseline. [BSS-01L live report](../08-testing/BSS_LIVE_VERIFICATION.md#measurement-boundary-and-operations) |
+
+### KI-73 Delivery retention and handover
+V50 addresses KI-72 for versioned Java ingress only. Projection readers cannot enumerate every delivery. Retention, process generation handover, native parity and replay checkpoints remain qualification gates. Redis fences incomparable generations until explicit lifecycle intervention or expiry.
+
+### KI-74 Typed input adoption
+The internal adapter and bounded state require one explicitly bound owner per provider, master, session and generation. There is no authorized native state-only ingress, typed Redis projection, archive reader or public consumer yet. Resolve these before activating a new provider. The price-only legacy quality path still fences cumulative decreases across dates until an authorized session reset.
+
+### KI-75 Delivery review limits
+
+A bounded admission window cannot prove historical uniqueness after process loss. Reconcile from durable Kafka and SQL before switching owners. Delayed positions outside the retained window require explicit investigation. An unresolved mapping cannot migrate across masters by receipt order. Only verified routing context qualifies a cache read. Redis cold recovery assumes a surviving marker and evidence pair. Do not mix writers across deployments or rely on an expired key as a generation fence. Multi-instance handover, journal producer availability, catalog convergence and production retention sizing remain open.

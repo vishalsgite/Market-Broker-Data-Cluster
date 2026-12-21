@@ -1,5 +1,7 @@
 package com.marketdata.ingestion.model;
 
+import com.marketdata.observation.Delivery;
+
 import java.time.Instant;
 import java.util.Objects;
 
@@ -9,11 +11,17 @@ public record RawPacketEnvelope(
         int length,
         long ingressNanos,
         Instant ingressTimestamp,
-        String connectionId
+        String connectionId, Delivery.Capture capture
 ) {
+    public RawPacketEnvelope(byte[] payload, int offset, int length, long ingressNanos,
+                             Instant ingressTimestamp, String connectionId) {
+        this(payload, offset, length, ingressNanos, ingressTimestamp, connectionId, Delivery.accept());
+    }
+
     public RawPacketEnvelope {
+        Objects.requireNonNull(capture);
         Objects.requireNonNull(payload, "Payload byte array cannot be null");
-        if (length <= 0 || offset < 0 || (offset + length) > payload.length) {
+        if (length <= 0 || offset < 0 || offset > payload.length - length) {
             throw new IllegalArgumentException("Invalid byte slice bounds: offset=" + offset + ", length=" + length);
         }
     }

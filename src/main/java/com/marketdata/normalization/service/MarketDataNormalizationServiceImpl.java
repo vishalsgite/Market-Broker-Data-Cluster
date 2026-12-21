@@ -92,7 +92,8 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
             Instrument instrument = instrumentResolver.resolveByToken(rawPacket.instrumentToken()).orElse(null);
 
             // 2. Execute Price, Unit, Depth, and Timestamp Normalization
-            Instant ingressTimestamp = nanoClock.instant();
+            // Compatibility inputs without a captured envelope retain the legacy clock.
+            Instant ingressTimestamp = rawPacket.origin() == null ? nanoClock.instant() : rawPacket.origin().receivedAt();
             enrichedEvent = normalizationMapper.mapToNormalizedEvent(rawPacket, instrument, ingressTimestamp);
 
         } catch (Exception e) {

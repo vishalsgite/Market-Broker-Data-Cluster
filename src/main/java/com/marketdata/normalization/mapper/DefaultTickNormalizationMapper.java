@@ -14,6 +14,7 @@ import com.marketdata.normalization.unit.PriceUnitConverter;
 import com.marketdata.normalization.unit.VolumeAndOiNormalizer;
 import org.springframework.stereotype.Component;
 
+import com.marketdata.common.models.WireObservation;
 import java.math.BigDecimal;
 import java.time.Instant;
 
@@ -44,6 +45,10 @@ public class DefaultTickNormalizationMapper implements TickNormalizationMapper {
             Instant systemIngressTime
     ) {
         RawTickType tickType = rawPacket.tickType();
+        var origin = rawPacket.origin();
+        if (origin != null) {
+            systemIngressTime = java.util.Objects.requireNonNull(origin.receivedAt(), "Missing Kite receipt time");
+        }
         PriceScaleSpec scaleSpec = priceConverter.resolveScaleSpec(resolvedInstrument);
 
         ResolvedTimestamp resolvedTs = timestampNormalizer.normalizeTimestamp(
@@ -107,6 +112,17 @@ public class DefaultTickNormalizationMapper implements TickNormalizationMapper {
 
         OrderBookDepth orderBookDepth = depthMapper.mapDepth(rawPacket.depth(), scaleSpec);
 
+        WireObservation wire = null;
+        if (origin != null) {
+            int size = origin.packetLength();
+            boolean full = size == 184 || size == 188;
+            wire = new WireObservation("KITE_V3", resolvedInstrument == null ? null : resolvedInstrument.versionId(),
+                    origin.packetIndex(), new WireObservation.Fields(size, scaleSpec.divisorPowerOfTen(),
+                    openPrice, highPrice, lowPrice, closePrice, origin.indexChangeRaw(),
+                    full || size == 32 ? secondsOrZero(rawPacket.exchangeTimestamp()) : null,
+                    full ? secondsOrZero(rawPacket.lastTradedTimestamp()) : null, origin.extensionRaw()), origin.delivery());
+        }
+
         NormalizedTick normalizedTick = new NormalizedTick(
                 rawPacket.instrumentToken(),
                 resolvedTs.systemIngressTimestamp(),
@@ -122,7 +138,7 @@ public class DefaultTickNormalizationMapper implements TickNormalizationMapper {
                 orderBookDepth,
                 totalBuyQty,
                 totalSellQty,
-                rawPacket.lastTradedTimestamp()
+                rawPacket.lastTradedTimestamp(), wire
         );
 
         return new EnrichedNormalizedEvent(
@@ -137,5 +153,9 @@ public class DefaultTickNormalizationMapper implements TickNormalizationMapper {
                 orderBookDepth,
                 context
         );
+    }
+
+    private static long secondsOrZero(Instant value) {
+        return value == null ? 0L : value.getEpochSecond();
     }
 }

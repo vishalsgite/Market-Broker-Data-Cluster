@@ -24,7 +24,7 @@ class JdbcTimescaleTickRepositoryIntegrationTest {
     private static JdbcTimescaleTickRepository repository;
 
     @BeforeAll
-    static void startPostgresAndCreateSchema() {
+    static void startPostgresAndCreateSchema() throws Exception {
         String isolatedPort = System.getProperty("isolated.test.postgres.port");
         DriverManagerDataSource dataSource;
         if (isolatedPort != null && !isolatedPort.isBlank()) {
@@ -66,11 +66,14 @@ class JdbcTimescaleTickRepositoryIntegrationTest {
                     total_sell_quantity INTEGER,
                     exchange_timestamp TIMESTAMPTZ,
                     last_traded_timestamp TIMESTAMPTZ,
+                    observation_provenance JSONB,
                     market_depth JSONB,
                     canonical_instrument_id UUID,
                     PRIMARY KEY (time, instrument_token, tick_id)
                 )
                 """);
+        jdbcTemplate.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V50__market_tick_deliveries.sql")));
         repository = new JdbcTimescaleTickRepository(
                 jdbcTemplate, new NamedParameterJdbcTemplate(jdbcTemplate)
         );
@@ -109,5 +112,29 @@ class JdbcTimescaleTickRepositoryIntegrationTest {
         assertEquals(eventTime.minusMillis(1), persisted.getFirst().exchangeTimestamp());
         // Task 2.17: last-traded timestamp must round-trip distinctly from exchange timestamp.
         assertEquals(lastTradedTime, persisted.getFirst().lastTradedTimestamp());
+    }
+
+    @Test
+    void refusesConflictingWireEvidenceWithoutChangingLegacyTickIds() {
+        var mapper = new com.marketdata.persistence.mapper.DefaultPersistenceEntityMapper();
+        // A genuine conflict reuses the same capture, not just the same legacy fingerprint.
+        var capture = com.marketdata.observation.Delivery.accept();
+        var price = new com.marketdata.normalization.unit.SegmentPriceUnitConverter();
+        var normalizer = new com.marketdata.normalization.mapper.DefaultTickNormalizationMapper(price,
+                new com.marketdata.normalization.unit.VolumeAndOiNormalizer(),
+                new com.marketdata.normalization.timestamp.ExchangeTimestampNormalizer(),
+                new com.marketdata.normalization.mapper.DepthNormalizationMapper(price));
+        var rows = java.util.stream.IntStream.of(11, 12).mapToObj(value -> {
+            var bytes = com.marketdata.ingestion.parser.KiteObservationTest.word(32, 24, value);
+            var receipt = com.marketdata.ingestion.parser.KiteObservationTest.RECEIPT;
+            var packet = new com.marketdata.ingestion.parser.KiteBinaryPacketDecoder().decode(
+                    new com.marketdata.ingestion.model.RawPacketEnvelope(bytes, 0, bytes.length, 1, receipt, "fixture", capture));
+            return mapper.toTickEntity(normalizer.mapToNormalizedEvent(packet.getFirst(), null, receipt).tick());
+        }).toList();
+        assertEquals(rows.getFirst().tickId(), rows.getLast().tickId());
+        assertEquals(1, repository.batchInsertTicks(List.of(rows.getFirst())));
+        assertEquals(0, repository.batchInsertTicks(List.of(rows.getFirst())));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> repository.batchInsertTicks(List.of(rows.getLast())));
     }
 }

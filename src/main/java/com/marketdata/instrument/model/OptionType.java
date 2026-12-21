@@ -6,7 +6,7 @@ public enum OptionType {
 
     public static OptionType fromString(String raw) {
         if (raw == null || raw.isBlank()) return null;
-        String val = raw.trim().toUpperCase();
+        String val = MasterIdentity.text(raw);
         if ("CE".equals(val)) return CE;
         if ("PE".equals(val)) return PE;
         return null;

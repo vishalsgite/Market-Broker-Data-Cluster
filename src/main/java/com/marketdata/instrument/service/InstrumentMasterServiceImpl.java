@@ -1,5 +1,7 @@
 package com.marketdata.instrument.service;
 
+import com.marketdata.instrument.controller.exception.MasterDownloadFailedException;
+import com.marketdata.instrument.controller.exception.MasterValidationException;
 import com.marketdata.instrument.model.DerivativeContract;
 import com.marketdata.instrument.model.Instrument;
 import com.marketdata.instrument.model.MasterSyncStatus;
@@ -56,6 +58,7 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
     @PostConstruct
     @Override
     public synchronized void initializeCacheOnStartup() {
+        startupNotification = null;
         initializing = true;
         try {
             loadInitialMaster();
@@ -76,6 +79,10 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
             List<Instrument> instruments = repository.loadInstrumentsByVersion(active.versionId());
             List<DerivativeContract> derivatives = repository.loadDerivativesByVersion(active.versionId());
 
+            validateVersion(active.versionId(), new ParsedMasterResult(instruments, derivatives, active.totalRecords()));
+            if (active.derivativeCount() != derivatives.size()) {
+                throw new IllegalStateException("Active master derivative count mismatch");
+            }
             resolver.reloadCache(instruments, derivatives);
             log.info("Startup Instrument Cache ready with {} active instruments.", instruments.size());
             notifyMasterSync(new InstrumentMasterSyncedEvent(active.versionId(), instruments, derivatives));
@@ -91,57 +98,46 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
         String sourceUrl = provider.getSourceUrl();
         log.info("STARTING INSTRUMENT MASTER SYNC: New Version ID = {}", newVersionId);
 
+        if (sourceUrl == null || sourceUrl.isBlank()) throw new IllegalStateException("Missing master source");
         MasterVersionRecord initialRecord = MasterVersionRecord.createInitial(newVersionId, sourceUrl);
         repository.createMasterVersion(initialRecord);
 
-        long startDownloadTime = System.currentTimeMillis();
-        ParsedMasterResult parsedResult;
-
+        ParsedMasterResult result;
+        Runnable install;
+        MasterVersionRecord active;
         try {
-            // 1. Stream Download and Parsing
             try (InputStream stream = provider.downloadInstrumentsStream()) {
-                parsedResult = parser.parse(stream, newVersionId);
+                result = parser.parse(stream, newVersionId);
             }
+            validateVersion(newVersionId, result);
+            install = resolver.prepareReload(result.instruments(), result.derivatives());
+            active = repository.persistAndActivate(newVersionId, result.instruments(), result.derivatives());
+        } catch (Exception failure) {
+            try {
+                repository.updateMasterVersionStatus(newVersionId, MasterSyncStatus.FAILED, 0, 0, 0);
+            } catch (RuntimeException statusError) {
+                failure.addSuppressed(statusError);
+            }
+            // Only row and validation messages generated locally may enter the diagnostic.
+            String reason = failure instanceof MasterValidationException
+                    || (failure instanceof MasterDownloadFailedException && failure.getMessage() != null
+                    && failure.getMessage().startsWith("Invalid Kite master"))
+                    ? failure.getMessage() : failure.getClass().getSimpleName();
+            log.error("Master candidate {} rejected ({})", newVersionId, reason);
+            throw new IllegalStateException("Instrument master synchronization failed", failure);
+        }
 
-            // 2. Strict Mathematical & Structural Invariants Validation
-            validator.validateMasterOrThrow(parsedResult);
+        // Listener failures must propagate without changing an already committed version to FAILED.
+        install.run();
+        notifyMasterSync(new InstrumentMasterSyncedEvent(newVersionId, result.instruments(), result.derivatives()));
+        return active;
+    }
 
-            // 3. Batch Persistence to TimescaleDB / Postgres
-            log.info("Persisting parsed instruments into database for version: {}...", newVersionId);
-            repository.saveInstrumentsBatch(parsedResult.instruments());
-            repository.saveDerivativesBatch(parsedResult.derivatives());
-
-            // 4. Update status in registry
-            int eqCount = (int) parsedResult.instruments().stream().filter(i -> "EQ".equals(i.instrumentType().name())).count();
-            repository.updateMasterVersionStatus(
-                    newVersionId,
-                    MasterSyncStatus.ACTIVE,
-                    parsedResult.totalProcessedCount(),
-                    eqCount,
-                    parsedResult.derivatives().size()
-            );
-
-            // 5. Activate New Version in DB (Supercedes previous version)
-            repository.activateMasterVersion(newVersionId);
-
-            // 6. Hot-reload In-Memory Resolver Cache (Zero downtime)
-            resolver.reloadCache(parsedResult.instruments(), parsedResult.derivatives());
-
-            // 7. R7 remediation: notify canonical-identity sync listeners (e.g.
-            // KiteInstrumentMappingSyncService) that a new instrument set is live.
-            notifyMasterSync(new InstrumentMasterSyncedEvent(
-                    newVersionId, parsedResult.instruments(), parsedResult.derivatives()));
-
-            long totalDuration = System.currentTimeMillis() - startDownloadTime;
-            log.info("INSTRUMENT MASTER SYNC COMPLETED SUCCESSFULLY in {}ms! Total Instruments: {}, Version: {}",
-                    totalDuration, parsedResult.totalProcessedCount(), newVersionId);
-
-            return repository.getActiveMasterVersion().orElseThrow();
-
-        } catch (Exception e) {
-            log.error("CRITICAL: Instrument Master Sync FAILED for version: {}", newVersionId, e);
-            repository.updateMasterVersionStatus(newVersionId, MasterSyncStatus.FAILED, 0, 0, 0);
-            throw new RuntimeException("Instrument Master synchronization failed: " + e.getMessage(), e);
+    private void validateVersion(UUID expected, ParsedMasterResult result) {
+        validator.validateMasterOrThrow(result);
+        if (result.instruments().stream().anyMatch(row -> !expected.equals(row.versionId()))
+                || result.derivatives().stream().anyMatch(row -> !expected.equals(row.versionId()))) {
+            throw new IllegalStateException("Master version mismatch");
         }
     }
 
@@ -149,6 +145,7 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
         if (initializing) {
             startupNotification = event;
         } else {
+            startupNotification = null;
             eventPublisher.publishEvent(event);
         }
     }
@@ -176,9 +173,11 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
             throw new IllegalArgumentException("Cannot rollback: Target version contains no persisted records: " + versionId);
         }
 
+        validateVersion(versionId, new ParsedMasterResult(instruments, derivatives, instruments.size()));
+        Runnable install = resolver.prepareReload(instruments, derivatives);
         repository.activateMasterVersion(versionId);
-        resolver.reloadCache(instruments, derivatives);
-        eventPublisher.publishEvent(new InstrumentMasterSyncedEvent(versionId, instruments, derivatives));
+        install.run();
+        notifyMasterSync(new InstrumentMasterSyncedEvent(versionId, instruments, derivatives));
         log.info("Rollback complete. Active version is now: {}", versionId);
     }
 }

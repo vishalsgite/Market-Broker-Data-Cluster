@@ -2,6 +2,12 @@
 
 ## Current release boundary
 
+**02A.2b, local Java changes.** The normalized envelope carries optional wire evidence including day fields, layout and raw index change. Receipt time precedes lane processing. Apply V49 before running a writer. See [observation verification](../08-testing/IMPLEMENTATION_02A.md). Live fidelity, Rust parity and downstream adoption remain open.
+
+**Run 1 R2, local implementation.** Shared venue-qualified comparison keys guard duplicate listings and contracts. Resolver snapshots freeze nested lists and refuse stale installation. See [R2 checks](../08-testing/IMPLEMENTATION_02A.md#run-1-r2-identity-and-snapshot-verification). Historical archive and full mapping recovery qualification remain outstanding. The release hold remains in effect.
+
+**20 December 2026 ? VYT-E2E-02A Run 1, local changes.** The Kite CSV importer rejects malformed candidates before installation. JDBC writes and status transitions share a transaction, with resolver state prepared before activation. Java Kite decoding validates the full frame before dispatch and counts complete unsupported packets separately. See [the offline verification boundary](../08-testing/IMPLEMENTATION_02A.md). Retain the release hold. The changes do not qualify historical archives, independent Rust decoding, live recovery or downstream field survival.
+
 **December 16 F.4/F.4R status.** Fresh pinned FULL delivery and independent candle checks passed in the retained 66.43-minute sample. Actual power loss truncated Kafka tails while PostgreSQL retained 44 normalized identities absent from the recovered broker. A separate profile transport failure blocked reconnect. The development freeze and live release hold are active. See the [review, acceptance ledger and evidence](NIFTY_F4_F4R_QUALIFICATION.md) before applying the historical release findings below.
 
 F.3A reproduced a hard-stop gap between Kafka acknowledgement and the asynchronous tick database write. An isolated legacy repair matched all 8,275 accepted identities after restoring the 32 missing records and preserved the original fixture. The opt-in topic-pinned consumer reconciles newly marked accepted live ticks through the existing SQL and candle-rebuild transaction, then commits its Kafka offsets. The full main regression with the opt-in integration case passed 921 tests with one skip. Activation, retained-source bootstrap, and final live qualification remain owner-controlled release gates. [Recovery runbook](../09-operations/RUNBOOKS.md#recover-committed-live-tick-identities)

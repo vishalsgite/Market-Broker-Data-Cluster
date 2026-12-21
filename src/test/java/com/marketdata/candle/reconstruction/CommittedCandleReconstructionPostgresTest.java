@@ -80,7 +80,8 @@ class CommittedCandleReconstructionPostgresTest {
                     reason TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL
                 );
                 """);
-        for (String migration : List.of("V25__candle_correction_outbox.sql", "V48__committed_candle_reconstruction.sql")) {
+        for (String migration : List.of("V25__candle_correction_outbox.sql", "V48__committed_candle_reconstruction.sql",
+                "V49__tick_observation_provenance.sql")) {
             jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration", migration)));
         }
     }
