@@ -108,7 +108,10 @@ public class CommittedCandleReconstruction {
         for (Instant start : starts) {
             var observations = store.observations(key, start, start.plusSeconds(60));
             if (observations.isEmpty()) return false;
-            CandleBar candidate = computeMinute(key.token(), start, observations, store.priorVolume(key, sessionStart, start), now);
+            String authority = observations.getFirst().authority();
+            if (observations.stream().anyMatch(row -> !java.util.Objects.equals(authority, row.authority()))) return false;
+            CandleBar candidate = computeMinute(key.token(), start, observations,
+                    store.priorVolume(key, sessionStart, start, authority), now);
             var change = prepare(key, candidate);
             if (change == null) return false;
             changes.add(change);

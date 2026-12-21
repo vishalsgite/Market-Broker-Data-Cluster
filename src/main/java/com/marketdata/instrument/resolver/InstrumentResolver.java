@@ -21,6 +21,8 @@ public interface InstrumentResolver {
     List<DerivativeContract> getActiveFutures(String underlying);
     List<LocalDate> getAvailableExpiries(String underlying);
     UUID getActiveMasterVersion();
+    /** Build without touching the active view. Run once after commit. Stale or repeated installation fails. */
+    Runnable prepareReload(List<Instrument> instruments, List<DerivativeContract> derivatives);
     void reloadCache(List<Instrument> instruments, List<DerivativeContract> derivatives);
     int totalLoadedInstruments();
 }

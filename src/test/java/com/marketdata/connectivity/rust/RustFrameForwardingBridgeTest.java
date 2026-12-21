@@ -137,6 +137,38 @@ class RustFrameForwardingBridgeTest {
         assertThat(bridge.framesSpooledForRecovery()).isZero();
     }
 
+    @Test
+    @Timeout(10)
+    void asynchronousKiteFallbackRetainsReceiptAndOwnsInput() throws Exception {
+        var owner = mock(com.marketdata.connectivity.ownership.LiveGatewayOwnership.class);
+        when(owner.acceptsLiveWork()).thenReturn(true);
+        var queue = mock(com.marketdata.ingestion.buffer.IngestionRingBuffer.class);
+        when(queue.offer(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        var sink = new com.marketdata.ingestion.service.MarketDataIngestionServiceImpl(queue,
+                mock(com.marketdata.ingestion.metrics.IngestionMetricsRecorder.class), owner);
+        var manager = healthyManager();
+        var release = new CountDownLatch(1);
+        when(manager.forwardRawFrames(anyList(), eq("kite"))).thenAnswer(call -> {
+            release.await(3, java.util.concurrent.TimeUnit.SECONDS);
+            throw new java.io.IOException("fixture");
+        });
+        bridge = new RustFrameForwardingBridge(Optional.of(manager), sink, newSpooler());
+        var bytes = com.marketdata.ingestion.parser.KiteObservationTest.frame(32);
+        long start = System.nanoTime();
+        assertThat(bridge.tryForward(bytes, "fixture", "kite")).isTrue();
+        long end = System.nanoTime();
+        java.util.Arrays.fill(bytes, (byte) 0);
+        release.countDown();
+        pollUntil(() -> bridge.framesFallenBackAsync() == 1, Duration.ofSeconds(5));
+        var captured = org.mockito.ArgumentCaptor.forClass(com.marketdata.ingestion.model.RawPacketEnvelope.class);
+        verify(queue).offer(captured.capture());
+        var envelope = captured.getValue();
+        assertThat(envelope.ingressNanos()).isBetween(start, end);
+        var packet = new com.marketdata.ingestion.parser.KiteBinaryPacketDecoder().decode(envelope).getFirst();
+        assertThat(packet.origin().receivedAt()).isEqualTo(envelope.ingressTimestamp());
+        assertThat(packet.origin().indexChangeRaw()).isEqualTo(-77);
+    }
+
     // ---- B3: granular BatchResult counters must be recorded, not just "submitted" ----
 
     @Test

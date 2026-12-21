@@ -418,3 +418,12 @@ documents linked above for exhaustive field-by-field detail rather than
 duplicating them — update those documents first when implementation changes,
 then update the relevant section reference here if the summary above becomes
 stale.
+
+## Java tick evidence extension (02A.2b)
+
+Live normalized tick schema v1 gains optional payload.wireObservation. Existing consumers can ignore it. No key, event ID, topic or type changes. A missing object means unknown provenance for the additional fields.
+
+- protocol identifies the decoder convention (KITE_V3). masterVersion is the resolved local UUID. packetIndex is zero-based in the frame and counts unsupported packets.
+- fields.packetLength records actual bytes. fields.divisorPowerOfTen describes conversion of integer prices. dayOpen, dayHigh, dayLow and close are normalized decimals or absent. Use close as a provider reference only.
+- fields.indexChangeRaw and extensionRaw preserve signed 32-bit patterns without claiming units. exchangeSeconds and lastTradeSeconds distinguish a present zero word from an absent field. Use timestampSource for effective time. systemIngressTimestamp records application ingestion before asynchronous work.
+- The extension supplies neither exchange sequence nor subscription intent. Never infer venue time from receipt, cache freshness, Kafka time or publication. Replay of rows lacking V49 evidence marks source MISSING.

@@ -11,7 +11,6 @@ import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.util.*;
@@ -105,13 +104,16 @@ public class JdbcInstrumentRepository implements InstrumentRepository {
             int equities,
             int derivatives
     ) {
+        if (status == MasterSyncStatus.ACTIVE || status == MasterSyncStatus.SUPERSEDED) {
+            throw new IllegalArgumentException("Use transactional activation");
+        }
         String sql = """
             UPDATE instrument_master_versions
             SET status = :status,
                 total_records = :total,
                 equity_count = :eq,
                 derivative_count = :deriv
-            WHERE version_id = :versionId
+            WHERE version_id = :versionId AND status = 'PENDING'
         """;
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("status", status.name())
@@ -120,7 +122,9 @@ public class JdbcInstrumentRepository implements InstrumentRepository {
                 .addValue("deriv", derivatives)
                 .addValue("versionId", versionId);
 
-        jdbcTemplate.update(sql, params);
+        if (jdbcTemplate.update(sql, params) != 1) {
+            throw new IllegalStateException("Expected a pending master");
+        }
     }
 
     @Override
@@ -129,30 +133,52 @@ public class JdbcInstrumentRepository implements InstrumentRepository {
             SELECT * FROM instrument_master_versions
             WHERE status = 'ACTIVE'
             ORDER BY version_number DESC
-            LIMIT 1
+            LIMIT 2
         """;
         List<MasterVersionRecord> res = jdbcTemplate.query(sql, VERSION_ROW_MAPPER);
-        return res.isEmpty() ? Optional.empty() : Optional.of(res.getFirst());
+        if (res.size() > 1) throw new IllegalStateException("Conflicting active master versions");
+        return res.stream().findFirst();
+    }
+
+    @Override
+    @Transactional
+    public MasterVersionRecord persistAndActivate(UUID versionId, List<Instrument> instruments,
+                                                  List<DerivativeContract> derivatives) {
+        saveInstrumentsBatch(instruments);
+        saveDerivativesBatch(derivatives);
+        lockVersions();
+        getActiveMasterVersion(); // Refuse conflicting incumbents before supersession.
+        int equities = (int) instruments.stream().filter(i -> i.instrumentType() == InstrumentType.EQ).count();
+        updateMasterVersionStatus(versionId, MasterSyncStatus.VALIDATING,
+                instruments.size(), equities, derivatives.size());
+        switchActive(versionId, MasterSyncStatus.VALIDATING);
+        return getActiveMasterVersion().orElseThrow();
     }
 
     @Override
     @Transactional
     public void activateMasterVersion(UUID versionId) {
-        // Step 1: Mark old active versions as SUPERSEDED
-        String deprecateSql = "UPDATE instrument_master_versions SET status = 'SUPERSEDED' WHERE status = 'ACTIVE'";
-        jdbcTemplate.update(deprecateSql, new MapSqlParameterSource());
+        lockVersions();
+        if (getActiveMasterVersion().filter(v -> v.versionId().equals(versionId)).isPresent()) return;
+        switchActive(versionId, MasterSyncStatus.SUPERSEDED);
+    }
 
-        // Step 2: Activate new version
-        String activateSql = """
-            UPDATE instrument_master_versions
-            SET status = 'ACTIVE', activated_at = :now
-            WHERE version_id = :versionId
-        """;
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("now", Timestamp.from(Instant.now()))
-                .addValue("versionId", versionId);
+    // Both writers serialize the short status transition. Readers retain the old committed view.
+    private void lockVersions() {
+        jdbcTemplate.getJdbcTemplate().execute(
+                "LOCK TABLE instrument_master_versions IN SHARE ROW EXCLUSIVE MODE");
+    }
 
-        jdbcTemplate.update(activateSql, params);
+    private void switchActive(UUID versionId, MasterSyncStatus expected) {
+        jdbcTemplate.update("UPDATE instrument_master_versions SET status = 'SUPERSEDED' WHERE status = 'ACTIVE'",
+                new MapSqlParameterSource());
+        int changed = jdbcTemplate.update("""
+                UPDATE instrument_master_versions v SET status = 'ACTIVE', activated_at = COALESCE(activated_at, clock_timestamp())
+                WHERE version_id = :id AND status = :expected AND total_records > 0
+                  AND total_records = (SELECT count(*) FROM exchange_instruments WHERE version_id = v.version_id)
+                  AND derivative_count = (SELECT count(*) FROM derivative_contracts WHERE version_id = v.version_id)
+                """, new MapSqlParameterSource("id", versionId).addValue("expected", expected.name()));
+        if (changed != 1) throw new IllegalStateException("Master unavailable or persisted counts differ");
     }
 
     @Override
@@ -287,50 +313,78 @@ public class JdbcInstrumentRepository implements InstrumentRepository {
         return rows.stream().findFirst();
     }
 
+    // C collation is exact for printable ASCII. Include control/non-ASCII candidates for
+    // Java trim and ROOT folding (including expansions). Apply ambiguity/recency only afterwards.
+    // Both identifiers are internal SQL constants, never provider or request values.
+    private static String candidates(String column, String parameter) {
+        return "(upper(btrim(" + column + ") COLLATE \"C\") IN (:" + parameter + ") OR "
+                + column + " COLLATE \"C\" ~ '[^ -~]')";
+    }
+
+    private static Set<String> keys(Collection<String> values) {
+        Set<String> keys = new HashSet<>();
+        for (var value : values) {
+            String key = MasterIdentity.text(value);
+            if (!key.isEmpty()) keys.add(key);
+        }
+        return keys;
+    }
+
     @Override
     public Optional<Instrument> findActiveBySymbol(String tradingSymbol) {
+        String symbol = MasterIdentity.text(tradingSymbol);
+        if (symbol.isEmpty()) return Optional.empty();
         String sql = """
             SELECT i.* FROM exchange_instruments i
             JOIN instrument_master_versions v ON i.version_id = v.version_id
-            WHERE i.trading_symbol = :symbol AND v.status = 'ACTIVE'
-        """;
-        List<Instrument> res = jdbcTemplate.query(sql, new MapSqlParameterSource("symbol", tradingSymbol), INSTRUMENT_ROW_MAPPER);
-        return res.isEmpty() ? Optional.empty() : Optional.of(res.getFirst());
+            WHERE v.status = 'ACTIVE' AND %s
+            """.formatted(candidates("i.trading_symbol", "symbol"));
+        var rows = jdbcTemplate.query(sql, new MapSqlParameterSource("symbol", symbol), INSTRUMENT_ROW_MAPPER);
+        var matches = rows.stream().filter(i -> symbol.equals(MasterIdentity.text(i.tradingSymbol())))
+                .limit(2).toList();
+        return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
     }
 
     @Override
     public List<DerivativeContract> findActiveOptionChain(String underlying, LocalDate expiryDate) {
+        String key = MasterIdentity.text(underlying);
+        if (key.isEmpty() || expiryDate == null) return List.of();
         String sql = """
             SELECT d.* FROM derivative_contracts d
             JOIN instrument_master_versions v ON d.version_id = v.version_id
-            WHERE d.underlying = :underlying 
-              AND d.expiry_date = :expiry 
+            WHERE %s AND d.expiry_date = :expiry AND d.option_type IS NOT NULL
               AND v.status = 'ACTIVE'
-            ORDER BY d.strike_price ASC, d.option_type ASC
-        """;
+            ORDER BY d.strike_price ASC, d.option_type ASC, d.instrument_token
+        """.formatted(candidates("d.underlying", "underlying"));
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("underlying", underlying)
+                .addValue("underlying", key)
                 .addValue("expiry", Date.valueOf(expiryDate));
-
-        return jdbcTemplate.query(sql, params, DERIVATIVE_ROW_MAPPER);
+        return jdbcTemplate.query(sql, params, DERIVATIVE_ROW_MAPPER).stream()
+                .filter(d -> key.equals(MasterIdentity.text(d.underlying()))).toList();
     }
 
     @Override
     public List<Instrument> findKnownIndices(Collection<String> symbols) {
-        if (symbols == null || symbols.isEmpty()) {
-            return List.of();
-        }
+        if (symbols == null || symbols.isEmpty()) return List.of();
+        var wanted = keys(symbols);
+        if (wanted.isEmpty()) return List.of();
         String sql = """
-            SELECT DISTINCT ON (i.instrument_token) i.*
-            FROM exchange_instruments i
+            SELECT i.* FROM exchange_instruments i
             JOIN instrument_master_versions v ON i.version_id = v.version_id
             WHERE i.instrument_type = 'INDEX'
               AND v.status IN ('ACTIVE', 'SUPERSEDED')
-              AND (upper(i.trading_symbol) IN (:symbols) OR upper(i.name) IN (:symbols))
+              AND (%s OR %s)
             ORDER BY i.instrument_token, v.version_number DESC
-        """;
-        return jdbcTemplate.query(sql, new MapSqlParameterSource("symbols",
-                symbols.stream().map(String::toUpperCase).toList()), INSTRUMENT_ROW_MAPPER);
+        """.formatted(candidates("i.trading_symbol", "symbols"), candidates("i.name", "symbols"));
+        Map<Long, Instrument> latest = new LinkedHashMap<>();
+        jdbcTemplate.query(sql, new MapSqlParameterSource("symbols", wanted), (ResultSet rs) -> {
+            long token = rs.getLong("instrument_token");
+            if (!latest.containsKey(token) && (wanted.contains(MasterIdentity.text(rs.getString("trading_symbol")))
+                    || wanted.contains(MasterIdentity.text(rs.getString("name"))))) {
+                latest.put(token, INSTRUMENT_ROW_MAPPER.mapRow(rs, 0));
+            }
+        });
+        return List.copyOf(latest.values());
     }
 
     @Override
@@ -344,17 +398,19 @@ public class JdbcInstrumentRepository implements InstrumentRepository {
         if (underlyings == null || underlyings.isEmpty() || (!includeOptions && !includeFutures)) {
             return List.of();
         }
+        var wanted = keys(underlyings);
+        if (wanted.isEmpty()) return List.of();
         StringBuilder sql = new StringBuilder("""
-            SELECT DISTINCT ON (d.instrument_token) d.*
+            SELECT d.*
             FROM derivative_contracts d
             JOIN instrument_master_versions v ON d.version_id = v.version_id
-            WHERE upper(d.underlying) IN (:underlyings)
+            WHERE %s
               AND v.status IN ('ACTIVE', 'SUPERSEDED')
               AND ((:includeOptions AND d.option_type IS NOT NULL AND d.strike_price IS NOT NULL)
                 OR (:includeFutures AND d.option_type IS NULL))
-            """);
+            """.formatted(candidates("d.underlying", "underlyings")));
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("underlyings", underlyings.stream().map(String::toUpperCase).toList())
+                .addValue("underlyings", wanted)
                 .addValue("includeOptions", includeOptions)
                 .addValue("includeFutures", includeFutures);
         if (expiries != null && !expiries.isEmpty()) {
@@ -366,6 +422,13 @@ public class JdbcInstrumentRepository implements InstrumentRepository {
             params.addValue("strikes", strikes);
         }
         sql.append(" ORDER BY d.instrument_token, v.version_number DESC");
-        return jdbcTemplate.query(sql.toString(), params, DERIVATIVE_ROW_MAPPER);
+        Map<Long, DerivativeContract> latest = new LinkedHashMap<>();
+        jdbcTemplate.query(sql.toString(), params, (ResultSet rs) -> {
+            long token = rs.getLong("instrument_token");
+            if (!latest.containsKey(token) && wanted.contains(MasterIdentity.text(rs.getString("underlying")))) {
+                latest.put(token, DERIVATIVE_ROW_MAPPER.mapRow(rs, 0));
+            }
+        });
+        return List.copyOf(latest.values());
     }
 }

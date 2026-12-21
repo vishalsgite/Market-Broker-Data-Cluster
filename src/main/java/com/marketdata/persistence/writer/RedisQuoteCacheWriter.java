@@ -56,14 +56,36 @@ public class RedisQuoteCacheWriter {
     private static final byte[] CAS_SCRIPT = ("""
             local tsKey = KEYS[1]
             local dataKey = KEYS[2]
-            local newTs = tonumber(ARGV[1])
-            local ttlSeconds = ARGV[3]
-            local existingTsRaw = redis.call('GET', tsKey)
-            if existingTsRaw and tonumber(existingTsRaw) >= newTs then
-                return 0
+            -- Keep integer milliseconds compatible with old markers. Compare sub-ms
+            -- digits separately because Lua doubles cannot represent epoch nanos.
+            local function parts(ts)
+                local stamp, scope, pos, event = string.match(ts, '^([^|]+)|([^|]+)|(%d+)|(%d*)$')
+                local ms, ns = string.match(stamp or ts, '^(-?%d+)%.?(%d*)$')
+                return tonumber(ms), tonumber(ns) or 0, scope, pos, event
             end
-            redis.call('SET', tsKey, ARGV[1], 'EX', ttlSeconds)
-            redis.call('SET', dataKey, ARGV[2], 'EX', ttlSeconds)
+            local newTs, newNs, scope, pos, event = parts(ARGV[1])
+            local ttlSeconds = ARGV[3]
+            for i = 1, #KEYS, 2 do
+            local existingTsRaw = redis.call('GET', KEYS[i])
+            if existingTsRaw then
+                local oldTs, oldNs, oldScope, oldPos, oldEvent = parts(existingTsRaw)
+                if not oldTs or oldTs > newTs or (oldTs == newTs and oldNs > newNs) then return 0 end
+                if oldScope then
+                    if not scope or oldPos >= pos then return 0 end
+                    if oldScope ~= scope then
+                        local base = string.match(scope, '^(.+:)[%x%-]+$')
+                        if not base or oldScope ~= base .. 'null' then return 0 end
+                    end
+                    if oldEvent ~= '' and oldEvent > event then return 0 end
+                elseif oldTs == newTs and oldNs == newNs then
+                    return 0
+                end
+            end
+            end
+            for i = 1, #KEYS, 2 do
+                redis.call('SET', KEYS[i], ARGV[1], 'EX', ttlSeconds)
+                redis.call('SET', KEYS[i+1], ARGV[2], 'EX', ttlSeconds)
+            end
             return 1
             """).getBytes(StandardCharsets.UTF_8);
 
@@ -89,16 +111,23 @@ public class RedisQuoteCacheWriter {
 
     public void updateQuoteCache(QuoteSnapshot snapshot) {
         long token = snapshot.instrumentToken();
+        if (snapshot.evidence() != null && snapshot.evidence().delivery() != null) {
+            if (snapshot.evidence().exchangeFloor() != null
+                    && snapshot.evidence().exchangeFloor().isAfter(snapshot.lastUpdated())) return;
+            if (snapshot.canonicalInstrumentId() != null && (snapshot.evidence().masterVersion() == null
+                    || !validMapping(snapshot.canonicalInstrumentId()))) return;
+            if (!l1QuoteCache.containsKey(token) && !loadCold(token, true)) return;
+        }
 
         // 1. L1 In-Memory atomic compare-and-swap: never let an older/equal-timestamped
         // update replace a newer one (lock-free merge(), no explicit locking).
         AtomicBoolean accepted = new AtomicBoolean(true);
-        l1QuoteCache.merge(token, snapshot, (existing, incoming) -> {
+        QuoteSnapshot selected = l1QuoteCache.merge(token, snapshot, (existing, incoming) -> {
             if (!isStrictlyNewer(incoming, existing)) {
                 accepted.set(false);
                 return existing;
             }
-            return incoming;
+            return incoming.advance(existing);
         });
 
         if (!accepted.get()) {
@@ -110,7 +139,7 @@ public class RedisQuoteCacheWriter {
 
         // 2. Asynchronous L2 Redis update on a virtual thread; the tick hot path never
         // blocks on Redis availability or latency.
-        virtualThreadExecutor.execute(() -> writeThroughToRedis(snapshot));
+        virtualThreadExecutor.execute(() -> writeThroughToRedis(selected));
     }
 
     /** Batch variant: dispatches each snapshot through the same CAS path. No single-caller
@@ -137,7 +166,42 @@ public class RedisQuoteCacheWriter {
         if (existingTs == null) {
             return true;
         }
-        return incomingTs.isAfter(existingTs);
+        if (incomingTs.isBefore(existingTs)) return false;
+        var old = existing.evidence();
+        var next = incoming.evidence();
+        if (old == null || old.delivery() == null) return incomingTs.isAfter(existingTs);
+        if (next == null || next.delivery() == null || !old.delivery().provider().equals(next.delivery().provider())
+                || !old.delivery().generation().equals(next.delivery().generation())
+                || !java.util.Objects.equals(old.masterVersion(), next.masterVersion())) return false;
+        return next.delivery().comparePosition(old.delivery()) > 0
+                && (event(old).isEmpty() || event(next).isEmpty() || event(old).compareTo(event(next)) <= 0);
+    }
+
+    private static boolean validMapping(String id) {
+        try {
+            return java.util.UUID.fromString(id).toString().equalsIgnoreCase(id);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static String scope(QuoteSnapshot value) {
+        var e = value.evidence();
+        var d = e.delivery();
+        return d.provider() + ":" + d.generation() + ":" + e.masterVersion() + ":" + value.instrumentToken()
+                + ":" + value.canonicalInstrumentId();
+    }
+
+    private static String event(QuoteSnapshot.Evidence e) {
+        if (e.exchangeFloor() == null) return "";
+        return String.format(java.util.Locale.ROOT, "%019d%09d", e.exchangeFloor().getEpochSecond(), e.exchangeFloor().getNano());
+    }
+
+    private static String suffix(QuoteSnapshot snapshot) {
+        if (snapshot.evidence() == null || snapshot.evidence().delivery() == null) return "";
+        var d = snapshot.evidence().delivery();
+        return "|" + scope(snapshot) + "|" + String.format(java.util.Locale.ROOT, "%019d%010d%010d",
+                d.frame(), d.packet(), d.component()) + "|" + event(snapshot.evidence());
     }
 
     private void writeThroughToRedis(QuoteSnapshot snapshot) {
@@ -147,19 +211,27 @@ public class RedisQuoteCacheWriter {
             byte[] tsKeyBytes = stringSerializer.serialize(baseKey + TS_SUFFIX);
             @SuppressWarnings("unchecked")
             byte[] dataBytes = ((RedisSerializer<Object>) redisTemplate.getValueSerializer()).serialize(snapshot);
-            byte[] tsArgBytes = stringSerializer.serialize(String.valueOf(snapshot.lastUpdated().toEpochMilli()));
+            byte[] tsArgBytes = stringSerializer.serialize(snapshot.lastUpdated().toEpochMilli() + "."
+                    + String.format(java.util.Locale.ROOT, "%06d", snapshot.lastUpdated().getNano() % 1_000_000) + suffix(snapshot));
             byte[] ttlArgBytes = stringSerializer.serialize(String.valueOf(QUOTE_TTL.toSeconds()));
 
+            String alias = REDIS_KEY_PREFIX + REDIS_TOKEN_NAMESPACE + snapshot.instrumentToken();
+            boolean dual = snapshot.canonicalInstrumentId() != null && snapshot.evidence() != null
+                    && snapshot.evidence().delivery() != null;
+            byte[][] args = dual
+                    ? new byte[][]{tsKeyBytes, dataKeyBytes, stringSerializer.serialize(alias + TS_SUFFIX),
+                            stringSerializer.serialize(alias), tsArgBytes, dataBytes, ttlArgBytes}
+                    : new byte[][]{tsKeyBytes, dataKeyBytes, tsArgBytes, dataBytes, ttlArgBytes};
             Long result = redisTemplate.execute((RedisCallback<Long>) connection ->
-                    connection.scriptingCommands().eval(
-                            CAS_SCRIPT, ReturnType.INTEGER, 2,
-                            tsKeyBytes, dataKeyBytes, tsArgBytes, dataBytes, ttlArgBytes));
+                    connection.scriptingCommands().eval(CAS_SCRIPT, ReturnType.INTEGER, dual ? 4 : 2, args));
 
             if (result != null && result == 1L) {
                 metricsFacade.incrementRedisQuoteWrites();
             } else {
                 // Lost the race to a newer concurrent writer, or the key already held a newer
                 // timestamp -- expected under concurrent updates, not a failure.
+                if (snapshot.evidence() != null && snapshot.evidence().delivery() != null)
+                    l1QuoteCache.remove(snapshot.instrumentToken(), snapshot);
                 metricsFacade.incrementRedisQuoteStaleRejected();
             }
         } catch (Exception e) {
@@ -181,29 +253,54 @@ public class RedisQuoteCacheWriter {
         return REDIS_KEY_PREFIX + REDIS_TOKEN_NAMESPACE + snapshot.instrumentToken();
     }
 
-    public Optional<QuoteSnapshot> getLatestQuote(long instrumentToken) {
-        QuoteSnapshot l1 = l1QuoteCache.get(instrumentToken);
-        if (l1 != null) {
-            return Optional.of(l1);
-        }
+    /** Require verified routing context for authority. The legacy token lookup is last-known evidence. */
+    public Optional<QuoteSnapshot> getBoundQuote(com.marketdata.observation.MarketObservation.Scope scope) {
+        if (scope.role() != com.marketdata.observation.MarketObservation.Role.LIVE) return Optional.empty();
+        return getLatestQuote(scope.securityId()).filter(q -> {
+            var e = q.evidence();
+            return q.instrumentToken() == scope.securityId() && q.lastUpdated() != null
+                    && e != null && e.delivery() != null && scope.provider().equals(e.delivery().provider())
+                    && scope.generation().equals(e.delivery().generation()) && scope.master().equals(e.masterVersion())
+                    && scope.venue().equals(e.venue()) && scope.segment().equals(e.segment())
+                    && scope.canonical().toString().equals(q.canonicalInstrumentId())
+                    && scope.session().equals(q.lastUpdated().atZone(
+                            com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID).toLocalDate());
+        });
+    }
 
+    public Optional<QuoteSnapshot> getLatestQuote(long instrumentToken) {
+        if (!l1QuoteCache.containsKey(instrumentToken)) loadCold(instrumentToken, false);
+        return Optional.ofNullable(l1QuoteCache.get(instrumentToken)).filter(QuoteSnapshot::available);
+    }
+
+    // Only a confirmed miss permits a fresh binding. An outage can hide a newer
+    // durable winner or an exchange floor preserved across clockless updates.
+    private boolean loadCold(long token, boolean admitting) {
         try {
-            // Token-only lookup: can only find token-namespaced L2 entries (no canonical id is
-            // known by this caller). Canonical-keyed entries are only reachable via the L1
-            // cache above or a canonical-id-aware lookup, which has no caller today.
-            Object cached = redisTemplate.opsForValue().get(REDIS_KEY_PREFIX + REDIS_TOKEN_NAMESPACE + instrumentToken);
-            if (cached instanceof QuoteSnapshot qs) {
-                l1QuoteCache.put(instrumentToken, qs);
-                return Optional.of(qs);
-            }
+            String key = REDIS_KEY_PREFIX + REDIS_TOKEN_NAMESPACE + token;
+            Object cached = redisTemplate.opsForValue().get(key);
+            if (cached == null) return !admitting || Boolean.FALSE.equals(redisTemplate.hasKey(key + TS_SUFFIX));
+            if (cached instanceof Map<?, ?> fields)
+                cached = QuoteReader.JSON.convertValue(fields, QuoteSnapshot.class);
+            if (!(cached instanceof QuoteSnapshot qs) || qs.instrumentToken() != token)
+                throw new IllegalStateException("Invalid cached token binding");
+            l1QuoteCache.putIfAbsent(token, qs);
+            return true;
         } catch (Exception e) {
             metricsFacade.incrementRedisQuoteWriteFailures();
-            log.warn("Failed reading quote from Redis for token {}", instrumentToken, e);
+            log.warn("Quote history unavailable for token {} ({})", token, e.getClass().getSimpleName());
+            return false;
         }
-        return Optional.empty();
+    }
+
+    private static final class QuoteReader {
+        static final com.fasterxml.jackson.databind.ObjectMapper JSON =
+                new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
+                        .disable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     }
 
     public Map<Long, QuoteSnapshot> getAllL1Quotes() {
-        return l1QuoteCache;
+        return l1QuoteCache.entrySet().stream().filter(e -> e.getValue().available())
+                .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 }

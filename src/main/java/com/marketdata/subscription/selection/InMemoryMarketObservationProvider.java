@@ -14,11 +14,37 @@ import java.util.concurrent.ConcurrentMap;
 @Component
 public class InMemoryMarketObservationProvider implements MarketObservationProvider {
 
-    private final ConcurrentMap<Long, LiquidityObservation> latest = new ConcurrentHashMap<>();
+    private record Entry(LiquidityObservation quote, com.marketdata.observation.Delivery delivery,
+                         java.util.UUID master) {
+        Entry select(Entry next) {
+            if (!quote.source().equals(next.quote.source()) || next.quote.observedAt().isBefore(quote.observedAt()))
+                return this;
+            if (delivery == null) return next;
+            return next.delivery != null && delivery.generation().equals(next.delivery.generation())
+                    && java.util.Objects.equals(master, next.master)
+                    && next.delivery.comparePosition(delivery) > 0 ? next : this;
+        }
+    }
 
+    private final ConcurrentMap<Long, Entry> latest = new ConcurrentHashMap<>();
+
+    // Normalization publishes the enriched event after validation. A partial quote cannot
+    // replace a book or refresh its age. Do not promote fallback clocks to exchange evidence.
     @EventListener
+    public void onAccepted(com.marketdata.normalization.model.EnrichedNormalizedEvent event) {
+        NormalizedTick tick = event.tick();
+        if (tick.marketDepth() != null && tick.exchangeTimestamp() != null
+                && tick.timestampSource() == com.marketdata.normalization.model.TimestampSource.EXCHANGE_WIRE) {
+            onTick(tick);
+        }
+    }
+
     public void onTick(NormalizedTick tick) {
         if (tick == null) return;
+        var wire = tick.wireObservation();
+        if (wire != null && wire.delivery() != null && (tick.exchangeTimestamp() == null
+                || tick.timestampSource() != com.marketdata.normalization.model.TimestampSource.EXCHANGE_WIRE
+                || tick.exchangeTimestamp().isAfter(tick.systemIngressTimestamp()))) return;
         OrderBookDepth depth = tick.marketDepth();
         DepthEntry bid = firstUsable(depth == null ? null : depth.bids());
         DepthEntry ask = firstUsable(depth == null ? null : depth.asks());
@@ -33,17 +59,20 @@ public class InMemoryMarketObservationProvider implements MarketObservationProvi
                 bid == null ? null : nonNegative((long) bid.quantity()),
                 ask == null ? null : positive(ask.price()),
                 ask == null ? null : nonNegative((long) ask.quantity()),
-                tick.systemIngressTimestamp(),
+                tick.exchangeTimestamp() != null && tick.exchangeTimestamp().isBefore(tick.systemIngressTimestamp())
+                        ? tick.exchangeTimestamp() : tick.systemIngressTimestamp(),
                 tick.exchangeTimestamp(),
-                "KITE_WEBSOCKET",
+                tick.wireObservation() != null && tick.wireObservation().delivery() != null
+                        ? tick.wireObservation().delivery().provider() + "_WEBSOCKET" : "KITE_WEBSOCKET",
                 depth != null
         );
-        latest.put(tick.instrumentToken(), observation);
+        latest.merge(tick.instrumentToken(), new Entry(observation, wire == null ? null : wire.delivery(),
+                wire == null ? null : wire.masterVersion()), Entry::select);
     }
 
     @Override
     public Optional<LiquidityObservation> latest(long instrumentToken) {
-        return Optional.ofNullable(latest.get(instrumentToken));
+        return Optional.ofNullable(latest.get(instrumentToken)).map(Entry::quote);
     }
 
     private static DepthEntry firstUsable(DepthEntry[] entries) {

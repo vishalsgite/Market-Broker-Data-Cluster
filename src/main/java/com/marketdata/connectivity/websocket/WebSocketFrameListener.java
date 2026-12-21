@@ -3,6 +3,7 @@ package com.marketdata.connectivity.websocket;
 import com.marketdata.connectivity.connection.WebSocketConnection;
 import com.marketdata.connectivity.heartbeat.HeartbeatMonitor;
 import com.marketdata.connectivity.rust.RustFrameForwardingBridge;
+import com.marketdata.ingestion.parser.KiteFrameParser;
 import com.marketdata.ingestion.service.MarketDataIngestionService;
 import com.marketdata.observability.health.WebSocketLivenessHealthIndicator;
 import com.marketdata.observability.metrics.MarketDataMetricsFacade;
@@ -12,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CompletionStage;
@@ -130,6 +130,7 @@ public class WebSocketFrameListener implements WebSocket.Listener {
             webSocket.request(1);
             return null;
         }
+        byte[] single = null;
         int length = data.remaining();
         if (length > 0) {
             if (discardingOversizedMessage) {
@@ -138,7 +139,7 @@ public class WebSocketFrameListener implements WebSocket.Listener {
                 if (metrics != null) {
                     metrics.incrementOversizedFramesRejected(PROVIDER_ID, "discarded_tail_after_overflow");
                 }
-            } else if (fragmentBuffer.size() + length > MAX_WEBSOCKET_MESSAGE_SIZE) {
+            } else if (length > MAX_WEBSOCKET_MESSAGE_SIZE - fragmentBuffer.size()) {
                 log.error("CRITICAL: WebSocket fragmented message exceeded max size limit of {} bytes on [{}]. Discarding message (protocol rejection, bounded memory protection).",
                         MAX_WEBSOCKET_MESSAGE_SIZE, connection.getConnectionId());
                 if (metrics != null) {
@@ -147,12 +148,17 @@ public class WebSocketFrameListener implements WebSocket.Listener {
                 fragmentBuffer.reset();
                 discardingOversizedMessage = true;
             } else {
-                byte[] chunk = new byte[length];
-                data.get(chunk);
-                try {
-                    fragmentBuffer.write(chunk);
-                } catch (IOException e) {
-                    log.error("Failed to accumulate WebSocket binary frame fragment", e);
+                if (last && fragmentBuffer.size() == 0) {
+                    // The WebSocket owns the source buffer. Transfer one independent copy to ingestion.
+                    single = new byte[length];
+                    data.get(single);
+                } else if (data.hasArray()) {
+                    fragmentBuffer.write(data.array(), data.arrayOffset() + data.position(), length);
+                    data.position(data.limit());
+                } else {
+                    byte[] chunk = new byte[length];
+                    data.get(chunk);
+                    fragmentBuffer.writeBytes(chunk);
                 }
             }
         }
@@ -160,7 +166,7 @@ public class WebSocketFrameListener implements WebSocket.Listener {
         if (last) {
             boolean wasDiscarding = discardingOversizedMessage;
             discardingOversizedMessage = false;
-            byte[] completePayload = fragmentBuffer.toByteArray();
+            byte[] completePayload = single != null ? single : fragmentBuffer.toByteArray();
             fragmentBuffer.reset();
 
             int totalLength = completePayload.length;
@@ -176,6 +182,8 @@ public class WebSocketFrameListener implements WebSocket.Listener {
                 // frame must instead take the original synchronous Java decode path below -
                 // this guarantees every frame is processed exactly once, by exactly one path.
                 boolean forwardedToRust = rustForwardingBridge != null
+                        // Send malformed messages through Java rejection accounting only.
+                        && KiteFrameParser.validate(completePayload, 0, totalLength) == null
                         && rustForwardingBridge.tryForward(completePayload, connectionId, "kite");
                 if (!forwardedToRust) {
                     ingestionService.handleIncomingBinaryFrame(completePayload, connectionId);

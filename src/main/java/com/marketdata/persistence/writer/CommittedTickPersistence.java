@@ -133,13 +133,19 @@ class CommittedTickPersistence {
             if (!raw.path("metadata").path("sourceInstanceId").asText().endsWith(EventMetadata.livePersistenceSuffix(provider))) {
                 return null;
             }
-            MarketEventEnvelope<NormalizedTick> envelope = decoder.readValue(raw);
+            // Binding via a generic JsonNode can round numeric epoch seconds through double.
+            // Parse the original record so nanosecond identity survives old numeric and ISO timestamps.
+            MarketEventEnvelope<NormalizedTick> envelope = decoder.readValue(record.value());
             var meta = envelope.metadata();
             var tick = envelope.payload();
             if (meta.eventId() == null || meta.eventType() != EventType.TICK_NORMALIZED
                     || meta.schemaVersion() != EventType.TICK_NORMALIZED.getCurrentSchemaVersion()
                     || meta.instrumentToken() <= 0 || tick == null || meta.instrumentToken() != tick.instrumentToken()) {
                 throw new IllegalArgumentException("Invalid accepted live tick envelope");
+            }
+            if (tick.wireObservation() != null && tick.wireObservation().delivery() != null
+                    && !provider.name().equals(tick.wireObservation().delivery().provider())) {
+                throw new IllegalArgumentException("Delivery origin differs from accepted source");
             }
             String canonical = meta.canonicalInstrumentId();
             String key = canonical == null ? provider.name().toLowerCase(Locale.ROOT) + ":" + tick.instrumentToken() : canonical;

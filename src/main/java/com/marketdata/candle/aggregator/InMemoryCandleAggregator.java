@@ -49,9 +49,20 @@ public class InMemoryCandleAggregator implements CandleAggregator {
     @org.springframework.beans.factory.annotation.Value("${marketdata.candle.committed-reconstruction:false}")
     private boolean committedReconstruction;
 
+    @org.springframework.beans.factory.annotation.Value("${marketdata.quality.max-staleness-ms:10000}")
+    private Long exchangeBudgetMillis;
+
     @Override
     public void processTick(NormalizedTick tick) {
         if (committedReconstruction) return;
+        if (tick.wireObservation() != null && tick.wireObservation().delivery() != null) {
+            Instant cutoff = clock.instant();
+            if (exchangeBudgetMillis == null || exchangeBudgetMillis < 0
+                    || tick.timestampSource() != com.marketdata.normalization.model.TimestampSource.EXCHANGE_WIRE
+                    || tick.exchangeTimestamp() == null || tick.exchangeTimestamp().isAfter(tick.systemIngressTimestamp())
+                    || tick.systemIngressTimestamp().isAfter(cutoff)
+                    || tick.exchangeTimestamp().isBefore(cutoff.minusMillis(exchangeBudgetMillis))) return;
+        }
         Instant eventTime = tick.exchangeTimestamp() != null ? tick.exchangeTimestamp() : tick.systemIngressTimestamp();
         TimeFrame baseFrame = TimeFrame.ONE_MINUTE;
 
@@ -59,26 +70,9 @@ public class InMemoryCandleAggregator implements CandleAggregator {
         Instant bucketEnd = bucketStart.plus(baseFrame.getDuration());
 
         CandleKey key = new CandleKey(tick.instrumentToken(), bucketStart, baseFrame);
-        MutableCandleBucket bucket = candleBuffer.getBucket(key).orElse(null);
-
         Instant currentMinuteFloor = bucketResolver.resolveFloorBucket(clock.instant(), baseFrame);
-        if (bucket == null && bucketStart.isBefore(currentMinuteFloor)) {
+        if (!candleBuffer.recordTick(key, bucketEnd, currentMinuteFloor, eventTime, tick))
             lateTickHandler.handleLateArrivingTick(tick, key);
-            return;
-        }
-
-        // getOrCreateBucket automatically seeds the bucket's startingDayVolume from the previous bucket's closing volume
-        if (bucket == null) {
-            bucket = candleBuffer.getOrCreateBucket(tick.instrumentToken(), bucketStart, bucketEnd, baseFrame);
-        }
-        if (!bucket.tryUpdateWithTick(tick.lastPrice(), tick.totalVolume(), tick.openInterest(),
-                eventTime, tick.systemIngressTimestamp())) {
-            lateTickHandler.handleLateArrivingTick(tick, key);
-            return;
-        }
-
-        // Record latest cumulative day volume for the current IST session
-        candleBuffer.recordObservedCumulativeVolume(key, eventTime, tick.systemIngressTimestamp(), tick.totalVolume());
     }
 
     @Override
@@ -96,10 +90,8 @@ public class InMemoryCandleAggregator implements CandleAggregator {
                     || bucket.getBucketEndTime().equals(watermarkThreshold));
 
             if (matchesTimeFrame && reachesWatermark) {
-                CandleBar closedBar = bucket.toImmutable(true);
-                validator.validateOrThrow(closedBar);
-
-                candleBuffer.archiveAndEvict(key, closedBar);
+                CandleBar closedBar = candleBuffer.close(key, bucket, validator::validateOrThrow).orElse(null);
+                if (closedBar == null) continue;
                 finalizedBars.add(closedBar);
 
                 eventPublisher.publishEvent(closedBar);

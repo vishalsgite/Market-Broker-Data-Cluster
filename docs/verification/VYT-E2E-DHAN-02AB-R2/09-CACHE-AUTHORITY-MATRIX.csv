@@ -1,0 +1,12 @@
+﻿Input,R1,R2,Evidence
+NFO NFO-OPT,allow,allow,R2ReviewTest.bound
+NFO INVALID,allow,deny,R2ReviewTest.bound
+BSE NFO-OPT,allow,deny,R2ReviewTest.bound
+BSE INVALID,allow,deny,R2ReviewTest.bound
+legacy no venue and segment,insufficient proof,unbound read only,oldProjectionIsEvidenceOnly
+correct cold then persisted restart,control,allow twice,redisBindingSurvivesRestart
+provider generation master canonical session security venue segment mismatches,partial checks,deny each before and after restart,redisBindingSurvivesRestart
+SHADOW or HISTORICAL,deny,deny each before and after restart,redisBindingSurvivesRestart
+canonical promotion,qualified,qualified,ReviewDeliveryTest.redisWatermarkAndPromotion
+mapping loss or conflict,hidden,hidden,ReviewDeliveryTest.redisWatermarkAndPromotion
+delayed writes,fenced,fenced,ReviewDeliveryTest.redisWatermarkAndPromotion

@@ -16,8 +16,12 @@ public class SegmentPriceUnitConverter implements PriceUnitConverter {
             return PriceScaleSpec.STANDARD_PAISE;
         }
 
-        String segment = instrument.segment().toUpperCase();
-        if (segment.startsWith("CDS") || segment.startsWith("BCD")) {
+        String segment = instrument.segment().strip().toUpperCase(java.util.Locale.ROOT);
+        // Both official v3 SDKs distinguish BCD and NCO from CDS.
+        if (segment.startsWith("BCD") || segment.startsWith("NCO")) {
+            return new PriceScaleSpec(4, 4, instrument.tickSize());
+        }
+        if (segment.startsWith("CDS")) {
             return PriceScaleSpec.CURRENCY_DERIVATIVES;
         }
 
@@ -30,7 +34,8 @@ public class SegmentPriceUnitConverter implements PriceUnitConverter {
 
     @Override
     public BigDecimal toNormalizedPrice(long rawWirePrice, PriceScaleSpec spec) {
-        if (rawWirePrice <= 0L) {
+        if (rawWirePrice < 0L) throw new IllegalArgumentException("Negative wire price");
+        if (rawWirePrice == 0L) {
             return BigDecimal.ZERO.setScale(spec.scale(), RoundingMode.UNNECESSARY);
         }
 
@@ -38,7 +43,7 @@ public class SegmentPriceUnitConverter implements PriceUnitConverter {
         BigDecimal scaled = BigDecimal.valueOf(rawWirePrice, spec.divisorPowerOfTen());
 
         if (spec.scale() != spec.divisorPowerOfTen()) {
-            return scaled.setScale(spec.scale(), RoundingMode.HALF_UP);
+            return scaled.setScale(spec.scale(), RoundingMode.UNNECESSARY);
         }
 
         return scaled;

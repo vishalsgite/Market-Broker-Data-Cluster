@@ -1,5 +1,7 @@
 package com.marketdata.quality.validator;
 
+import com.marketdata.observation.DeliveryWindow;
+
 import com.marketdata.common.models.NormalizedTick;
 import com.marketdata.instrument.model.Instrument;
 import com.marketdata.instrument.model.InstrumentType;
@@ -47,7 +49,11 @@ public class MarketDataQualityValidatorImpl implements MarketDataQualityValidato
         }
     }
 
-    private record AcceptedState(TickSanityState tick, Identity identity, UUID masterVersion) {}
+    private record AcceptedState(TickSanityState tick, Identity identity, UUID masterVersion,
+                                 DeliveryWindow<NormalizedTick> deliveries) {}
+
+    @Value("${marketdata.quality.delivery-window:64}")
+    private int deliveryWindow = DeliveryWindow.DEFAULT_LIMIT;
     private final ConcurrentHashMap<Long, AcceptedState> tokenStates = new ConcurrentHashMap<>(4096);
     private final Object[] tokenLocks = new Object[1024];
     private final Semaphore admission;
@@ -154,7 +160,29 @@ public class MarketDataQualityValidatorImpl implements MarketDataQualityValidato
 
     private LockedOutcome validateLocked(NormalizedTick tick, Identity identity,
                                           UUID masterVersion, AcceptedState previous) {
-        if (deduplicator.isDuplicate(tick)) {
+        var wire = tick.wireObservation();
+        var delivery = wire == null ? null : wire.delivery();
+        if (wire != null && wire.masterVersion() != null && !wire.masterVersion().equals(masterVersion))
+            return reject(tick, QualityViolationType.INSTRUMENT_IDENTITY_CHANGED, "Stale master evidence");
+        var window = previous == null ? new DeliveryWindow<NormalizedTick>(deliveryWindow) : previous.deliveries();
+        var status = window.inspect(delivery, tick,
+                com.marketdata.quality.deduplication.MemoryBoundedTickDeduplicator::sameDelivery);
+        switch (status) {
+            case FENCED -> {
+                return reject(tick, QualityViolationType.INSTRUMENT_IDENTITY_CHANGED, "Missing or changed authority");
+            }
+            case CONFLICT, EXPIRED -> {
+                return reject(tick, QualityViolationType.OUT_OF_ORDER_TICK, "Delivery " + status);
+            }
+            case REPEAT -> {
+                metrics.recordDuplicateDropped();
+                return reject(tick, QualityViolationType.DUPLICATE_TICK_PAYLOAD, "Repeated delivery");
+            }
+            case NEW -> { }
+        }
+        // Economic equality alone cannot suppress an independently captured delivery.
+        if ((tick.wireObservation() == null || tick.wireObservation().delivery() == null)
+                && deduplicator.isDuplicate(tick)) {
             metrics.recordDuplicateDropped();
             // R12 fix: duplicate-tick rejections were previously the only quarantine
             // outcome never published to the DLQ, leaving no audit trail for the
@@ -207,7 +235,8 @@ public class MarketDataQualityValidatorImpl implements MarketDataQualityValidato
             metrics.recordTickQuarantined();
             return LockedOutcome.of(QualityCheckResult.quarantine(violations), true);
         }
-        updateState(tick, prevState, identity, masterVersion);
+        window.record(delivery, tick);
+        updateState(tick, prevState, identity, masterVersion, window);
         deduplicator.recordAccepted(tick);
         metrics.recordTickPassed();
         return LockedOutcome.of(
@@ -229,22 +258,25 @@ public class MarketDataQualityValidatorImpl implements MarketDataQualityValidato
                 && tick.exchangeTimestamp().isBefore(previous.lastReliableExchangeTimestamp());
     }
 
-    private void updateState(NormalizedTick tick, TickSanityState prevState, Identity identity, UUID masterVersion) {
-        long totalVolume = tick.totalVolume() != null
+    private void updateState(NormalizedTick tick, TickSanityState prevState, Identity identity, UUID masterVersion,
+                             DeliveryWindow<NormalizedTick> window) {
+        Long totalVolume = tick.totalVolume() != null
                 ? tick.totalVolume()
-                : prevState != null ? prevState.totalVolume() : 0L;
-        long openInterest = tick.openInterest() != null
+                : prevState != null ? prevState.totalVolume() : null;
+        Long openInterest = tick.openInterest() != null
                 ? tick.openInterest()
-                : prevState != null ? prevState.openInterest() : 0L;
+                : prevState != null ? prevState.openInterest() : null;
         if (prevState == null) {
             tokenStates.put(tick.instrumentToken(), new AcceptedState(TickSanityState.initial(tick.instrumentToken())
                     .next(tick.lastPrice(), totalVolume, openInterest, tick.exchangeTimestamp(),
-                            tick.systemIngressTimestamp(), tick.timestampSource()), identity, masterVersion));
+                            tick.systemIngressTimestamp(), tick.timestampSource()), identity, masterVersion,
+                    window));
         } else {
             tokenStates.put(tick.instrumentToken(), new AcceptedState(prevState.next(
                     tick.lastPrice(), totalVolume, openInterest, tick.exchangeTimestamp(),
                     tick.systemIngressTimestamp(), tick.timestampSource()
-            ), identity, masterVersion));
+            ), identity, masterVersion,
+                    window));
         }
     }
 }

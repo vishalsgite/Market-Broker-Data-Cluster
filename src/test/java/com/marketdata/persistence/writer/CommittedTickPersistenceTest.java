@@ -2,6 +2,13 @@ package com.marketdata.persistence.writer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketdata.common.models.NormalizedTick;
+import com.marketdata.ingestion.parser.KiteObservationTest;
+import com.marketdata.publishing.service.MarketDataPublishingService;
+import com.marketdata.recovery.replay.HistoricalStreamReplayEngine;
+import com.marketdata.recovery.replay.ReplayRequest;
+import com.marketdata.observability.tracing.NumericTraceIdAllocator;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 import com.marketdata.config.kafka.KafkaTopicProperties;
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.instrument.canonical.LiveMarketDataProvider;
@@ -46,6 +53,26 @@ class CommittedTickPersistenceTest {
     private static final String KEY = UUID.randomUUID().toString();
 
     @Test
+    void exactNumericAndIsoReceiptIdentity() throws Exception {
+        var t = KiteObservationTest.tick(KiteObservationTest.frame(184));
+        for (var json : List.of(new ObjectMapper().findAndRegisterModules(),
+                new com.marketdata.config.application.JacksonConfig().objectMapper())) {
+            var input = wire(json, t, true);
+            var record = new org.apache.kafka.clients.consumer.ConsumerRecord<>(TOPIC, 0, 1, KEY, input.value());
+            var reader = json.readerFor(json.getTypeFactory().constructParametricType(
+                    MarketEventEnvelope.class, NormalizedTick.class));
+            var mapper = new DefaultPersistenceEntityMapper();
+            var entity = CommittedTickPersistence.decode(record, reader, json, mapper, ProviderName.KITE);
+            assertThat(entity.systemIngressTimestamp()).isEqualTo(KiteObservationTest.RECEIPT);
+            assertThat(entity.tickId()).isEqualTo(mapper.toTickEntity(t).tickId());
+            assertThat(entity.provenance().wire()).isEqualTo(t.wireObservation());
+        }
+    }
+
+    @org.junit.jupiter.api.io.TempDir
+    java.nio.file.Path archive;
+
+    @Test
     void reconcilesCommittedIdentitiesInSqlAndResumesWithoutDuplicates() throws Exception {
         var broker = new EmbeddedKafkaKraftBroker(1, 1, TOPIC);
         broker.brokerProperties(Map.of("transaction.state.log.min.isr", "1",
@@ -75,6 +102,10 @@ class CommittedTickPersistenceTest {
                       total_buy_quantity int, total_sell_quantity int, exchange_timestamp timestamptz, market_depth jsonb,
                       canonical_instrument_id uuid, last_traded_timestamp timestamptz, PRIMARY KEY(time,instrument_token,tick_id))
                     """);
+            jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/resources/db/migration/V49__tick_observation_provenance.sql")));
+            jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
+                    "src/main/resources/db/migration/V50__market_tick_deliveries.sql")));
             var repository = new JdbcTimescaleTickRepository(jdbc, new NamedParameterJdbcTemplate(source), json);
             var manager = new DataSourceTransactionManager(source);
             var topics = new KafkaTopicProperties(TOPIC, "candle", "quality", "system");
@@ -119,6 +150,59 @@ class CommittedTickPersistenceTest {
                 await(() -> groupOffset(admin, replacement.getGroupId()) > finalOffset);
                 assertThat(sqlIds(jdbc)).containsExactlyInAnyOrderElementsOf(expected);
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM market_ticks", Integer.class)).isEqualTo(33);
+
+                var receipt = KiteObservationTest.RECEIPT;
+                var inputs = List.of(KiteObservationTest.frame(8), KiteObservationTest.frame(28),
+                        KiteObservationTest.word(32, 24, 12), KiteObservationTest.frame(44),
+                        KiteObservationTest.frame(184), KiteObservationTest.frame(188),
+                        KiteObservationTest.word(184, 60, 0), KiteObservationTest.word(184, 60, 1750000005));
+                var sent = new java.util.ArrayList<NormalizedTick>();
+                writer.beginTransaction();
+                for (byte[] bytes : inputs) {
+                    var observation = KiteObservationTest.event(bytes, receipt.plusMillis(sent.size())).tick();
+                    sent.add(observation);
+                    expected.add(mapper.toTickEntity(observation).tickId());
+                    writer.send(wire(json, observation, true)).get(5, TimeUnit.SECONDS);
+                }
+                // Each additional record is a separate receipt. Keep token fixed for this
+                // one-partition identity test. The JSON mutation suite also varies token.
+                for (int size : new int[]{8, 28, 32, 44, 184, 188}) {
+                    for (int offset = 4; offset < size; offset += 4) {
+                        byte[] bytes = KiteObservationTest.frame(size);
+                        boolean orders = offset >= 64 && offset < 184 && (offset - 64) % 12 == 8;
+                        bytes[4 + offset + (orders ? 1 : 3)] ^= 1;
+                        var t = KiteObservationTest.event(bytes, receipt.plusMillis(sent.size())).tick();
+                        sent.add(t);
+                        assertThat(expected.add(mapper.toTickEntity(t).tickId())).isTrue();
+                        writer.send(wire(json, t, true)).get(5, TimeUnit.SECONDS);
+                    }
+                }
+                assertThat(sent).hasSize(123);
+                writer.commitTransaction();
+                await(() -> sqlIds(jdbc).equals(expected));
+                var archiver = new com.marketdata.persistence.archive.GzipJsonlLocalArchiver(repository,
+                        mock(com.marketdata.persistence.repository.ArchiveManifestRepository.class), json, archive.toString());
+                archiver.archiveTradingDayTicks(java.time.LocalDate.of(2025, 6, 15));
+                try (var input = new java.util.zip.GZIPInputStream(java.nio.file.Files.newInputStream(
+                        archive.resolve("market_ticks_2025-06-15.jsonl.gz")))) {
+                    var lines = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList();
+                    assertThat(lines).hasSize(sent.size());
+                    for (String line : lines) {
+                        var archived = json.readValue(line, com.marketdata.persistence.entity.TickEntity.class);
+                        assertThat(archived.provenance()).isIn(sent.stream().map(t -> mapper.toTickEntity(t).provenance()).toList());
+                    }
+                }
+                var publishing = mock(MarketDataPublishingService.class);
+                var ids = mock(NumericTraceIdAllocator.class);
+                when(ids.nextId()).thenReturn("1234567890");
+                var engine = new HistoricalStreamReplayEngine(null, null, repository, publishing, ids);
+                engine.replayHistoricalWindow(new ReplayRequest(257, receipt.minusSeconds(60),
+                        receipt.plusSeconds(60), true, false, 1));
+                var capture = ArgumentCaptor.forClass(NormalizedTick.class);
+                Mockito.verify(publishing, Mockito.times(sent.size()))
+                        .publishReplayedTick(capture.capture(), Mockito.eq("1234567890"));
+                assertThat(capture.getAllValues().stream().map(json::valueToTree).toList())
+                        .containsExactlyInAnyOrderElementsOf(sent.stream().map(json::valueToTree).toList());
             } finally {
                 replacement.stop();
             }

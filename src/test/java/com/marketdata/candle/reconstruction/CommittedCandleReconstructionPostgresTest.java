@@ -80,7 +80,8 @@ class CommittedCandleReconstructionPostgresTest {
                     reason TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL
                 );
                 """);
-        for (String migration : List.of("V25__candle_correction_outbox.sql", "V48__committed_candle_reconstruction.sql")) {
+        for (String migration : List.of("V25__candle_correction_outbox.sql", "V48__committed_candle_reconstruction.sql",
+                "V49__tick_observation_provenance.sql")) {
             jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration", migration)));
         }
     }
@@ -191,6 +192,37 @@ class CommittedCandleReconstructionPostgresTest {
                 WHERE bucket = '2026-12-15 04:31Z' AND timeframe = '1m'
                 """, BigDecimal.class)).isEqualByComparingTo("150");
         assertThat(count("candle_corrections")).isEqualTo(4);
+    }
+
+    @Test
+    void committedVolumeUsesDeliveryOrderAndFencedPreviousClose() throws Exception {
+        var migration = Files.readString(Path.of("src/main/resources/db/migration/V50__market_tick_deliveries.sql"));
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            jdbc.execute(migration);
+            checkCommittedVolumes();
+            status.setRollbackOnly(); // Leave the V49 fixture intact for the original regression cases.
+        });
+    }
+
+    private void checkCommittedVolumes() {
+        var first = com.marketdata.observation.R2ReviewTest.frameAt(59,100,120,140);
+        var next = com.marketdata.observation.R2ReviewTest.frameAt(61,150).getFirst();
+        var mapper = new com.marketdata.persistence.mapper.DefaultPersistenceEntityMapper();
+        var t = first.getFirst().exchangeTimestamp().minusSeconds(59);
+        var key = new CommittedCandleStore.Key("KITE", CANONICAL, 257, t);
+        persist(List.of(first.get(2),next,first.get(1),first.get(0)).stream()
+                .map(tick -> mapper.toTickEntity(tick).withCanonicalInstrumentId(CANONICAL.toString())
+                        .withCandleProvider("KITE")).toList());
+        var a = store.observations(key,t,t.plusSeconds(60));
+        var b = store.observations(key,t.plusSeconds(60),t.plusSeconds(120));
+        assertThat(a).extracting(CommittedCandleStore.Observation::volume).containsExactly(100L,120L,140L);
+        assertThat(CommittedCandleReconstruction.computeMinute(257,t,a,null,KNOWN_AT).volume()).isEqualTo(40);
+        var baseline = store.priorVolume(key,t,t.plusSeconds(60),b.getFirst().authority());
+        assertThat(baseline).isEqualTo(140L);
+        assertThat(store.priorVolume(key,t,t.plusSeconds(60),"unrelated")).isNull();
+        assertThat(CommittedCandleReconstruction.computeMinute(257,t.plusSeconds(60),b,baseline,KNOWN_AT)
+                .volume()).isEqualTo(10);
+        System.out.println("PROBE committed first=40 close=140 second=10 otherOwnerSeed=absent");
     }
 
     private void seed(CommittedCandleReconstruction worker) {

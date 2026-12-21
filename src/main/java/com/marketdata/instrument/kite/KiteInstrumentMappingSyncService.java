@@ -312,7 +312,7 @@ public class KiteInstrumentMappingSyncService {
      * {@link DerivativeContract} does not retain the original CSV segment column (e.g.
      * {@code NFO-OPT}/{@code NFO-FUT}), only {@code exchange} and {@code contractType} --
      * so the exchange-prefixed segment is reconstructed the same way
-     * {@code StreamingCsvInstrumentParser#isDerivativeSegment} recognizes it on the way in.
+     * {@link Instrument#validateMasterSegment()} recognizes it on the way in.
      */
     private static String deriveSegment(String exchange, boolean isOption) {
         String suffix = isOption ? "-OPT" : "-FUT";

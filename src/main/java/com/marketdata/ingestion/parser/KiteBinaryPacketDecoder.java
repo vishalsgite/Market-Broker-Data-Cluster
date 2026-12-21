@@ -1,6 +1,8 @@
 package com.marketdata.ingestion.parser;
 
+import com.marketdata.ingestion.metrics.IngestionMetricsRecorder;
 import com.marketdata.ingestion.model.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -17,113 +19,87 @@ public class KiteBinaryPacketDecoder implements PacketDecoder {
 
     private static final Logger log = LoggerFactory.getLogger(KiteBinaryPacketDecoder.class);
 
-    private static final int LTP_PACKET_BYTES = 8;
-    private static final int INDEX_QUOTE_BYTES = 28;
     private static final int INDEX_FULL_BYTES = 32;
-    private static final int QUOTE_PACKET_BYTES = 44;
     private static final int FULL_184_BYTES = 184;
     private static final int FULL_188_BYTES = 188;
 
-    @Override
-    public List<RawQuotePacket> decode(RawPacketEnvelope envelope) {
-        if (envelope == null || envelope.payload() == null) {
-            return Collections.emptyList();
-        }
+    private final IngestionMetricsRecorder metrics;
 
-        byte[] payload = envelope.payload();
-        int offset = envelope.offset();
-        int totalLength = envelope.length();
-
-        if (offset < 0 || totalLength < 2 || offset + totalLength > payload.length) {
-            if (offset >= 0 && totalLength == 1 && offset < payload.length) {
-                return Collections.emptyList();
-            }
-            log.warn("Corrupt packet frame received: offset={}, length={}, arrayLen={}",
-                    offset, totalLength, payload.length);
-            return Collections.emptyList();
-        }
-
-        ByteBuffer buffer = ByteBuffer.wrap(payload, offset, totalLength).order(ByteOrder.BIG_ENDIAN);
-        int packetCount = buffer.getShort() & 0xFFFF;
-
-        if (packetCount == 0) {
-            return Collections.emptyList();
-        }
-
-        List<RawQuotePacket> decodedPackets = new ArrayList<>(packetCount);
-
-        for (int i = 0; i < packetCount; i++) {
-            if (buffer.remaining() < 2) {
-                log.warn("Truncated frame: Expected packet length header missing at packet index {}/{}", i, packetCount);
-                break;
-            }
-
-            int packetLength = buffer.getShort() & 0xFFFF;
-            if (packetLength < LTP_PACKET_BYTES || buffer.remaining() < packetLength) {
-                log.warn("Buffer underflow or invalid packetLength: declared={} bytes, remaining={} bytes at index {}",
-                        packetLength, buffer.remaining(), i);
-                break;
-            }
-
-            int packetStart = buffer.position();
-            int packetLimit = packetStart + packetLength;
-
-            try {
-                ByteBuffer slice = buffer.slice().order(ByteOrder.BIG_ENDIAN);
-                slice.limit(packetLength);
-
-                RawQuotePacket packet = parseSinglePacket(slice, packetLength, envelope.ingressNanos());
-                if (packet != null) {
-                    decodedPackets.add(packet);
-                }
-            } catch (Exception e) {
-                log.error("Failed decoding binary sub-packet at index {} (length={})", i, packetLength, e);
-            } finally {
-                buffer.position(packetLimit);
-            }
-        }
-
-        return decodedPackets;
+    public KiteBinaryPacketDecoder() {
+        this(null);
     }
 
-    private RawQuotePacket parseSinglePacket(ByteBuffer buf, int packetLength, long ingressNanos) {
+    @Autowired
+    public KiteBinaryPacketDecoder(IngestionMetricsRecorder metrics) {
+        this.metrics = metrics;
+    }
+
+    @Override
+    public List<RawQuotePacket> decode(RawPacketEnvelope envelope) {
+        var fault = envelope == null ? KiteFrameParser.Fault.INVALID_SLICE
+                : KiteFrameParser.validate(envelope.payload(), envelope.offset(), envelope.length());
+        if (fault != null) {
+            if (metrics != null) metrics.recordPacketCorrupt(fault.name());
+            log.warn("Rejected malformed Kite frame: {}", fault);
+            return Collections.emptyList();
+        }
+        if (envelope.length() == 1) return Collections.emptyList();
+
+        ByteBuffer buffer = ByteBuffer.wrap(envelope.payload(), envelope.offset(), envelope.length())
+                .order(ByteOrder.BIG_ENDIAN);
+        int count = Short.toUnsignedInt(buffer.getShort());
+        List<RawQuotePacket> packets = new ArrayList<>(count);
+        int end = buffer.limit();
+        for (int i = 0; i < count; i++) {
+            int length = Short.toUnsignedInt(buffer.getShort());
+            int next = buffer.position() + length;
+            buffer.limit(next);
+            RawQuotePacket packet = parseSinglePacket(buffer, length, envelope, i);
+            if (packet != null) packets.add(packet);
+            buffer.limit(end).position(next);
+        }
+        return packets;
+    }
+
+    private RawQuotePacket parseSinglePacket(ByteBuffer buf, int packetLength, RawPacketEnvelope frame, int index) {
+        int start = buf.position();
         long instrumentToken = buf.getInt() & 0xFFFFFFFFL;
         RawTickType tickType = RawTickType.fromLength(packetLength);
 
+        // Absolute reads within the already validated packet. Preserve signed bits, never infer a percentage.
+        KitePacketOrigin origin = new KitePacketOrigin(frame.ingressTimestamp(), frame.connectionId(), index,
+                packetLength, tickType == RawTickType.INDEX_QUOTE ? buf.getInt(start + 24) : null,
+                packetLength == FULL_188_BYTES ? buf.getInt(start + FULL_184_BYTES) : null,
+                frame.capture().packet("KITE", index));
         return switch (tickType) {
-            case LTP -> parseLtpPacket(buf, instrumentToken, ingressNanos);
-            case INDEX_QUOTE -> parseIndexQuotePacket(buf, instrumentToken, packetLength, ingressNanos);
-            case QUOTE -> parseQuotePacket(buf, instrumentToken, ingressNanos);
-            case FULL_68 -> parseFullPacket(buf, instrumentToken, packetLength, RawTickType.FULL_68, ingressNanos);
-            case FULL_OI -> parseFullPacket(buf, instrumentToken, packetLength, RawTickType.FULL_OI, ingressNanos);
-            default -> {
-                if (packetLength == INDEX_FULL_BYTES) {
-                    yield parseIndexQuotePacket(buf, instrumentToken, packetLength, ingressNanos);
-                }
-                log.warn("Unrecognized packet signature length {} for token {}", packetLength, instrumentToken);
+            case LTP -> parseLtpPacket(buf, instrumentToken, frame.ingressNanos(), origin);
+            case INDEX_QUOTE -> parseIndexQuotePacket(buf, instrumentToken, packetLength, frame.ingressNanos(), origin);
+            case QUOTE -> parseQuotePacket(buf, instrumentToken, frame.ingressNanos(), origin);
+            case FULL_68 -> parseFullPacket(buf, instrumentToken, packetLength, RawTickType.FULL_68, frame.ingressNanos(), origin);
+            case FULL_OI -> parseFullPacket(buf, instrumentToken, packetLength, RawTickType.FULL_OI, frame.ingressNanos(), origin);
+            case UNKNOWN -> {
+                if (metrics != null) metrics.recordUnsupportedPacket();
+                log.warn("Skipped unsupported Kite packet length {}", packetLength);
                 yield null;
             }
         };
     }
 
-    private RawQuotePacket parseLtpPacket(ByteBuffer buf, long token, long ingressNanos) {
+    private RawQuotePacket parseLtpPacket(ByteBuffer buf, long token, long ingressNanos, KitePacketOrigin origin) {
         long ltpPaise = buf.getInt() & 0xFFFFFFFFL;
         return new RawQuotePacket(
                 token, RawTickType.LTP, ltpPaise, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, null, null, null, ingressNanos
+                0, 0, 0, 0, 0, 0, 0, null, null, null, ingressNanos, origin
         );
     }
 
-    private RawQuotePacket parseIndexQuotePacket(ByteBuffer buf, long token, int length, long ingressNanos) {
+    private RawQuotePacket parseIndexQuotePacket(ByteBuffer buf, long token, int length, long ingressNanos, KitePacketOrigin origin) {
         long ltpPaise = buf.getInt() & 0xFFFFFFFFL;
         long highPaise = buf.getInt() & 0xFFFFFFFFL;
         long lowPaise = buf.getInt() & 0xFFFFFFFFL;
         long openPaise = buf.getInt() & 0xFFFFFFFFL;
         long closePaise = buf.getInt() & 0xFFFFFFFFL;
-        // Bytes 24..27 in Index packet represent price change (4 bytes)
-        if (buf.remaining() >= 4) {
-            buf.getInt();
-        }
+        buf.position(buf.position() + Integer.BYTES); // change already retained in origin
         Instant exchangeTime = null;
         if (length >= INDEX_FULL_BYTES && buf.remaining() >= 4) {
             long exchangeSecs = buf.getInt() & 0xFFFFFFFFL;
@@ -134,11 +110,11 @@ public class KiteBinaryPacketDecoder implements PacketDecoder {
 
         return new RawQuotePacket(
                 token, RawTickType.INDEX_QUOTE, ltpPaise, 0, 0, 0, 0, 0,
-                openPaise, highPaise, lowPaise, closePaise, 0, 0, 0, exchangeTime, null, null, ingressNanos
+                openPaise, highPaise, lowPaise, closePaise, 0, 0, 0, exchangeTime, null, null, ingressNanos, origin
         );
     }
 
-    private RawQuotePacket parseQuotePacket(ByteBuffer buf, long token, long ingressNanos) {
+    private RawQuotePacket parseQuotePacket(ByteBuffer buf, long token, long ingressNanos, KitePacketOrigin origin) {
         long ltpPaise = buf.getInt() & 0xFFFFFFFFL;
         int lastQty = buf.getInt();
         long avgPricePaise = buf.getInt() & 0xFFFFFFFFL;
@@ -153,7 +129,7 @@ public class KiteBinaryPacketDecoder implements PacketDecoder {
         return new RawQuotePacket(
                 token, RawTickType.QUOTE, ltpPaise, lastQty, avgPricePaise, volume,
                 totalBuyQty, totalSellQty, openPaise, highPaise, lowPaise, closePaise,
-                0, 0, 0, null, null, null, ingressNanos
+                0, 0, 0, null, null, null, ingressNanos, origin
         );
     }
 
@@ -183,7 +159,7 @@ public class KiteBinaryPacketDecoder implements PacketDecoder {
             long token,
             int packetLength,
             RawTickType resolvedTickType,
-            long ingressNanos
+            long ingressNanos, KitePacketOrigin origin
     ) {
         // 1. Read 40 bytes of Quote fields (Bytes 4..43)
         long ltpPaise = buf.getInt() & 0xFFFFFFFFL;
@@ -243,7 +219,7 @@ public class KiteBinaryPacketDecoder implements PacketDecoder {
                 token, effectiveType,
                 ltpPaise, lastQty, avgPricePaise, volume, totalBuyQty, totalSellQty,
                 openPaise, highPaise, lowPaise, closePaise, oi, oiHigh, oiLow,
-                exchangeTime, lastTradedTime, depth, ingressNanos
+                exchangeTime, lastTradedTime, depth, ingressNanos, origin
         );
     }
 

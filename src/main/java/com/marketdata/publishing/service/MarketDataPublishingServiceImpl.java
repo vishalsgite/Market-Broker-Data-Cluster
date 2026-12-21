@@ -37,6 +37,32 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
     private static final Logger log = LoggerFactory.getLogger(MarketDataPublishingServiceImpl.class);
 
     private final KafkaTickEventPublisher tickPublisher;
+    private final TickCustody custody;
+    @Value("${marketdata.publishing.max-pending-ticks:65536}")
+    private int capacity = 65536;
+    @Value("${marketdata.publishing.shutdown-wait-ms:30000}")
+    private long shutdownWaitMillis = 30000;
+
+    @jakarta.annotation.PreDestroy
+    public void shutdown() { custody.drain(shutdownWaitMillis); }
+
+    @jakarta.annotation.PostConstruct
+    void validateCustodyLimits() {
+        if (capacity < 1 || shutdownWaitMillis < 0)
+            throw new IllegalArgumentException("Invalid tick custody bounds");
+    }
+
+    public int pendingTicks() { return custody.pending(); }
+
+    @Override
+    public java.util.Optional<TickCustody.Ticket> reserveIdentified(NormalizedTick tick, String traceId) {
+        return java.util.Optional.of(custody.reserve(tick, capacity, () -> {
+            var provider = liveProvider.current();
+            if (!provider.name().equals(tick.wireObservation().delivery().provider()))
+                throw new IllegalStateException("Unexpected tick owner");
+            return envelope(tick, traceId, instanceId + EventMetadata.livePersistenceSuffix(provider), provider);
+        }));
+    }
     private final KafkaDurableEventPublisher durablePublisher;
     private final MarketEventSchemaRegistry schemaRegistry;
     private final CandleRepository candleRepository;
@@ -62,6 +88,7 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
             HistoricalArchiveEventPublisher historicalArchiveEventPublisher
     ) {
         this.tickPublisher = tickPublisher;
+        this.custody = new TickCustody(tickPublisher);
         this.durablePublisher = durablePublisher;
         this.schemaRegistry = schemaRegistry;
         this.candleRepository = candleRepository;
@@ -85,8 +112,13 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
     }
 
     private CompletableFuture<PublishReceipt> publishTick(NormalizedTick tick, String traceId, String sourceInstance) {
+        return tickPublisher.publish(envelope(tick, traceId, sourceInstance, liveProvider.current()));
+    }
+
+    private MarketEventEnvelope<NormalizedTick> envelope(NormalizedTick tick, String traceId, String sourceInstance,
+                                                        com.marketdata.instrument.canonical.ProviderName provider) {
         String resolvedTraceId = resolveTraceId(traceId);
-        String canonicalId = canonicalIdResolver.resolve(liveProvider.current(), tick.instrumentToken()).orElse(null);
+        String canonicalId = canonicalIdResolver.resolve(provider, tick.instrumentToken()).orElse(null);
         EventMetadata metadata = EventMetadata.create(
                 EventType.TICK_NORMALIZED,
                 tick.instrumentToken(),
@@ -98,7 +130,7 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
         MarketEventEnvelope<NormalizedTick> envelope = new MarketEventEnvelope<>(metadata, tick);
         schemaRegistry.validateOrThrow(envelope);
 
-        return tickPublisher.publish(envelope);
+        return envelope;
     }
 
     @Override

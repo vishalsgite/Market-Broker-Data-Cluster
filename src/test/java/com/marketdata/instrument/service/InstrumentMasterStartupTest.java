@@ -60,6 +60,7 @@ class InstrumentMasterStartupTest {
         var repository = mock(InstrumentRepository.class);
         var provider = mock(InstrumentProvider.class);
         var resolver = mock(InstrumentResolver.class);
+        when(resolver.prepareReload(any(), any())).thenReturn(() -> {});
         var activated = new AtomicReference<MasterVersionRecord>();
         when(repository.getActiveMasterVersion()).thenAnswer(ignored -> Optional.ofNullable(activated.get()));
         when(provider.getSourceUrl()).thenReturn("fixture://cold-master");
@@ -70,8 +71,8 @@ class InstrumentMasterStartupTest {
                 """.getBytes(StandardCharsets.UTF_8)));
         doAnswer(invocation -> {
             activated.set(MasterVersionRecord.createInitial(invocation.getArgument(0), "fixture://cold-master"));
-            return null;
-        }).when(repository).activateMasterVersion(any());
+            return activated.get();
+        }).when(repository).persistAndActivate(any(), any(), any());
         var registrar = mock(CanonicalInstrumentMappingService.class);
         var mapping = mock(ProviderInstrumentMapping.class);
         when(mapping.validationStatus()).thenReturn(ValidationStatus.VALID);
@@ -87,6 +88,22 @@ class InstrumentMasterStartupTest {
                     .containsExactlyInAnyOrder("INDICES", "NFO-OPT");
             assertThat(activated.get()).isNotNull();
         }
+    }
+
+    @Test
+    void malformedColdStartCannotInstallOrNotify() {
+        var repository = mock(InstrumentRepository.class);
+        var provider = mock(InstrumentProvider.class);
+        var resolver = mock(InstrumentResolver.class);
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        when(provider.getSourceUrl()).thenReturn("fixture://invalid");
+        when(provider.downloadInstrumentsStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        var service = new InstrumentMasterServiceImpl(provider, new StreamingCsvInstrumentParser(),
+                new com.marketdata.instrument.validator.DefaultInstrumentValidator(), repository, resolver, events);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, service::initializeCacheOnStartup);
+        service.publishStartupMaster();
+        org.mockito.Mockito.verifyNoInteractions(events, resolver);
+        verify(repository, org.mockito.Mockito.never()).persistAndActivate(any(), any(), any());
     }
 
     static class RecordingListener {

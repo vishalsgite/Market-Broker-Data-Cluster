@@ -47,18 +47,21 @@ public class PersistenceEventListener {
         // call -- same in-memory resolver used for Phase 3 Kafka partitioning) and stamp it
         // onto both persistence targets. The live provider is resolved via LiveMarketDataProvider
         // (single authoritative seam -- see its javadoc), not hardcoded here.
-        String canonicalId = canonicalIdResolver.resolve(liveProvider.current(), event.tick().instrumentToken())
-                .orElse(null);
+        var owner = liveProvider.current();
+        var wire = event.tick().wireObservation();
+        boolean authorized = wire == null || wire.delivery() == null || owner.name().equals(wire.delivery().provider());
+        String canonicalId = authorized
+                ? canonicalIdResolver.resolve(owner, event.tick().instrumentToken()).orElse(null) : null;
 
         // 1. Update L1 + L2 Redis Quote Snapshot Cache
         QuoteSnapshot snapshot = mapper.toQuoteSnapshot(event).withCanonicalInstrumentId(canonicalId);
-        quoteCacheWriter.updateQuoteCache(snapshot);
+        if (authorized) quoteCacheWriter.updateQuoteCache(snapshot);
 
         // 2. Enqueue into lock-free TimescaleDB Micro-Batch Buffer
         TickEntity tickEntity = mapper.toTickEntity(event.tick()).withCanonicalInstrumentId(canonicalId);
         if (canonicalId != null && event.tick().timestampSource() == TimestampSource.EXCHANGE_WIRE
                 && event.tick().exchangeTimestamp() != null) {
-            tickEntity = tickEntity.withCandleProvider(liveProvider.current().name());
+            tickEntity = tickEntity.withCandleProvider(owner.name());
         }
         persistenceWriter.bufferTickForPersistence(tickEntity);
     }

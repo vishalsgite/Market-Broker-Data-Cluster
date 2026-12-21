@@ -1,0 +1,7 @@
+PROBE QFAE accepts 8 receipt price depth-presence OK
+PROBE QFAE accepts 28 receipt price depth-presence OK
+PROBE QFAE accepts 32 receipt price depth-presence OK
+PROBE QFAE accepts 44 receipt price depth-presence OK
+PROBE QFAE accepts 184 receipt price depth-presence OK
+PROBE QFAE accepts 188 receipt price depth-presence OK
+PROBE numeric raw 2025-06-15T15:06:40.123456789Z after tree 2025-06-15T15:06:40.123456700Z

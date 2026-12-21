@@ -104,7 +104,7 @@ Step-by-step, from `MarketDataNormalizationServiceImpl.normalizeAndRouteWithTrac
    - **Price scale resolution:** `priceConverter.resolveScaleSpec(resolvedInstrument)` (the
      `PriceUnitConverter` itself was not in the requested file list and is not
      analyzed here beyond its use as a dependency).
-   - **Timestamp normalization:** `timestampNormalizer.normalizeTimestamp(rawPacket.exchangeTimestamp(), systemIngressTime, tickType)`,
+   - **Timestamp normalization:** `timestampNormalizer.normalizeTimestamp(rawPacket.exchangeTimestamp(), rawPacket.lastTradedTimestamp(), systemIngressTime, tickType)`,
      implemented by `ExchangeTimestampNormalizer` (see §2.1 below).
    - **Price normalization:** `priceConverter.toNormalizedPrice(...)` applied to last/average/open/high/low/close
      prices (each stored in paise on the wire).
@@ -154,52 +154,17 @@ not re-thrown to the event listener.
 
 ### 2.1 Timestamp normalization (`ExchangeTimestampNormalizer`)
 
-Implements `TimestampNormalizer.normalizeTimestamp(rawExchangeTimestamp, systemIngressTimestamp, tickType)`,
-returning a `ResolvedTimestamp(exchangeTimestamp, systemIngressTimestamp, source)`.
-Exact rule order in the code:
+The Java live receipt is captured before asynchronous routing. The mapper uses the original envelope time even if normalization runs later. Legacy inputs without packet origin use the caller clock. Monotonic timing never supplies a wall clock.
 
-1. If `tickType` is `LTP` or `QUOTE`, the exchange timestamp is never carried on the
-   wire for those packet types → `(null, systemIngressTimestamp, TimestampSource.MISSING)`.
-   The code comment explicitly calls out that `INDEX_QUOTE` is **excluded** from this
-   branch on purpose, because Kite's 32-byte Index Quote variant (unlike the 28-byte
-   variant) does carry an exchange timestamp, and that distinction is intended to
-   flow through step 2's null-check instead.
-2. If `rawExchangeTimestamp` is `null` or before `MIN_VALID_EXCHANGE_INSTANT`
-   (`2020-01-01T00:00:00Z`, covering "null or un-traded zero-epoch contracts") →
-   `(null, systemIngressTimestamp, TimestampSource.MISSING)`.
-3. If `rawExchangeTimestamp` is after `systemIngressTimestamp + MAX_PERMISSIBLE_CLOCK_SKEW_MS`
-   (`MarketTimeConstants.MAX_PERMISSIBLE_CLOCK_SKEW_MS`) → clamp:
-   `(systemIngressTimestamp, systemIngressTimestamp, TimestampSource.CLAMPED_SKEW)`.
-4. Otherwise → `(rawExchangeTimestamp, systemIngressTimestamp, TimestampSource.EXCHANGE_WIRE)`.
+LTP and tradable quote have no exchange time. Otherwise choose a valid raw exchange instant, then a valid last-trade fallback (minimum 2020-01-01 UTC). Label these EXCHANGE_WIRE and LAST_TRADED_FALLBACK respectively. Missing both yields MISSING. Beyond the permissible future skew, use receipt with CLAMPED_SKEW and retain both raw words separately.
 
-### 2.2 Volume / OI normalization (`VolumeAndOiNormalizer`)
+### 2.2 Volume and OI
 
-Four methods, each tick-type-gated, each clamping negative raw values to the
-"missing/zero" floor rather than propagating them:
+Require nonnegative representable native counts. LTP and index have no activity fields. Only logical FULL_OI carries OI in the Java Kite path. No lot conversion. Daily totals remain snapshots.
 
-- `normalizeLastTradedQuantity(rawQty, tickType)` → `null` for `LTP`/`INDEX_QUOTE`
-  ("Explicitly missing, not zero"), else `Math.max(0, rawQty)`.
-- `normalizeCumulativeVolume(rawVolume, tickType)` → `null` for `LTP`/`INDEX_QUOTE`,
-  else `Math.max(0L, rawVolume)`.
-- `normalizeOpenInterest(rawOi, tickType)` → `null` **unless** `tickType == FULL_OI`
-  (the only tick type the code treats as actually carrying OI), else `Math.max(0L, rawOi)`.
-  Reused for OI, OI-day-high, and OI-day-low in `DefaultTickNormalizationMapper`.
-- `normalizeOrderBookTotalQuantity(rawTotalQty, tickType)` → `null` for
-  `LTP`/`INDEX_QUOTE`, else `Math.max(0, rawTotalQty)`.
+### 2.3 Depth
 
-### 2.3 Depth normalization (`DepthNormalizationMapper`)
-
-`mapDepth(rawDepth, scaleSpec)` returns `null` if `rawDepth` is `null`; otherwise
-maps `buyLevels`/`sellLevels` independently via `mapLevels`. `mapLevels` always
-produces a fixed 5-element `DepthEntry[]` array:
-
-- If the raw levels array is `null`, all 5 entries are `DepthEntry.EMPTY`.
-- For the first `min(rawLevels.length, 5)` levels: a level with `quantity() <= 0`
-  or `priceInPaise() <= 0` (or a `null` raw level) becomes `DepthEntry.EMPTY`;
-  otherwise it becomes a `DepthEntry` with the level's quantity, the
-  price-converter-normalized price, and `Math.max(0, raw.orders())`.
-- Any remaining slots up to 5 (when fewer than 5 raw levels were supplied) are
-  filled with `DepthEntry.EMPTY`.
+Return null for missing depth. Map five fixed ranks per side with immutable entries and protected arrays. Preserve individual zero fields in nonempty slots and map all-zero slots to EMPTY. Reject negative or overflowing signed quantities. Derived quote percentage requires a positive close. Redis holds prior values separately with their evidence clocks.
 
 ## 3. Canonical instrument identity model
 
@@ -782,3 +747,17 @@ was located but not quoted from directly (the directly relevant "canonical
 identity resolution inconsistency" fact was found, and is cited here from,
 `CURRENT_STATE_VALIDATED.md` instead, which contains the confirmed/corrected
 version of that finding).
+
+## Java delivery v1
+An accepted envelope gets one process incarnation and monotonic frame ordinal. Provider, frame, packet and component distinguish transport deliveries. Keep the whole envelope on retry. Delivery.key is independent of legacy event, tick and canonical identities. Never regenerate origin on replay. Economic equivalence is not proof of redelivery. V50 reconciles the stored evidence transactionally. Redis compares receipt and capture within one scope. A new writer generation needs an explicit authority handoff.
+
+## Internal typed observations
+Use EnrichedNormalizedEvent.observation with a verified exact scope and independently known availability. For independent adapter inputs, restore the authorized scope in TemporalMarketState from ObservationJournal, then accept each message with the same delivery coordinate on retries. Only supplied prices on applied live priced observations can contribute to quote candles. OI updates stay out of trade paths. A Field cell preserves its own clocks and lineage. No freshness budget means unqualified. Retire the scope at its calendar, owner or instrument boundary. Historical queries use asOf independently of the live map. Do not pass state-only values to ordinary tick consumers.
+
+## Delivery review boundary
+
+Compare exchange and provider update clocks independently for each field. Preserve each floor across missing clocks. A field with unknown authority can be observed without qualifying for a bar. The typed bar predicate requires an explicit cutoff, an age budget, an applied LIVE price from the message and genuine exchange time. The live identified candle path uses marketdata.quality.max-staleness-ms. Retrospective reconstruction is separate. Bar counts describe observations, never individual executions.
+
+TemporalMarketState.accept requires exclusive ownership of its commit boundary. Restore at the latest durable cutoff before appending. A scope lock serializes admissions. New deliveries with decreasing known-at time and stale projection cursors fail closed. Availability is supplied by the adapter. The database cannot establish that an upstream availability claim was true. Use apply only for isolated reduction or replay.
+
+marketdata.quality.delivery-window bounds the recent coordinates per identified validator binding and live candle bucket (default 64). Retired positions are fenced. Resolve conflicts and delayed deliveries outside this window against durable custody. This process-local guard resets on restart. Redis token lookup means last known evidence only. Use getBoundQuote with verified LIVE scope before applying freshness checks. A token and canonical alias share one Lua operation on the existing single Redis instance. Mapping loss or conflict hides the projection until positive resolution. Quiesce old writers before changing master, assignment or owner.

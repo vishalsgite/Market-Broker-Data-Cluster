@@ -8,8 +8,8 @@ import java.time.Instant;
 public record TickSanityState(
         long instrumentToken,
         BigDecimal lastPrice,
-        long totalVolume,
-        long openInterest,
+        Long totalVolume,
+        Long openInterest,
         Instant lastExchangeTimestamp,
         Instant lastReliableExchangeTimestamp,
         Instant lastIngressTimestamp,
@@ -17,10 +17,10 @@ public record TickSanityState(
         long tickSequenceNumber
 ) {
     public static TickSanityState initial(long token) {
-        return new TickSanityState(token, BigDecimal.ZERO, 0L, 0L, null, null, null, null, 0L);
+        return new TickSanityState(token, BigDecimal.ZERO, null, null, null, null, null, null, 0L);
     }
 
-    public TickSanityState next(BigDecimal newPrice, long newVolume, long newOi, Instant newTimestamp,
+    public TickSanityState next(BigDecimal newPrice, Long newVolume, Long newOi, Instant newTimestamp,
                                 Instant ingressTimestamp, TimestampSource source) {
         return new TickSanityState(
                 this.instrumentToken,

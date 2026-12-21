@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.Objects;
 
 import com.marketdata.instrument.model.OptionType;
+import com.marketdata.instrument.model.MasterIdentity;
 
 /**
  * The defining attributes of an instrument, as supplied by a caller registering a
@@ -52,6 +53,6 @@ public record CanonicalInstrumentAttributes(
     }
 
     private static String nullToEmpty(String s) {
-        return s == null ? "" : s.trim().toUpperCase();
+        return MasterIdentity.text(s);
     }
 }

@@ -16,6 +16,8 @@ public interface InstrumentRepository {
     void createMasterVersion(MasterVersionRecord version);
     void updateMasterVersionStatus(UUID versionId, MasterSyncStatus status, int total, int equities, int derivatives);
     Optional<MasterVersionRecord> getActiveMasterVersion();
+    MasterVersionRecord persistAndActivate(UUID versionId, List<Instrument> instruments,
+                                           List<DerivativeContract> derivatives);
     void activateMasterVersion(UUID versionId);
     void saveInstrumentsBatch(Collection<Instrument> instruments);
     void saveDerivativesBatch(Collection<DerivativeContract> derivatives);

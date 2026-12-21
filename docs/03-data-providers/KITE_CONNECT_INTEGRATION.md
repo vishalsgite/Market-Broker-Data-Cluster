@@ -14,7 +14,7 @@ provider-selectable independently via `marketdata.provider.historical-selection`
 | Live WebSocket market data | Supported, active | `KiteLiveMarketDataProvider` reports `liveMarketDataSupported=true` |
 | Historical REST data | Supported, active (default historical provider) | `KiteHistoricalClientImpl.java` |
 | Instrument master | Supported | `KiteInstrumentProvider`, `KiteInstrumentMappingSyncService` |
-| Market depth (5-level) | Supported, live only (full/188-byte packet) | `KiteBinaryPacketDecoder.parseMarketDepth` |
+| Market depth (5-level) | Supported, live only (184-byte FULL and 188-byte compatibility) | `KiteBinaryPacketDecoder.parseMarketDepth` |
 | Open interest (live) | Supported for F&O (full packets) | `KiteBinaryPacketDecoder.parseFullPacket` |
 | Open interest (historical) | Supported via `fetchOpenInterest` flag | `KiteHistoricalClientImpl` |
 | Multiple simultaneous live sockets | Not exercised in config | `max-websocket-connections: 1` |
@@ -58,20 +58,22 @@ sub-packets each prefixed with a 2-byte length. Sub-packet type is resolved by *
 | Length (bytes) | Type | Fields decoded |
 |---|---|---|
 | 8 | LTP | `instrumentToken`, `lastPrice` only |
-| 28 | Index quote | LTP, OHLC (no volume/OI; indices don't trade) |
+| 28 | Index quote | LTP, OHLC, raw change (no volume/OI; indices don't trade) |
 | 32 | Index quote + exchange timestamp | Same as above + `exchangeTimestamp` |
 | 44 | Quote | LTP, last qty, avg price, volume, buy/sell qty, OHLC |
 | 184 | Full (no OI tail growth) | Quote fields + OI + OI day high/low + exchange timestamp + 5×5 market depth |
-| 188 | Full (4 trailing extension bytes, skipped) | Same as 184-byte full packet |
+| 188 | Compatibility only (4 opaque bytes retained) | Same as 184-byte full packet |
 
 Full-packet layout (184/188 bytes), per the documented wire layout in the decoder's Javadoc:
 bytes 4–43 quote fields, 44–47 last-traded timestamp (epoch seconds), 48–59 OI/OI-high/OI-low,
-60–63 exchange timestamp (epoch seconds; falls back to last-traded timestamp if zero), 64–183
+60–63 exchange timestamp (epoch seconds; normalization labels a valid last-trade fallback separately), 64–183
 market depth (5 bids + 5 asks, 12 bytes each: qty(4) + price-paise(4) + order-count(2) + 2 bytes
-padding consumed and discarded). All price fields are integer **paise** (last price, OHLC, depth
+padding consumed and discarded). In the active NIFTY scope, price fields are integer **paise** (last price, OHLC, depth
 prices) and are converted to rupee `BigDecimal` by a downstream normalizer, not the decoder itself.
 The decoder deliberately re-tags any full packet carrying OI as `RawTickType.FULL_OI` so downstream
 normalization always preserves OI regardless of the original 184/188-byte distinction.
+
+Under the [v3 protocol](https://kite.trade/docs/connect/v3/websocket/) index change is an int32. Do not substitute the SDK percentage. Use wireObservation.fields.packetLength for shape. Currency scales follow the SDK segment split. Validate non-deployed segments independently.
 
 Decoder tests: `../../src/test/java/com/marketdata/ingestion/parser/KiteBinaryPacketDecoderTest.java`.
 

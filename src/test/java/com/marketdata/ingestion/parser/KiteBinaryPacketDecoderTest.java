@@ -1,6 +1,8 @@
 package com.marketdata.ingestion.parser;
 
+import com.marketdata.ingestion.metrics.MicrometerIngestionMetrics;
 import com.marketdata.ingestion.model.RawPacketEnvelope;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.marketdata.ingestion.model.RawQuotePacket;
 import com.marketdata.ingestion.model.RawTickType;
 import org.junit.jupiter.api.Test;
@@ -8,10 +10,12 @@ import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class KiteBinaryPacketDecoderTest {
 
@@ -174,6 +178,73 @@ class KiteBinaryPacketDecoderTest {
         assertEquals(100L, decoded.get(0).lastPricePaise());
         assertEquals(2L, decoded.get(1).instrumentToken());
         assertEquals(200L, decoded.get(1).lastPricePaise());
+    }
+
+    @Test
+    void rejectsDeclaredPairWithOnlyOnePacket() {
+        var hex = java.util.HexFormat.of();
+        assertEquals(1, decode(hex.parseHex("000100080000000100000064")).size());
+        assertEquals(0, decode(hex.parseHex("000200080000000100000064")).size());
+    }
+
+    @Test
+    void structuralFailuresAreCountedOncePerFrameAndNeverAsUnsupported() {
+        var registry = new SimpleMeterRegistry();
+        var measured = new KiteBinaryPacketDecoder(new MicrometerIngestionMetrics(registry));
+        var hex = java.util.HexFormat.of();
+        for (String invalid : List.of("0000", "ffff", "00010000", "0001000701020304050607",
+                "00020008000000010000006400", "000200080000000100000064000800",
+                "00010008000000010000006400", "00010008000000010000006400080000000100000064")) {
+            assertEquals(List.of(), measured.decode(RawPacketEnvelope.wrap(hex.parseHex(invalid), "test")));
+        }
+        assertEquals(8, registry.get("marketdata.ingestion.packets.corrupt").counter().count());
+        assertEquals(1, registry.get("marketdata.ingestion.packets.corrupt.reasons")
+                .tag("reason", "TRUNCATED_PACKET").counter().count());
+        assertEquals(List.of(), measured.decode(RawPacketEnvelope.wrap(new byte[]{0}, "test")));
+        var mixed = frame(ltpPacket(100, 1), new byte[12], ltpPacket(200, 2));
+        assertEquals(List.of(1L, 2L), measured.decode(RawPacketEnvelope.wrap(mixed, "test"))
+                .stream().map(RawQuotePacket::instrumentToken).toList());
+        assertEquals(1, registry.get("marketdata.ingestion.packets.unsupported").counter().count());
+        assertEquals(8, registry.get("marketdata.ingestion.packets.corrupt").counter().count());
+    }
+
+    @Test
+    void everyTruncatedPrefixOfMixedFrameIsEmptyAndNextFrameIsIntact() {
+        byte[] valid = frame(ltpPacket(7, 4), fullPacket(1234), ltpPacket(9, 4));
+        for (int length = 1; length < valid.length; length++) {
+            // Deliberately leave the remaining bytes accessible outside the envelope slice.
+            assertEquals(List.of(), decoder.decode(new RawPacketEnvelope(valid, 0, length, 17, Instant.EPOCH, "test")));
+        }
+        assertEquals(List.of(7L, 12345L, 9L), decode(valid).stream().map(RawQuotePacket::lastPricePaise).toList());
+    }
+
+    @Test
+    void verifiesSliceBoundsAndKeepsIngressAndCompatibilityFields() {
+        byte[] full = fullPacket(1_767_000_000);
+        byte[] valid = frame(Arrays.copyOf(indexFrame(91, 1000, 123), 28), Arrays.copyOf(full, 188), full);
+        byte[] data = ByteBuffer.allocate(valid.length + 9).position(5).put(valid).array();
+        for (int[] bad : new int[][]{{-1, 1}, {0, 0}, {0, -1}, {5, data.length}, {Integer.MAX_VALUE, 3},
+                {4, Integer.MAX_VALUE}}) {
+            assertThrows(IllegalArgumentException.class, () -> new RawPacketEnvelope(
+                    data, bad[0], bad[1], 17, Instant.EPOCH, "test"));
+            assertEquals(KiteFrameParser.Fault.INVALID_SLICE, KiteFrameParser.validate(data, bad[0], bad[1]));
+        }
+        var envelope = new RawPacketEnvelope(data, 5, valid.length, 17, Instant.EPOCH, "test");
+        assertEquals(3, new KiteFrameParser().extractHeader(data, 5, valid.length).packetCount());
+        var packets = decoder.decode(envelope);
+        assertEquals(3, packets.size());
+        assertEquals(RawTickType.INDEX_QUOTE, packets.getFirst().tickType());
+        assertNull(packets.getFirst().exchangeTimestamp());
+        for (var packet : packets.subList(1, 3)) {
+            assertEquals(17, packet.ingressNanos());
+            assertEquals(12345, packet.lastPricePaise());
+            assertEquals(900, packet.openInterest());
+            assertEquals(1000, packet.openInterestDayHigh());
+            assertEquals(800, packet.openInterestDayLow());
+            assertEquals(Instant.ofEpochSecond(1_766_999_900), packet.lastTradedTimestamp());
+            assertEquals(Instant.ofEpochSecond(1_767_000_000), packet.exchangeTimestamp());
+            assertEquals(11, packet.depth().sellLevels()[4].orders());
+        }
     }
 
     private List<RawQuotePacket> decode(byte[] payload) {

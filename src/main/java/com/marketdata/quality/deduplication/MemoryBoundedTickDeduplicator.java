@@ -1,12 +1,12 @@
 package com.marketdata.quality.deduplication;
 
 import com.marketdata.common.models.NormalizedTick;
+import com.marketdata.common.models.WireObservation;
 import com.marketdata.common.models.OrderBookDepth;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -33,6 +33,16 @@ public class MemoryBoundedTickDeduplicator implements TickDeduplicator {
     @Override
     public boolean isDuplicate(NormalizedTick tick) {
         NormalizedTick previous = lastAccepted.get(tick.instrumentToken());
+        return sameBusiness(previous, tick);
+    }
+
+    public static boolean sameDelivery(NormalizedTick previous, NormalizedTick tick) {
+        return previous.instrumentToken() == tick.instrumentToken()
+                && previous.systemIngressTimestamp().equals(tick.systemIngressTimestamp())
+                && Objects.equals(previous.wireObservation(), tick.wireObservation()) && sameBusiness(previous, tick);
+    }
+
+    private static boolean sameBusiness(NormalizedTick previous, NormalizedTick tick) {
         return previous != null
                 && Objects.equals(previous.lastPrice(), tick.lastPrice())
                 && Objects.equals(previous.lastTradedQuantity(), tick.lastTradedQuantity())
@@ -46,13 +56,14 @@ public class MemoryBoundedTickDeduplicator implements TickDeduplicator {
                 && previous.timestampSource() == tick.timestampSource()
                 && Objects.equals(previous.exchangeTimestamp(), tick.exchangeTimestamp())
                 && Objects.equals(previous.lastTradedTimestamp(), tick.lastTradedTimestamp())
+                && sameWire(previous.wireObservation(), tick.wireObservation())
                 && sameDepth(previous.marketDepth(), tick.marketDepth());
     }
 
     @Override
     public void recordAccepted(NormalizedTick tick) {
         long token = tick.instrumentToken();
-        NormalizedTick snapshot = snapshot(tick);
+        NormalizedTick snapshot = tick; // immutable through nested depth
         if (lastAccepted.replace(token, snapshot) != null) {
             return;
         }
@@ -71,18 +82,22 @@ public class MemoryBoundedTickDeduplicator implements TickDeduplicator {
         }
     }
 
-    private static NormalizedTick snapshot(NormalizedTick tick) {
-        OrderBookDepth depth = tick.marketDepth();
-        if (depth == null) return tick;
-        var copiedDepth = new OrderBookDepth(depth.bids().clone(), depth.asks().clone());
-        return new NormalizedTick(tick.instrumentToken(), tick.systemIngressTimestamp(), tick.lastPrice(),
-                tick.lastTradedQuantity(), tick.totalVolume(), tick.averagePrice(), tick.openInterest(),
-                tick.oiDayHigh(), tick.oiDayLow(), tick.exchangeTimestamp(), tick.timestampSource(), copiedDepth,
-                tick.totalBuyQuantity(), tick.totalSellQuantity(), tick.lastTradedTimestamp());
+    // Packet position, transport and receipt are not business fields.
+    private static boolean sameWire(WireObservation previous, WireObservation current) {
+        return previous == current || (previous != null && current != null
+                && Objects.equals(previous.protocol(), current.protocol())
+                && sameSource(previous.delivery(), current.delivery())
+                && Objects.equals(previous.masterVersion(), current.masterVersion())
+                && Objects.equals(previous.fields(), current.fields()));
+    }
+
+    private static boolean sameSource(com.marketdata.observation.Delivery a,
+                                      com.marketdata.observation.Delivery b) {
+        return a == b || (a != null && b != null && a.provider().equals(b.provider())
+                && a.generation().equals(b.generation()));
     }
 
     private static boolean sameDepth(OrderBookDepth previous, OrderBookDepth current) {
-        return previous == current || (previous != null && current != null
-                && Arrays.equals(previous.bids(), current.bids()) && Arrays.equals(previous.asks(), current.asks()));
+        return previous == current || (previous != null && previous.sameLevels(current));
     }
 }

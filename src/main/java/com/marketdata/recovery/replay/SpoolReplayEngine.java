@@ -152,7 +152,7 @@ public class SpoolReplayEngine {
                 if (failedLines.isEmpty() && deleteAfterReplay) {
                     Files.deleteIfExists(file);
                     log.info("Successfully replayed and deleted Kafka spool file: {}", file.getFileName());
-                } else if (!failedLines.isEmpty()) {
+                } else if (!failedLines.isEmpty() && !file.getFileName().toString().endsWith(".pending.spool")) {
                     rewriteRemainingLinesAtomically(file, failedLines);
                     log.warn("Retained {} un-replayed lines in Kafka spool file: {}", failedLines.size(), file.getFileName());
                 }
@@ -252,7 +252,9 @@ public class SpoolReplayEngine {
     }
 
     private void processKafkaLine(String line) throws Exception {
-        JsonNode root = objectMapper.readTree(line);
+        JsonNode root = objectMapper.reader()
+                .without(com.fasterxml.jackson.databind.cfg.JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(line);
         JsonNode metadata = root.path("metadata");
         String tokenKey = metadata.isMissingNode()
                 ? root.path("instrumentToken").asText("UNKNOWN")
@@ -266,6 +268,14 @@ public class SpoolReplayEngine {
         String canonicalId = metadata.path("canonicalInstrumentId").asText(null);
         String partitionKey = (canonicalId != null && !canonicalId.isBlank()) ? canonicalId : tokenKey;
 
+        JsonNode delivery = root.at("/payload/wireObservation/delivery");
+        boolean identified = "TICK_NORMALIZED".equals(eventType) && delivery.isObject();
+        if (identified && (canonicalId == null || canonicalId.isBlank())) {
+            String provider = delivery.path("provider").asText("");
+            if (!provider.matches("[A-Z][A-Z0-9_]{0,31}") || "UNKNOWN".equals(tokenKey))
+                throw new IllegalStateException("Missing tick partition identity");
+            partitionKey = provider.toLowerCase(java.util.Locale.ROOT) + ":" + tokenKey;
+        }
         String targetTopic = resolveTopic(eventType);
         // The quarantine DLQ's normal (non-spooled) publish path sends the raw
         // QuarantineEnvelope itself, not a metadata-wrapped envelope -- replay must
@@ -276,7 +286,10 @@ public class SpoolReplayEngine {
                 : root;
         ProducerRecord<String, Object> record = new ProducerRecord<>(targetTopic, partitionKey, replayValue);
         KafkaTraceHeaders.add(record.headers(), metadata.path("traceId").asText(null));
-        durableKafkaTemplate.send(record).get();
+        var acknowledgement = durableKafkaTemplate.send(record).get();
+        if (identified && (acknowledgement == null || acknowledgement.getRecordMetadata() == null
+                || acknowledgement.getRecordMetadata().offset() < 0))
+            throw new IllegalStateException("Unconfirmed spool replay");
     }
 
     private String resolveTopic(String eventType) {

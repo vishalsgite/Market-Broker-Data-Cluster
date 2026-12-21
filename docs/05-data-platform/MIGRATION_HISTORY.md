@@ -146,3 +146,17 @@ V45 introduces the durable singleton claim for the live gateway. It adds one
 table and leaves market-data tables and Kafka contracts intact. Historical
 replicas skip the claim. Recovery uses a fenced operator compare-and-delete.
 See [Single live gateway and historical replicas](../09-operations/RUNBOOKS.md#single-live-gateway-and-historical-replicas).
+
+## V49 observation provenance
+
+[V49](../../src/main/resources/db/migration/V49__tick_observation_provenance.sql) adds nullable JSONB to market_ticks. Install before deploying readers or writers. Existing records stay untouched. New writes retain source, exact receipt and effective instants alongside microsecond query columns and optional decoded evidence. Rolling back application code leaves the column in place. Older writers omit evidence and older replay cannot certify source.
+
+## V50 delivery registry
+Regular PostgreSQL market_tick_deliveries enforces global delivery identity. market_ticks remains a compatibility projection. Use market_tick_observations for authoritative reads including legacy rows. Do not union physical tables manually. Apply before enabling new writers. Retain both tables on rollback, fence writers and drain or reconcile outstanding offsets first. No retention policy has been authorized for the registry.
+
+## V51 internal typed evidence
+typed_market_observations stores independently supplied adapter messages only. Never duplicate V50 projections into this journal. Exact known-at coordinates and admission order support scoped replay. Keep on rollback. Retention remains unqualified.
+
+## V52 identified projection recovery
+
+Fence writers through V50 to V52. Before rollout verify registry, read view and physical tick schema. V52 examines identified physical projections, inserts missing evidence with its original delivery key and checks exact stored equality. Invalid coordinates or differing evidence abort the transaction. Preserve physical rows and original migration checksums. Plan a maintenance window for the scan and registry growth. On failure leave writers stopped, preserve evidence, compare keys and resolve the installation or source conflict before retry. A compatible application rollback leaves both stores in place.

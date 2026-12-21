@@ -42,14 +42,17 @@ public class DepthNormalizationMapper {
         int limit = Math.min(rawLevels.length, 5);
         for (int i = 0; i < limit; i++) {
             RawDepthLevel raw = rawLevels[i];
-            if (raw == null || raw.quantity() <= 0 || raw.priceInPaise() <= 0) {
+            if (raw != null && (raw.quantity() < 0 || raw.priceInPaise() < 0 || raw.orders() < 0)) {
+                throw new IllegalArgumentException("Negative or unrepresentable depth field at rank " + (i + 1));
+            }
+            if (raw == null || (raw.quantity() == 0 && raw.priceInPaise() == 0 && raw.orders() == 0)) {
                 entries[i] = DepthEntry.EMPTY;
             } else {
                 BigDecimal levelPrice = priceConverter.toNormalizedPrice(raw.priceInPaise(), scaleSpec);
                 entries[i] = new DepthEntry(
                         raw.quantity(),
                         levelPrice,
-                        Math.max(0, raw.orders())
+                        raw.orders()
                 );
             }
         }

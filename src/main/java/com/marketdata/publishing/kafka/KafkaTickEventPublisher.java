@@ -46,49 +46,57 @@ public class KafkaTickEventPublisher implements KafkaEventPublisher<NormalizedTi
         this.dlqHandler = dlqHandler;
     }
 
+    /** The Kafka future still fails. This exception confirms independent fallback custody. */
+    public static final class Spooled extends RuntimeException {
+        private final boolean unknownAck;
+        private Spooled(Throwable failure, boolean unknownAck) {
+            super("Tick retained for replay", failure);
+            this.unknownAck = unknownAck;
+        }
+        public boolean unknownAck() { return unknownAck; }
+    }
+
     @Override
     public CompletableFuture<PublishReceipt> publish(MarketEventEnvelope<NormalizedTick> envelope) {
         if (!circuitBreaker.allowExecution()) {
             metrics.recordDroppedDueToCircuitBreaker();
-            return CompletableFuture.failedFuture(
-                    new CircuitBreakerOpenException("Tick publisher circuit breaker is OPEN. Fast dropping tick.")
-            );
+            return fallback(envelope, new CircuitBreakerOpenException("Tick publisher OPEN"), false);
         }
-
         long startNanos = System.nanoTime();
-        long token = envelope.metadata().instrumentToken();
-        String partitionKey = PartitionKeyResolver.resolve(envelope.metadata(), metrics);
-
-        ProducerRecord<String, Object> record = new ProducerRecord<>(targetTopic, partitionKey, envelope);
+        var record = new ProducerRecord<String, Object>(targetTopic,
+                PartitionKeyResolver.resolve(envelope.metadata(), metrics), envelope);
         KafkaTraceHeaders.add(record.headers(), envelope.metadata().traceId());
-
-        CompletableFuture<SendResult<String, Object>> sendFuture = kafkaTemplate.send(record);
-
-        return sendFuture.handle((result, ex) -> {
-            long latencyMicros = (System.nanoTime() - startNanos) / 1_000;
-            metrics.recordPublishLatency(latencyMicros);
-
-            if (ex != null) {
-                circuitBreaker.recordFailure();
-                metrics.recordPublishFailed(PublishedEventType.TICK);
-                log.error("CRITICAL: Failed to publish tick to Kafka for token: {}. Spooling to disk to avoid silent loss.",
-                        token, ex);
-                dlqHandler.routeToFallback(envelope, ex);
-                throw new RuntimeException("Kafka tick publish failure", ex);
+        CompletableFuture<SendResult<String, Object>> send;
+        try {
+            send = java.util.Objects.requireNonNull(kafkaTemplate.send(record));
+        } catch (RuntimeException failure) {
+            return fallback(envelope, failure, true);
+        }
+        return send.handle((result, failure) -> {
+            long elapsed = System.nanoTime() - startNanos;
+            metrics.recordPublishLatency(elapsed / 1_000);
+            var metadata = result == null ? null : result.getRecordMetadata();
+            if (failure != null || metadata == null || metadata.offset() < 0) {
+                return fallback(envelope, failure != null ? failure : new IllegalStateException("Missing Kafka ack"), true);
             }
-
             circuitBreaker.recordSuccess();
             metrics.recordPublishSuccess(PublishedEventType.TICK);
+            return CompletableFuture.completedFuture(new PublishReceipt(envelope.metadata().instrumentToken(),
+                    metadata.topic(), metadata.partition(), metadata.offset(), elapsed, Instant.now()));
+        }).thenCompose(future -> future);
+    }
 
-            var metadata = result.getRecordMetadata();
-            return new PublishReceipt(
-                    token,
-                    metadata.topic(),
-                    metadata.partition(),
-                    metadata.offset(),
-                    latencyMicros * 1_000,
-                    Instant.now()
-            );
-        });
+    private CompletableFuture<PublishReceipt> fallback(MarketEventEnvelope<NormalizedTick> envelope,
+                                                       Throwable cause, boolean attempted) {
+        if (attempted) circuitBreaker.recordFailure();
+        metrics.recordPublishFailed(PublishedEventType.TICK);
+        try {
+            dlqHandler.routeToFallback(envelope, cause);
+            return CompletableFuture.failedFuture(new Spooled(cause, attempted));
+        } catch (RuntimeException storageFailure) {
+            log.error("CRITICAL tick spool failed event={} cause={}", envelope.metadata().eventId(),
+                    storageFailure.getClass().getSimpleName());
+            return CompletableFuture.failedFuture(storageFailure);
+        }
     }
 }

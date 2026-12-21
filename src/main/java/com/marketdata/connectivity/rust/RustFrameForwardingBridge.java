@@ -1,6 +1,7 @@
 package com.marketdata.connectivity.rust;
 
 import com.marketdata.ingestion.service.MarketDataIngestionService;
+import com.marketdata.ingestion.service.ReceivedFrameSink;
 import com.marketdata.rustsidecar.lifecycle.RustSidecarHealthyEvent;
 import com.marketdata.rustsidecar.lifecycle.RustSidecarLifecycleManager;
 import com.marketdata.rustsidecar.protocol.SidecarMessage;
@@ -133,7 +134,8 @@ public class RustFrameForwardingBridge implements AutoCloseable {
         if (!isSidecarHealthy()) {
             return spoolOrReject(rawFrame, connectionId, provider, "sidecar-unavailable");
         }
-        boolean offered = queue.offer(new FrameTask(rawFrame, connectionId, provider));
+        boolean offered = queue.offer(new FrameTask(rawFrame.clone(), connectionId, provider,
+                System.nanoTime(), java.time.Instant.now()));
         if (!offered) {
             long overflow = queueOverflowCount.incrementAndGet();
             if (overflow % 500 == 1) {
@@ -241,7 +243,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
             if (!isSidecarHealthy()) {
                 return false; // still not ready -- leave spooled for the next attempt.
             }
-            return queue.offer(new FrameTask(rawFrame, connectionId, provider));
+            return queue.offer(new FrameTask(rawFrame, connectionId, provider, 0L, null));
         });
     }
 
@@ -354,7 +356,11 @@ public class RustFrameForwardingBridge implements AutoCloseable {
                     continue;
                 }
                 try {
-                    javaFallbackIngestionService.handleIncomingBinaryFrame(task.rawFrame(), task.connectionId());
+                    if (javaFallbackIngestionService instanceof ReceivedFrameSink sink && task.receivedAt() != null) {
+                        sink.handleReceivedFrame(task.rawFrame(), task.connectionId(), task.ingressNanos(), task.receivedAt());
+                    } else {
+                        javaFallbackIngestionService.handleIncomingBinaryFrame(task.rawFrame(), task.connectionId());
+                    }
                 } catch (Exception fallbackError) {
                     log.error("rust-frame-forwarder: Java fallback decode also failed for connection [{}]",
                             task.connectionId(), fallbackError);
@@ -413,6 +419,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
         }
     }
 
-    private record FrameTask(byte[] rawFrame, String connectionId, String provider) {
+    private record FrameTask(byte[] rawFrame, String connectionId, String provider,
+                             long ingressNanos, java.time.Instant receivedAt) {
     }
 }

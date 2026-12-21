@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
-public class MarketDataIngestionServiceImpl implements MarketDataIngestionService {
+public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataIngestionServiceImpl.class);
 
@@ -30,26 +30,37 @@ public class MarketDataIngestionServiceImpl implements MarketDataIngestionServic
 
     @Override
     public void handleIncomingBinaryFrame(byte[] payload, String connectionId) {
-        if (payload == null || payload.length == 0) {
-            return;
-        }
-        handleIncomingBinarySlice(payload, 0, payload.length, connectionId);
+        handleIncomingBinarySlice(payload, 0, payload == null ? 0 : payload.length, connectionId);
     }
 
     @Override
     public void handleIncomingBinarySlice(byte[] payload, int offset, int length, String connectionId) {
+        accept(payload, offset, length, connectionId, System.nanoTime(), java.time.Instant.now());
+    }
+
+    @Override
+    public void handleReceivedFrame(byte[] payload, String connectionId, long ingressNanos, java.time.Instant receivedAt) {
+        accept(payload, 0, payload == null ? 0 : payload.length, connectionId, ingressNanos, receivedAt);
+    }
+
+    private void accept(byte[] payload, int offset, int length, String connectionId,
+                        long ingressNanos, java.time.Instant receivedAt) {
         if (!ownership.acceptsLiveWork()) {
             metrics.recordUnownedGatewayFrameRejected();
+            return;
+        }
+        if (payload == null || offset < 0 || length <= 0 || offset > payload.length - length) {
+            metrics.recordPacketCorrupt("INVALID_SLICE");
             return;
         }
         metrics.recordFrameReceived(length);
 
         RawPacketEnvelope envelope = new RawPacketEnvelope(
-                payload,
-                offset,
+                java.util.Arrays.copyOfRange(payload, offset, offset + length),
+                0,
                 length,
-                System.nanoTime(),
-                java.time.Instant.now(),
+                ingressNanos,
+                java.util.Objects.requireNonNull(receivedAt),
                 connectionId
         );
 

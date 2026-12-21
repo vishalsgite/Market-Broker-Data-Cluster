@@ -12,6 +12,24 @@ public record OrderBookDepth(
         if (bids.length > 5 || asks.length > 5) {
             throw new IllegalArgumentException("Depth levels cannot exceed 5 entries");
         }
+        bids = bids.clone();
+        asks = asks.clone();
+    }
+
+
+    @Override
+    public DepthEntry[] bids() {
+        return bids.clone();
+    }
+
+    @Override
+    public DepthEntry[] asks() {
+        return asks.clone();
+    }
+
+    public boolean sameLevels(OrderBookDepth other) {
+        return other != null && java.util.Arrays.equals(bids, other.bids)
+                && java.util.Arrays.equals(asks, other.asks);
     }
 
     public static OrderBookDepth empty() {
