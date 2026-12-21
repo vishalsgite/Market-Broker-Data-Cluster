@@ -1,0 +1,37 @@
+BASE ltt_to_exchange=Some(1) quality=Err(StaleTimestamp)
+BASE open_mutation=duplicate missing_close=Err(OhlcInconsistent)
+BASE partial=Err(OpenInterestCollapse) ticker=Err(VolumeDecreased)
+BASE index_change_equal=true truncated_count=1 ltt_as_exchange=Some(3)
+BASE corrupt_replayed=0 remaining=2
+BASE code=5 rich=1 projected=0
+BASE code=6 rich=1 projected=0
+BASE code=7 rich=1 projected=0
+BASE code=50 rich=1 projected=0
+BASE nan=0 sell=2147483647 missing_clock=None
+BASE OI 1 0 0 0 0 False
+BASE mixed 3 1 1 0 0 False
+BASE repeated 1 0 1 0 0 False
+BASE 100 IPC OI elapsed_ms 9.89
+RESULT kite=127 mutations=121 prefixes=207 dhan=7 byte_mutations=154 depth_shapes=9
+STEP 1 125 10000 50000 APPLIED 2 false
+STEP 2 125 10000 50300 APPLIED 4 false
+STEP 3 126 10000 50300 APPLIED 4 false
+STEP 4 126 10500 50300 APPLIED 4 false
+STEP 5 126 10500 0 APPLIED 10 false
+STEP 6 127 11000 700 APPLIED 12 false
+STEP 7 127 11000 700 LATE 12 false
+CUSTODY frames=6 physical=12 duplicate=3 sql=9 components=8 offset=12 pending=0
+COST unavailable=1 pending=1
+COST backlog=250 bytes=117967 replayMs=428 pending=0 totalAck=6356
+PROBE QFAE accepts 8 receipt price depth-presence OK
+PROBE QFAE accepts 28 receipt price depth-presence OK
+PROBE QFAE accepts 32 receipt price depth-presence OK
+PROBE QFAE accepts 44 receipt price depth-presence OK
+PROBE QFAE accepts 184 receipt price depth-presence OK
+PROBE QFAE accepts 188 receipt price depth-presence OK
+PROBE numeric raw 2025-06-15T15:06:40.123456789Z after tree 2025-06-15T15:06:40.123456700Z
+CRASH childExit=19 pendingAfterKill=1 physical=2 replayWinners=1 pending=0
+SPRING binder=ok bufferedBeforeMap=1 oi=1 pending=0
+LIFECYCLE realSidecarProcessHandshakesAndProcessesBatchThroughRealKafka PASS
+LIFECYCLE supervisorDetectsRealCrashAndRestartsWithANewProcessAndPid PASS
+LIFECYCLE mappingDeltaAppliesWhenVersionMatchesAndRejectsWithFallbackOnMismatch PASS

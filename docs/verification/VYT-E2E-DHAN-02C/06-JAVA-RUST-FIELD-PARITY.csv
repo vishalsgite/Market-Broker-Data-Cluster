@@ -1,0 +1,207 @@
+Provider,ID,Shape or code,Word,Offset,Bytes,Endian,Scope,Check
+DHAN,DH-0466,*,code,0,1,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0467,*,length,1,2,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0468,*,segment,3,1,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0469,*,securityId,4,4,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0470,2,ltp,8,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0471,2,ltt,12,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0472,6,prevClose,8,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0473,6,prevOi,12,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0474,5,oi,8,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0475,4,ltp,8,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0476,4,ltq,12,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0477,4,ltt,14,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0478,4,atp,18,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0479,4,volume,22,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0480,4,sellQty,26,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0481,4,buyQty,30,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0482,4,open,34,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0483,4,close,38,4,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0484,4,high,42,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0485,4,low,46,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0486,8,ltp,8,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0487,8,ltq,12,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0488,8,ltt,14,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0489,8,atp,18,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0490,8,volume,22,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0491,8,sellQty,26,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0492,8,buyQty,30,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0493,8,oi,34,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0494,8,oiHigh,38,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0495,8,oiLow,42,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0496,8,open,46,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0497,8,close,50,4,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0498,8,high,54,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0499,8,low,58,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0500,50,reason,8,2,LE,IMPLEMENTED WITH PARTIAL VERIFICATION,oracle.py
+DHAN,DH-0503,8,level[0].bidQty,62,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0504,8,level[0].askQty,66,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0505,8,level[0].bidOrders,70,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0506,8,level[0].askOrders,72,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0507,8,level[0].bidPrice,74,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0508,8,level[0].askPrice,78,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0509,8,level[1].bidQty,82,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0510,8,level[1].askQty,86,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0511,8,level[1].bidOrders,90,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0512,8,level[1].askOrders,92,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0513,8,level[1].bidPrice,94,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0514,8,level[1].askPrice,98,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0515,8,level[2].bidQty,102,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0516,8,level[2].askQty,106,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0517,8,level[2].bidOrders,110,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0518,8,level[2].askOrders,112,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0519,8,level[2].bidPrice,114,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0520,8,level[2].askPrice,118,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0521,8,level[3].bidQty,122,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0522,8,level[3].askQty,126,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0523,8,level[3].bidOrders,130,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0524,8,level[3].askOrders,132,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0525,8,level[3].bidPrice,134,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0526,8,level[3].askPrice,138,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0527,8,level[4].bidQty,142,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0528,8,level[4].askQty,146,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0529,8,level[4].bidOrders,150,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0530,8,level[4].askOrders,152,2,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0531,8,level[4].bidPrice,154,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+DHAN,DH-0532,8,level[4].askPrice,158,4,LE,IMPLEMENTED AND DIRECTLY VERIFIED (synthetic word decode),oracle.py
+KITE,G16,8,security,0,4,BE,Matched R2 word,oracle.py
+KITE,G16,8,PRICE,4,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,security,0,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,PRICE,4,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,HIGH,8,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,LOW,12,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,OPEN,16,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,PRIOR_CLOSE,20,4,BE,Matched R2 word,oracle.py
+KITE,G16,28,INDEX_CHANGE signed,24,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,security,0,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,PRICE,4,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,HIGH,8,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,LOW,12,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,OPEN,16,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,PRIOR_CLOSE,20,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,INDEX_CHANGE signed,24,4,BE,Matched R2 word,oracle.py
+KITE,G16,32,exchange,28,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,security,0,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,PRICE,4,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,LAST_QUANTITY,8,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,AVERAGE,12,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,VOLUME,16,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,BUY_TOTAL,20,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,SELL_TOTAL,24,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,OPEN,28,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,HIGH,32,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,LOW,36,4,BE,Matched R2 word,oracle.py
+KITE,G16,44,PRIOR_CLOSE,40,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,security,0,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,PRICE,4,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,LAST_QUANTITY,8,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,AVERAGE,12,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,VOLUME,16,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,BUY_TOTAL,20,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,SELL_TOTAL,24,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,OPEN,28,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,HIGH,32,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,LOW,36,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,PRIOR_CLOSE,40,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,last_trade,44,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,OI,48,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,OI_HIGH,52,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,OI_LOW,56,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,exchange,60,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid0.qty,64,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid0.price,68,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid0.orders,72,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid0.reserved,74,2,BE,raw only,oracle.py
+KITE,G16,184,bid1.qty,76,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid1.price,80,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid1.orders,84,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid1.reserved,86,2,BE,raw only,oracle.py
+KITE,G16,184,bid2.qty,88,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid2.price,92,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid2.orders,96,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid2.reserved,98,2,BE,raw only,oracle.py
+KITE,G16,184,bid3.qty,100,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid3.price,104,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid3.orders,108,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid3.reserved,110,2,BE,raw only,oracle.py
+KITE,G16,184,bid4.qty,112,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid4.price,116,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid4.orders,120,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,bid4.reserved,122,2,BE,raw only,oracle.py
+KITE,G16,184,ask0.qty,124,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask0.price,128,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask0.orders,132,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask0.reserved,134,2,BE,raw only,oracle.py
+KITE,G16,184,ask1.qty,136,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask1.price,140,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask1.orders,144,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask1.reserved,146,2,BE,raw only,oracle.py
+KITE,G16,184,ask2.qty,148,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask2.price,152,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask2.orders,156,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask2.reserved,158,2,BE,raw only,oracle.py
+KITE,G16,184,ask3.qty,160,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask3.price,164,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask3.orders,168,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask3.reserved,170,2,BE,raw only,oracle.py
+KITE,G16,184,ask4.qty,172,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask4.price,176,4,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask4.orders,180,2,BE,Matched R2 word,oracle.py
+KITE,G16,184,ask4.reserved,182,2,BE,raw only,oracle.py
+KITE,G16,188,security,0,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,PRICE,4,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,LAST_QUANTITY,8,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,AVERAGE,12,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,VOLUME,16,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,BUY_TOTAL,20,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,SELL_TOTAL,24,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,OPEN,28,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,HIGH,32,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,LOW,36,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,PRIOR_CLOSE,40,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,last_trade,44,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,OI,48,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,OI_HIGH,52,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,OI_LOW,56,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,exchange,60,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,extension signed,184,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid0.qty,64,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid0.price,68,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid0.orders,72,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid0.reserved,74,2,BE,raw only,oracle.py
+KITE,G16,188,bid1.qty,76,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid1.price,80,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid1.orders,84,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid1.reserved,86,2,BE,raw only,oracle.py
+KITE,G16,188,bid2.qty,88,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid2.price,92,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid2.orders,96,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid2.reserved,98,2,BE,raw only,oracle.py
+KITE,G16,188,bid3.qty,100,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid3.price,104,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid3.orders,108,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid3.reserved,110,2,BE,raw only,oracle.py
+KITE,G16,188,bid4.qty,112,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid4.price,116,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid4.orders,120,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,bid4.reserved,122,2,BE,raw only,oracle.py
+KITE,G16,188,ask0.qty,124,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask0.price,128,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask0.orders,132,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask0.reserved,134,2,BE,raw only,oracle.py
+KITE,G16,188,ask1.qty,136,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask1.price,140,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask1.orders,144,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask1.reserved,146,2,BE,raw only,oracle.py
+KITE,G16,188,ask2.qty,148,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask2.price,152,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask2.orders,156,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask2.reserved,158,2,BE,raw only,oracle.py
+KITE,G16,188,ask3.qty,160,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask3.price,164,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask3.orders,168,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask3.reserved,170,2,BE,raw only,oracle.py
+KITE,G16,188,ask4.qty,172,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask4.price,176,4,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask4.orders,180,2,BE,Matched R2 word,oracle.py
+KITE,G16,188,ask4.reserved,182,2,BE,raw only,oracle.py

@@ -1,0 +1,8 @@
+PROBE target=100 offered=100 applied=100 persisted=100 priceEligible=75 rejected=0 pendingAfterDrain=0 pastDeadline=0 elapsedMs=995 allocBytes=19026 usP50=2601 usP95=3569 usP99=4261
+PROBE target=250 offered=250 applied=250 persisted=250 priceEligible=187 rejected=0 pendingAfterDrain=0 pastDeadline=1 elapsedMs=1000 allocBytes=16952 usP50=2146 usP95=2940 usP99=3477
+PROBE target=500 offered=500 applied=500 persisted=500 priceEligible=375 rejected=0 pendingAfterDrain=0 pastDeadline=0 elapsedMs=999 allocBytes=16746 usP50=1531 usP95=2076 usP99=2270
+PROBE target=1000 offered=1000 applied=1000 persisted=1000 priceEligible=750 rejected=0 pendingAfterDrain=0 pastDeadline=256 elapsedMs=1285 allocBytes=16495 usP50=1258 usP95=1701 usP99=2112
+PROBE target=1030 offered=1030 applied=1030 persisted=1030 priceEligible=773 rejected=0 pendingAfterDrain=0 pastDeadline=391 elapsedMs=1706 allocBytes=15812 usP50=1558 usP95=2628 usP99=4000
+PROBE target=1200 offered=1200 applied=1200 persisted=1200 priceEligible=900 rejected=0 pendingAfterDrain=0 pastDeadline=540 elapsedMs=1646 allocBytes=15642 usP50=1302 usP95=1982 usP99=2852
+PROBE recoveredFrom=4180 replayMs=990 relationBytes=8085504
+PROBE retireAssignApply=100000 activeScopes=1 elapsedMs=425

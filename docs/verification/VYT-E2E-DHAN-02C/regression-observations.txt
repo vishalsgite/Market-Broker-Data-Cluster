@@ -1,0 +1,66 @@
+PROBE committed first=40 close=140 second=10 otherOwnerSeed=absent
+PROBE generated=5000 seed=270215 applied=2900 other=2100
+PROBE T1 [125, 10000, 50000, 1, 1, 1, 0] APPLIED
+PROBE T2 [125, 10000, 50300, 2, 1, 1, 0] APPLIED
+PROBE T3 [126, 10000, 50300, 2, 1, 2, 0] APPLIED
+PROBE T4 [126, 10500, 50300, 2, 1, 3, 500] APPLIED
+PROBE T5 [126, 10500, 0, 5, 1, 3, 500] APPLIED
+PROBE T6 [127, 11000, 700, 6, 6, 4, 1000] APPLIED
+PROBE T7 [127, 11000, 700, 6, 6, 4, 1000] LATE
+PROBE redis phases=cold,restart matched=2 denied=20
+PROBE deltaOracle seed=904207 sessions=500 minuteBuckets=1500 offered=5000
+PROBE diskFailure attempts=3 ack=2 pending=0 conflict=1 local=2
+PROBE kafka offsets=0,1 envelopes=2 unique=1 failedReplay=1 successfulReplay=1 pending=0 bytes=1661
+PROBE shutdown pending=1 afterAck=0 states=OPEN,HALF_OPEN,CLOSED
+PROBE nullCut=false
+PROBE permutation=012 first=40 close=140 second=10 combined=50
+PROBE permutation=021 first=40 close=140 second=10 combined=50
+PROBE permutation=102 first=40 close=140 second=10 combined=50
+PROBE permutation=120 first=40 close=140 second=10 combined=50
+PROBE permutation=201 first=40 close=140 second=10 combined=50
+PROBE permutation=210 first=40 close=140 second=10 combined=50
+PROBE permutation=2102 first=40 close=140 second=10 combined=50
+PROBE cache=[true, false, false, false]
+PROBE custody mode=open result=true sends=0 spool=1 local=1 retry=false
+PROBE custody mode=sync result=true sends=1 spool=1 local=1 retry=false
+PROBE custody mode=async result=true sends=1 spool=1 local=1 retry=false
+PROBE custody mode=ack result=true sends=1 spool=0 local=1 retry=false
+PROBE V52 stranded=1 restored=1 equivalent=1 conflict=blocked partial=blocked
+PROBE oracle seed=8371182 steps=12000 lateFields=5665 clockless=2990 corrections=2000 retries=2912
+PROBE journal tied=300 first=100 staleWriter=blocked rollback=0
+PROBE coldFailure retained=0 queued=0
+PROBE R1-03 accepted=2 bid=120.01 direct=120.01 count=2
+PROBE R1-01 normalized L1=126.00 cold=126.00 validator=[true, true, false]
+PROBE R1-05 winner=101.00 mapped=true cold=101.00
+PROBE canonical loss=hidden different=hidden restored=qualified reversed=qualified
+PROBE R1-02 UNKNOWN_AUTHORITY contributes=false
+PROBE R1-02 STALE contributes=false
+PROBE R1-06 APPLIED [Scalar[number=110], Scalar[number=120], Scalar[number=9]]
+PROBE R1-04 live=Scalar[number=500] restart=Scalar[number=500] earlierCut=0 rejected=true
+PROBE R1-01 LATE price=Scalar[number=126] eligibility=UNKNOWN_AUTHORITY
+PROBE R1-01 regressions=0
+PROBE R1-07 blocked=true physical=0 visible=0 hot=0 restart=0
+PROBE A count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE case=0 order=[0, 1] legacy=1
+PROBE B count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE case=1 order=[0, 1] legacy=1
+PROBE C count=2 duplicate=false keyEqual=false provenanceEqual=false
+PROBE case=2 order=[0, 1] legacy=2
+PROBE rewrite=false actualCounts=[1, 0]
+PROBE A count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE rewrite=false persisted=2
+PROBE rewrite=true actualCounts=[-2, -2]
+PROBE A count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE rewrite=true persisted=2
+PROBE A count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE attempt=0 committedRows=2 nextOffset=2
+PROBE attempt=1 committedRows=2 nextOffset=5
+PROBE 10001 insertMs=1234.1669 replayMs=264.4829
+PROBE A count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE cache=0 equalTime=true L1first=false L2first=false keys=2
+PROBE B count=2 duplicate=false keyEqual=true provenanceEqual=false
+PROBE cache=1 equalTime=true L1first=false L2first=false keys=2
+PROBE C count=2 duplicate=false keyEqual=false provenanceEqual=false
+PROBE cache=2 equalTime=true L1first=false L2first=false keys=2
+PROBE redis savedRestart=3 floor=preserved delayed=blocked concurrent=100 winnerHotCold=104
+CUSTODY frames=6 physical=12 duplicate=3 sql=9 components=8 offset=12 pending=0

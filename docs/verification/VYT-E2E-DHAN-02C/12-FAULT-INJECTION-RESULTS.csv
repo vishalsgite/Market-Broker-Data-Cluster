@@ -1,0 +1,21 @@
+ID,Scenario,Verdict,Driver,Scope
+A,Normal,VERIFIED,NativeContractTest,Real websocket listeners to SQL via v3. No production connections
+B,Offline before ingress,PARTIALLY VERIFIED,NativeSpool step,Offline exception then successful retry. No process supervision test for startup refusal
+C,Death after admission,VERIFIED,CrashProbe,Child process halt 19. Pending 1
+D,Death mid batch,PARTIALLY VERIFIED,NativeSpool.check,Partial reply rejected. Exact kill between two broker sends not forced
+E,After append,PARTIALLY VERIFIED,CrashProbe,Kill after end offset 1. Reply untracked. Before-reply timing not established
+F,Kafka unavailable,VERIFIED,CustodyRate,Closed loopback port. Pending 1 then ack
+G,Unknown acknowledgement,PARTIALLY VERIFIED,NativeContractTest,Discard after complete acknowledgement. No broker response packet loss injection
+H,Rust spool,DEFERRED WITH EXPLICIT DEPENDENCY,legacy_controls,No independent v3 Rust spool. Legacy corrupt head retains 2 and blocks. Requires supervised conversion
+I,Java spool,VERIFIED,NativeContractTest,Reopen from disk exact frame
+J,Restart both,VERIFIED,CrashProbe,Child JVM exit then sidecar kill and replay
+K,Concurrent recovery,VERIFIED,CrashProbe,Two replayers one winner. Exclusive directory owner
+L,Disk exhaustion,PARTIALLY VERIFIED,NativeContractTest,Reserve and quota denial. No real filesystem exhaustion
+M,Poison,VERIFIED,NativeContractTest,Torn and checksum damage quarantined. Following frame reachable
+N,Capacity,VERIFIED,NativeContractTest,2 slots. Third refused. No silent eviction
+O,Shutdown,PARTIALLY VERIFIED,NativeContractTest,Closed with pending. Live draining under blocked file syscall not qualified
+P,SQL failure,PARTIALLY VERIFIED,ReductionProbe,Absent journal rolled back evidence. Reinserted after V51. No forced rebalance here
+Q,Redis,PARTIALLY VERIFIED,R2 tests,Live restart and cold protections separate. No shadow writes
+R,Mapping change,PARTIALLY VERIFIED,NativeContractTest,Wrong mapping refused with pending intact. Roster transition not automated
+S,Session crossover,PARTIALLY VERIFIED,ReviewStateTest,Scoped Java reducer. No cross-day sidecar load test
+T,Point in time,VERIFIED,ReductionProbe,Before and at each known-at. T7 retained late. Shadow contributions zero

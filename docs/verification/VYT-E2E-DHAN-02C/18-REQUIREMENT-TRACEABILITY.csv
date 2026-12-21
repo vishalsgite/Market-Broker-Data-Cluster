@@ -1,0 +1,21 @@
+ID,Requirement,Finding,Implementation,Test and evidence,Acceptance within scope,Verdict,Remaining gate
+G04,Separate economic and knowledge clocks,C04 C05 C06 C15,NativeWire and V53,ReductionProbe STEP 1-7,LTT remains separate,PARTIALLY VERIFIED,End-to-end visibility and provider clock authority
+G16,Preserve acquired fields,C07 C08 C14,evidence.rs and NativeWire,oracle.py and 06 13,Matched integral words,PARTIALLY VERIFIED,Unqualified segments and downstream paths
+G24,Vintage and archive identity,No new test of vintages,Existing Flink,flink-tests.csv,Maintain supported archive readers,DEFERRED WITH EXPLICIT DEPENDENCY,Provider master history
+G25,Observe without price,C01 C02 C03,NativeInbox,NativeContractTest and STEP 2,Standalone OI in SQL with no price,VERIFIED,Offline shadow only
+KI-69,Mapping convergence,C24,RustMappingSyncService and NativeSettings,quarantineAndMappingFencePreserveBytes,Refuse wrong generation,PARTIALLY VERIFIED,Asynchronous roster convergence
+KI-70,Signed index word,C14,evidence.rs,NativeContractTest and 13,Both signed words persist,PARTIALLY VERIFIED,Meaning and scale
+KI-71,Native delivery,C01 C15 C18,RustFrameForwardingBridge and evidence.rs,NativeContractTest,V3 receipts per packet,PARTIALLY VERIFIED,Legacy Rust and native live paths
+KI-72,Legacy identity,C16,Delivery and V53,DeliveryIntegrityTest,No legacy rewrite,PARTIALLY VERIFIED,Legacy IDs remain lossy projections
+KI-73,Retention and ownership,C24 C29,NativeSpool,CrashProbe,One directory owner,PARTIALLY VERIFIED,Topic epoch and distributed fencing
+KI-74,Consumer adoption,C30,NativeInbox,QFAE six probes,Maintain old shapes,PARTIALLY VERIFIED,Public typed consumers
+KI-75,Bounded admission,C19,NativeSettings NativeRelay,diskLimitsOwnershipAndTornCaptureIsolation,Quota refusal,PARTIALLY VERIFIED,Capacity and outage drain
+KI-76,Pre-ack durability,C20 C21 C22 C23 C27 C28 C29,NativeSpool,CrashProbe and CustodyRate,No premature retirement in tested faults,PARTIALLY VERIFIED,R2 normalized publication and hardware faults
+KI-77,Shadow throughput,Serial deadline misses,NativeRelay,timing.csv,Drain by deadline,FAILED,Capacity improvement required before activation
+D04,Independent OI and references,C01 C02,NativeWire.project,NativeContractTest,Price-less components,VERIFIED,Synthetic ordinary feed only
+D05,Clock authority,C04 C05 C06,NativeWire,STEP 1,No LTT promotion,VERIFIED,Ordinary v3 shadow only
+D06,Economic mutations,C07 C08 C16 C17 C26,NativeInbox,oracle.py and NativeContractTest,Different IDs survive. Conflicts stop,PARTIALLY VERIFIED,Wider domain and hostile input validation
+D07,Partial data,C09 C10,NativeWire and TemporalMarketState,STEP 1-7,No fabricated zeros,VERIFIED,Tested modes only
+D20,Checked domains,C12 C13,evidence.rs NativeWire,oracle.py,No nonfinite projection or width clamp,PARTIALLY VERIFIED,Tick rules and signedness
+D22,Typed contract,C18 C25 C30,NativeConfiguration SidecarMessage,NativeContractTest,Read committed and recover,PARTIALLY VERIFIED,Cross-service contracts and mixed deployment
+D24,Day close,C11,NativeWire,ReductionProbe,Retain unknown zero and actual word,PARTIALLY VERIFIED,Provider intraday semantics

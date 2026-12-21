@@ -1,0 +1,7 @@
+Run,Boundary,Offered originals,Admitted originals,Original packets,Physical ack or confirmed records,Physical retries,SQL evidence,Typed components,Kafka coordinate,Pending,Limits
+A,Compiled restart and WebSocket listeners,6,6,9,12,3,9,8,12,0,NativeContractTest. Two initial frames plus four listener frames. One retry of three packets. Two controls. No shadow candle route
+B,Lost response plus child shutdown,1,1,1,2,1,NA,NA,end 2,0,CrashProbe. End offset only. No consumer assertion
+C,T1 to T7 raw IPC,7,7,7,7,0,7,7,NA,0,ReductionProbe. Direct SQL admission from IPC results plus seven exact SQL retries. No web listener or offset test
+D,Storage refusal and poison,4,2,NA,0,NA,NA,NA,NA,1,Two refusals using reserve and capacity. One torn file quarantined. One file held on empty reply. Duplicate and conflict separate
+E,Paced serial plus unavailable first and backlog,6356,6356,6356,6356,0,NA,NA,NA,0,CustodyRate. Count is acknowledged packets. No SQL run. First closed port retained one. One attempt per success
+F,Redis live Java,NA,NA,NA,NA,NA,NA,NA,NA,NA,RestartGate savedRestart=3 delayed blocked 100 concurrent winner 104

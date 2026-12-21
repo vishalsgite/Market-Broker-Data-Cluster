@@ -1,0 +1,7 @@
+# What v2 lost
+
+The compiled baseline against embedded Kafka accepted a one-message Dhan OI batch but returned zeros for publication, duplicates, rejection and errors. With OI and two identical tickers it accounted for two of three. See observed.txt. Legacy diagnostics run in the same sidecar crate against decode_for_provider. The Dhan rich decoder produced four separate state/reference/control variants. The quote adapter emitted none of them.
+
+RustFrameForwardingBridge previously accepted a queue offer before custody. The legacy retry file lacked stable capture coordinates. After dequeue the v2 sidecar ran provider decoder, instrument mapper, canonical conversion, continuity validation, latest-value dedup and KafkaEventPublisher. A provider context could outlive a connection or snapshot. The adapter discarded non-price messages before validation. No packet receipt or delivery ID came back. Legacy DiskSpool has topic, key and payload but no capture. A malformed line blocked the following record. The v2 command does not drain that spool automatically.
+
+That model is unsuitable for reconstructing partial evidence. The v3 path bypasses the quote filter and pre-ack economic dedup. Original decoder tests still characterize old behaviour, including numeric saturation. They do not establish that another user of the old Rust library is safe. See 05 for the limits of each demonstration.
