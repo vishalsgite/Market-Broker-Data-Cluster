@@ -1,0 +1,20 @@
+ID,Owner,Remaining qualification
+G04,MBDC and consumers,End-to-end source and availability clock qualification
+G16,MBDC,All routes and consumers field survival
+G24,MBDC,Provider master vintages and archive replay
+G25,MBDC native,Price-less delivery
+KI-69,MBDC,Asynchronous canonical roster convergence
+KI-70,MBDC provider,Wire change semantics
+KI-71,MBDC native,Native delivery limits
+KI-72,MBDC,Legacy ID limitations outside identified registry
+KI-73,MBDC,Retention and ownership handover
+KI-74,MBDC and consumers,Typed input adoption
+KI-75,MBDC,Bounded admission and recovery after authority loss
+D04,MBDC,State-only native forwarding
+D05,MBDC,Native timestamp authority
+D06,MBDC,Cross-runtime equality
+D07,MBDC,Provider field presence
+D20,MBDC,Numeric width and domain
+D22,MBDC and consumers,Typed shared compatibility
+D24,MBDC,Provider day-close authority
+KI-76,MBDC,Pre-ack loss window and bounded fallback recovery

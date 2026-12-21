@@ -1,0 +1,9 @@
+# Cumulative volume
+
+RollingCandleBuffer used a separate arrival-dependent baseline with only event and ingress times. MutableCandleBucket already ordered by economic time, ingress, then delivery coordinates. Equal clocks could therefore produce the right close but the wrong next seed.
+
+The buffer serializes changes within a token and timeframe. Open buckets use the ordered closing cumulative value. A late predecessor update rebases open successors through missing intervals up to the next actual measurement. Duplicates cannot overwrite the baseline. Closing and eviction share that lock. Finalized observations route to the existing late path. The buffer carries only within the same IST day, provider, generation and master. An incompatible same-bucket owner fails closed. Legacy ties without position retain admission order. Session resets still require the existing upstream quality lifecycle. No maximum-volume substitution is used.
+
+CommittedCandleStore orders the authoritative view by existing precise delivery coordinates. CommittedCandleReconstruction checks owner consistency for the minute and compares the prior volume row's provider, generation and master within the canonical instrument and session. Mixed ownership defers reconstruction. Existing late correction and rollup tests cover dependent revisions. No withdrawal-to-candle contract was added. Live and SQL results agree for the eligible six-order fixture and the out-of-order SQL insertion probe.
+
+The seeded oracle starts at the first observed cumulative value. Its expected session total is final cumulative minus opening cumulative for each monotone continuous session. It includes zero deltas, shuffled arrivals and exact duplicates. Missing measurements carry no newly observed volume. Tests distinguish missing, zero, new owners and day changes. Calendar exceptions, multiwriter handover and complete historical replay remain separate gates.

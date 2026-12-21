@@ -1,0 +1,10 @@
+﻿Independent scenario,Offers including repeats,Fresh admissions,Primary send attempts,Primary confirmed,Fallback files,Double failures,Replay sends,Replay confirmed,Unresolved at end,Local events,Notes
+ack then duplicate,2,1,1,1,0,0,0,0,0,1,quality duplicate
+open then duplicate,2,1,0,0,1,0,0,0,0,1,file held
+sync then duplicate,2,1,1,0,1,0,0,0,0,1,file held
+async then duplicate,2,1,1,0,1,0,0,0,0,1,file held
+breaker transition,3,2,1,1,1,0,0,0,0,2,one transient pending and post-shutdown refusal
+disk recovery,4,2,3,2,0,1,0,0,0,2,one publication-only retry plus refused duplicate. Separate conflict at reservation
+pending concurrency,9,1,1,0,1,0,0,0,0,1,seven contenders and one capacity denial
+restart,1,1,1,0,1,0,2,1,0,1,additional real ambiguous append modeled separately. No file left
+delayed double failure,2,1,2,1,0,1,0,0,0,1,PendingCost

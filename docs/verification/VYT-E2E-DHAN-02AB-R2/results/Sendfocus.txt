@@ -1,0 +1,20 @@
+PROBE committed first=40 close=140 second=10 otherOwnerSeed=absent
+PROBE redis phases=cold,restart matched=2 denied=20
+PROBE deltaOracle seed=904207 sessions=500 minuteBuckets=1500 offered=5000
+PROBE diskFailure attempts=3 ack=2 pending=0 conflict=1 local=2
+PROBE kafka offsets=0,1 envelopes=2 unique=1 failedReplay=1 successfulReplay=1 pending=0 bytes=1661
+PROBE shutdown pending=1 afterAck=0 states=OPEN,HALF_OPEN,CLOSED
+PROBE nullCut=false
+PROBE permutation=012 first=40 close=140 second=10 combined=50
+PROBE permutation=021 first=40 close=140 second=10 combined=50
+PROBE permutation=102 first=40 close=140 second=10 combined=50
+PROBE permutation=120 first=40 close=140 second=10 combined=50
+PROBE permutation=201 first=40 close=140 second=10 combined=50
+PROBE permutation=210 first=40 close=140 second=10 combined=50
+PROBE permutation=2102 first=40 close=140 second=10 combined=50
+PROBE cache=[true, false, false, false]
+PROBE custody mode=open result=true sends=0 spool=1 local=1 retry=false
+PROBE custody mode=sync result=true sends=1 spool=1 local=1 retry=false
+PROBE custody mode=async result=true sends=1 spool=1 local=1 retry=false
+PROBE custody mode=ack result=true sends=1 spool=0 local=1 retry=false
+[INFO] Tests run: 34, Failures: 0, Errors: 0, Skipped: 0

@@ -1,0 +1,31 @@
+﻿Requirement,Boundary,Evidence,Disposition
+R1-01,TemporalMarketState.java TickObservationAdapter.java QuoteSnapshot.java RedisQuoteCacheWriter.java InMemoryMarketObservationProvider.java,"ReviewStateTest.reliableWatermark ReviewDeliveryTest.redisWatermarkAndPromotion ReviewAdversarialTest.cutoffBudgetAndIndependentClockFloors RestartGate (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+R1-02,TemporalMarketState.java InMemoryCandleAggregator.java,"ReviewStateTest.candleRequiresPolicy ObservationStateTest.sevenCutsWithRealJournalAndCandle ReviewGate (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+R1-03,DeliveryWindow.java MemoryBoundedTickDeduplicator.java MarketDataQualityValidatorImpl.java MutableCandleBucket.java RollingCandleBuffer.java InMemoryCandleAggregator.java InMemoryMarketObservationProvider.java,"ReviewDeliveryTest.nonAdjacentRetry + windowRetiresCoordinatesAndFencesOwners + FaultProbe (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+R1-04,ObservationJournal.java TemporalMarketState.java,"ReviewStateTest.reversalAndRestart ReviewAdversarialTest.restartFenceAndKnownAtNanoseconds (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+R1-05,QuoteSnapshot.java RedisQuoteCacheWriter.java PersistenceEventListener.java,"ReviewDeliveryTest.redisWatermarkAndPromotion ReviewColdReadTest RestartGate CacheFence (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+R1-06,TemporalMarketState.java,"ReviewStateTest.mixedAuthority ReviewAdversarialTest.seededScalarOracle + partialRejectionAndBookConsistency (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+R1-07,JdbcTimescaleTickRepository.java ObservationOrder.java CommittedCandleStore.java V52__reconcile_identified_legacy_ticks.sql,"ReviewStateTest.missingRegistryFailsClosed ReviewAdversarialTest.strandedProjectionRecoveryAndConflict ReviewGate (R1 references, external gates inherited unless listed in R2)",VERIFIED FOR REVIEWED SCOPE
+G04,MBDC and consumers,"End-to-end source and availability clock qualification (R1 references, external gates inherited unless listed in R2)",OPEN
+G16,MBDC,"All routes and consumers field survival (R1 references, external gates inherited unless listed in R2)",OPEN
+G24,MBDC,"Provider master vintages and archive replay (R1 references, external gates inherited unless listed in R2)",OPEN
+G25,MBDC native,"Price-less delivery (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-69,MBDC,"Asynchronous canonical roster convergence (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-70,MBDC provider,"Wire change semantics (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-71,MBDC native,"Native delivery limits (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-72,MBDC,"Legacy ID limitations outside identified registry (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-73,MBDC,"Retention and ownership handover (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-74,MBDC and consumers,"Typed input adoption (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-75,MBDC,"Bounded admission and recovery after authority loss (R1 references, external gates inherited unless listed in R2)",OPEN
+D04,MBDC,"State-only native forwarding (R1 references, external gates inherited unless listed in R2)",OPEN
+D05,MBDC,"Native timestamp authority (R1 references, external gates inherited unless listed in R2)",OPEN
+D06,MBDC,"Cross-runtime equality (R1 references, external gates inherited unless listed in R2)",OPEN
+D07,MBDC,"Provider field presence (R1 references, external gates inherited unless listed in R2)",OPEN
+D20,MBDC,"Numeric width and domain (R1 references, external gates inherited unless listed in R2)",OPEN
+D22,MBDC and consumers,"Typed shared compatibility (R1 references, external gates inherited unless listed in R2)",OPEN
+D24,MBDC,"Provider day-close authority (R1 references, external gates inherited unless listed in R2)",OPEN
+KI-76,MBDC,PendingCost and R2CustodyTest,OPEN
+R2-01,TickCustody KafkaTickEventPublisher PublishingDlqHandler FallbackDiskSpooler SpoolReplayEngine MarketDataPublishingServiceImpl MarketDataPublishingService MarketDataNormalizationServiceImpl NormalizationResult MemoryBoundedTickDeduplicator,R2ReviewTest R2CustodyTest PendingCost DeliveryIntegrityTest,PARTIALLY VERIFIED
+R2-02,RollingCandleBuffer MutableCandleBucket InMemoryCandleAggregator CommittedCandleStore CommittedCandleReconstruction,R2ReviewTest R2BoundaryTest CommittedCandleReconstructionPostgresTest,VERIFIED FOR REVIEWED SCOPE
+R2-03,RedisQuoteCacheWriter DefaultPersistenceEntityMapper QuoteSnapshot,R2ReviewTest R2BoundaryTest ReviewDeliveryTest,VERIFIED FOR REVIEWED SCOPE
+R2-04,TemporalMarketState,R2ReviewTest R2BoundaryTest ReviewAdversarialTest,VERIFIED FOR REVIEWED SCOPE

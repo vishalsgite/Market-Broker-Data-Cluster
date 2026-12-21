@@ -1,0 +1,14 @@
+PROBE nullCut=NullPointerException
+PROBE permutation=012 first=40 close=140 second=10 combined=50
+PROBE permutation=021 first=40 close=140 second=30 combined=70
+PROBE permutation=102 first=40 close=140 second=10 combined=50
+PROBE permutation=120 first=40 close=140 second=50 combined=90
+PROBE permutation=201 first=40 close=140 second=30 combined=70
+PROBE permutation=210 first=40 close=140 second=50 combined=90
+PROBE permutation=2102 first=40 close=140 second=50 combined=90
+PROBE cache=[true, true, true, true]
+PROBE custody mode=open result=true sends=0 spool=0 local=1 retry=false
+PROBE custody mode=sync result=IllegalStateException sends=1 spool=0 local=0 retry=false
+PROBE custody mode=async result=true sends=1 spool=1 local=1 retry=false
+PROBE custody mode=ack result=true sends=1 spool=0 local=1 retry=false
+[ERROR] Tests run: 13, Failures: 8, Errors: 1, Skipped: 0

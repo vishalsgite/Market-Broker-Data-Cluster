@@ -1,0 +1,50 @@
+cost-base PROBE scenario=bound n=50000 bytes=280 ns50=400 ns95=900 ns99=1900
+cost-base PROBE scenario=fourTickBuffer n=2000 bytes=114904 ns50=188600 ns95=573100 ns99=1125100
+cost-base PROBE scenario=routeAck n=1000 bytes=69583 ns50=337100 ns95=855700 ns99=1156000
+cost-base PROBE scenario=routePending n=100 bytes=54100 ns50=125000 ns95=278000 ns99=389600
+cost-base PROBE scenario=fallback n=40 bytes=80533 ns50=3502900 ns95=4344500 ns99=4794800
+cost-base PROBE warmIncluded routeAck=1250 pendingThenAck=125 spool=50
+cost-base2 PROBE scenario=bound n=50000 bytes=280 ns50=500 ns95=800 ns99=2100
+cost-base2 PROBE scenario=fourTickBuffer n=2000 bytes=114575 ns50=140800 ns95=550200 ns99=1638000
+cost-base2 PROBE scenario=routeAck n=1000 bytes=69644 ns50=419000 ns95=903500 ns99=1291100
+cost-base2 PROBE scenario=routePending n=100 bytes=54478 ns50=285500 ns95=495000 ns99=2466100
+cost-base2 PROBE scenario=fallback n=40 bytes=79376 ns50=3318300 ns95=3872200 ns99=4992300
+cost-base2 PROBE warmIncluded routeAck=1250 pendingThenAck=125 spool=50
+cost-base3 PROBE scenario=bound n=50000 bytes=280 ns50=300 ns95=600 ns99=1100
+cost-base3 PROBE scenario=fourTickBuffer n=2000 bytes=114548 ns50=101500 ns95=242900 ns99=353200
+cost-base3 PROBE scenario=routeAck n=1000 bytes=69042 ns50=367900 ns95=797400 ns99=1116300
+cost-base3 PROBE scenario=routePending n=100 bytes=54094 ns50=274900 ns95=519600 ns99=699700
+cost-base3 PROBE scenario=fallback n=40 bytes=79874 ns50=3396800 ns95=4442300 ns99=4670900
+cost-base3 PROBE warmIncluded routeAck=1250 pendingThenAck=125 spool=50
+cost-final PROBE scenario=bound n=50000 bytes=280 ns50=600 ns95=1000 ns99=10600
+cost-final PROBE scenario=fourTickBuffer n=2000 bytes=81902 ns50=100300 ns95=254800 ns99=447700
+cost-final PROBE scenario=routeAck n=1000 bytes=69997 ns50=577600 ns95=2393200 ns99=4610400
+cost-final PROBE scenario=routePending n=100 bytes=50897 ns50=309200 ns95=1201200 ns99=9390100
+cost-final PROBE scenario=fallback n=40 bytes=73163 ns50=7158900 ns95=10210000 ns99=10567200
+cost-final PROBE warmIncluded routeAck=1250 pendingThenAck=125 spool=50
+cost-final2 PROBE scenario=bound n=50000 bytes=280 ns50=400 ns95=600 ns99=2100
+cost-final2 PROBE scenario=fourTickBuffer n=2000 bytes=81863 ns50=59300 ns95=232900 ns99=370000
+cost-final2 PROBE scenario=routeAck n=1000 bytes=69677 ns50=416300 ns95=830000 ns99=1228500
+cost-final2 PROBE scenario=routePending n=100 bytes=51502 ns50=143300 ns95=384800 ns99=493500
+cost-final2 PROBE scenario=fallback n=40 bytes=72968 ns50=4598300 ns95=5548700 ns99=6505100
+cost-final2 PROBE warmIncluded routeAck=1250 pendingThenAck=125 spool=50
+cost-final3 PROBE scenario=bound n=50000 bytes=280 ns50=300 ns95=600 ns99=1100
+cost-final3 PROBE scenario=fourTickBuffer n=2000 bytes=81866 ns50=77000 ns95=226900 ns99=360500
+cost-final3 PROBE scenario=routeAck n=1000 bytes=70000 ns50=421600 ns95=902700 ns99=1336100
+cost-final3 PROBE scenario=routePending n=100 bytes=51502 ns50=254100 ns95=416700 ns99=459400
+cost-final3 PROBE scenario=fallback n=40 bytes=73495 ns50=4987800 ns95=5995300 ns99=6254600
+cost-final3 PROBE warmIncluded routeAck=1250 pendingThenAck=125 spool=50
+rate-base PROBE target=100 offered=100 applied=100 persisted=100 priceEligible=75 rejected=0 pendingAfterDrain=0 pastDeadline=0 elapsedMs=991 allocBytes=19021 usP50=1904 usP95=3244 usP99=6183
+rate-base PROBE target=250 offered=250 applied=250 persisted=250 priceEligible=187 rejected=0 pendingAfterDrain=0 pastDeadline=1 elapsedMs=1000 allocBytes=16970 usP50=1240 usP95=2119 usP99=2679
+rate-base PROBE target=500 offered=500 applied=500 persisted=500 priceEligible=375 rejected=0 pendingAfterDrain=0 pastDeadline=1 elapsedMs=1001 allocBytes=16769 usP50=874 usP95=1706 usP99=1889
+rate-base PROBE target=1000 offered=1000 applied=1000 persisted=1000 priceEligible=750 rejected=0 pendingAfterDrain=0 pastDeadline=12 elapsedMs=1009 allocBytes=16449 usP50=644 usP95=1276 usP99=1478
+rate-base PROBE recoveredFrom=1950 replayMs=297 relationBytes=3801088
+rate-base PROBE retireAssignApply=100000 activeScopes=1 elapsedMs=247
+rate-final PROBE target=100 offered=100 applied=100 persisted=100 priceEligible=75 rejected=0 pendingAfterDrain=0 pastDeadline=1 elapsedMs=1005 allocBytes=19013 usP50=2161 usP95=3121 usP99=4994
+rate-final PROBE target=250 offered=250 applied=250 persisted=250 priceEligible=187 rejected=0 pendingAfterDrain=0 pastDeadline=0 elapsedMs=999 allocBytes=16953 usP50=2614 usP95=3555 usP99=6288
+rate-final PROBE target=500 offered=500 applied=500 persisted=500 priceEligible=375 rejected=0 pendingAfterDrain=0 pastDeadline=0 elapsedMs=999 allocBytes=16755 usP50=1366 usP95=2122 usP99=2407
+rate-final PROBE target=1000 offered=1000 applied=1000 persisted=1000 priceEligible=750 rejected=0 pendingAfterDrain=0 pastDeadline=137 elapsedMs=1110 allocBytes=16546 usP50=1107 usP95=1593 usP99=1822
+rate-final PROBE recoveredFrom=1950 replayMs=634 relationBytes=3801088
+rate-final PROBE retireAssignApply=100000 activeScopes=1 elapsedMs=568
+held PROBE reservations=10000 allocatedEach=142 approximateRetainedEach=33 shutdownWaitBudgetMs=5 drainUs=31433
+held PROBE delayedDoubleFailure=UNRESOLVED recovered=1 pending=0 local=1

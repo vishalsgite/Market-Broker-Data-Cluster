@@ -1,0 +1,21 @@
+﻿Case,Condition,Probe,Observed disposition,Evidence boundary
+1,success,R2ReviewTest.disposition ack,ACKNOWLEDGED once,controlled metadata
+2,OPEN,disposition open,SPOOLED_UNSENT,actual file
+3,HALF_OPEN,probeHalfOpenAndShutdownWithInFlightAck,one pending,injected clock
+4,CLOSED,probeHalfOpenAndShutdownWithInFlightAck,ACKNOWLEDGED,controlled completion
+5,throw before future,disposition sync,SPOOLED_ACK_UNKNOWN,actual file
+6,failed future,disposition async,SPOOLED_ACK_UNKNOWN,actual file
+7,delayed failure,concurrentAttemptsAndDelayedTimeout,SPOOLED_ACK_UNKNOWN,controlled future
+8,producer timeout,concurrentAttemptsAndDelayedTimeout,fallback once,simulated timeout
+9,ambiguous append,restartAfterAmbiguousAppendReplaysSameIdentityAndPayload,one ID at offsets 0 and 1,real loopback appends and modeled lost response
+10,disk unavailable,retryAfterDiskFailureAndQualityEvictionUsesOriginalEnvelope,UNRESOLVED then ACKNOWLEDGED,path occupied by file
+11,write exception,PendingCost,UNRESOLVED then ACKNOWLEDGED,delayed exception plus removed directory
+12,pending restart,restartAfterAmbiguousAppendReplaysSameIdentityAndPayload,file retained after failed replay and consumed on fresh reader,new reader in same VM
+13,exact retry,retryAfterDiskFailureAndQualityEvictionUsesOriginalEnvelope,same envelope then duplicate refused,quality plus publisher
+14,conflict,retryAfterDiskFailureAndQualityEvictionUsesOriginalEnvelope,different price refused,reservation boundary
+15,A-B-A,WiredReplayTest and retryAfterDiskFailureAndQualityEvictionUsesOriginalEnvelope,two local effects,Spring probe and controlled recovery
+16,concurrent same capture,concurrentAttemptsAndDelayedTimeout,one of eight accepted and ninth refused by capacity,barrier
+17,quality eviction,retryAfterDiskFailureAndQualityEvictionUsesOriginalEnvelope,recovery bypassed re-admission,window size one
+18,pending shutdown,probeHalfOpenAndShutdownWithInFlightAck and PendingCost,reported pending then late ack in first test,bounded wait plus processing
+19,restart after commit before local completion,restartAfterAmbiguousAppendReplaysSameIdentityAndPayload,replayed evidence identical,modeled restart and real Kafka offsets. No process kill between broker and local effect
+20,committed listener,DeliveryIntegrityTest.registryAndCommittedRecovery,see results/recovery.txt,embedded Kafka and disposable database
