@@ -22,11 +22,12 @@ import org.springframework.stereotype.Component;
 public class DhanConnectionStateManager {
 
     private final ConnectionStateManager delegate;
+    private final ThreadLocal<Long> attempt = ThreadLocal.withInitial(() -> 0L);
 
     public DhanConnectionStateManager(ApplicationEventPublisher eventPublisher) {
         this.delegate = new ConnectionStateManager(event -> {
             if (event instanceof ConnectionStateChangedEvent changed) {
-                eventPublisher.publishEvent(new DhanConnectionStateChangedEvent(changed));
+                eventPublisher.publishEvent(new DhanConnectionStateChangedEvent(changed, attempt.get()));
             } else {
                 eventPublisher.publishEvent(event);
             }
@@ -34,7 +35,12 @@ public class DhanConnectionStateManager {
     }
 
     public void transitionState(WebSocketConnection connection, ConnectionState newState, String reason) {
-        delegate.transitionState(connection, newState, reason);
+        synchronized (connection) {
+            long previous = attempt.get();
+            attempt.set(connection.dhanAttempt());
+            try { delegate.transitionState(connection, newState, reason); }
+            finally { attempt.set(previous); }
+        }
     }
 
     /** The Dhan-scoped delegate, for reuse by shared helpers such as {@code ReconnectManager}. */
@@ -42,6 +48,7 @@ public class DhanConnectionStateManager {
         return delegate;
     }
 
-    public record DhanConnectionStateChangedEvent(ConnectionStateChangedEvent change) {
+    public record DhanConnectionStateChangedEvent(ConnectionStateChangedEvent change, long attempt) {
+        public DhanConnectionStateChangedEvent(ConnectionStateChangedEvent change) { this(change, 0); }
     }
 }

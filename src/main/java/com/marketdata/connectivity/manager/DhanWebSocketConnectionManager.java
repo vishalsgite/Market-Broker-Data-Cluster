@@ -110,6 +110,13 @@ public class DhanWebSocketConnectionManager {
         }
     }
 
+    // No shadow profile is an authorized live consumer. Reject before ApplicationReady.
+    @jakarta.annotation.PostConstruct
+    void requireAuthoritativeRoute() {
+        if (isLiveFeedEnabled())
+            throw new IllegalStateException("Dhan live acquisition requires a qualified authoritative consumer");
+    }
+
     public boolean isLiveFeedEnabled() {
         return config.liveFeedEnabled();
     }
@@ -196,8 +203,8 @@ public class DhanWebSocketConnectionManager {
         }
         newlyAllocated.forEach((id, keys) -> {
             WebSocketConnection connection = connections.get(id);
-            if (connection.getState() == ConnectionState.CONNECTED) {
-                webSocketClient.sendSubscribe(connection, subscriptionMode(), keys);
+            synchronized (connection) {
+                if (dispatchable(connection)) webSocketClient.sendSubscribe(connection, subscriptionMode(), keys);
             }
         });
     }
@@ -206,10 +213,16 @@ public class DhanWebSocketConnectionManager {
         for (Map.Entry<ConnectionIdentifier, Set<DhanInstrumentKey>> entry : allocations.entrySet()) {
             List<DhanInstrumentKey> removed = instruments.stream().filter(entry.getValue()::remove).toList();
             WebSocketConnection connection = connections.get(entry.getKey());
-            if (!removed.isEmpty() && connection.getState() == ConnectionState.CONNECTED) {
-                webSocketClient.sendUnsubscribe(connection, subscriptionMode(), removed);
+            synchronized (connection) {
+                if (!removed.isEmpty() && dispatchable(connection))
+                    webSocketClient.sendUnsubscribe(connection, subscriptionMode(), removed);
             }
         }
+    }
+
+    private boolean dispatchable(WebSocketConnection connection) {
+        return !shuttingDown && !operatorReconnects.contains(connection.getConnectionId())
+                && !suspended.contains(connection.getConnectionId()) && connection.getState() == ConnectionState.CONNECTED;
     }
 
     private boolean isAllocated(DhanInstrumentKey key) {
@@ -225,12 +238,21 @@ public class DhanWebSocketConnectionManager {
                 || (newState != ConnectionState.DISCONNECTED && newState != ConnectionState.FAILED)) {
             return;
         }
-        if (suspended.contains(id)) {
-            stateManager.transitionState(connection, ConnectionState.SUSPENDED,
-                    "Dhan Feed Disconnect reason is not retryable; operator action required");
-            return;
+        synchronized (connection) {
+            if (shuttingDown || operatorReconnects.contains(id) || event.attempt() != connection.dhanAttempt()) return;
+            if (suspended.contains(id)) {
+                stateManager.transitionState(connection, ConnectionState.SUSPENDED,
+                        "Dhan Feed Disconnect reason is not retryable; operator action required");
+                return;
+            }
+            long authority = connection.dhanAttempt();
+            reconnectManager.scheduleReconnect(connection, candidate -> {
+                synchronized (candidate) {
+                    if (candidate.dhanAttempt() == authority && !operatorReconnects.contains(id))
+                        executeReconnect(candidate);
+                }
+            });
         }
-        reconnectManager.scheduleReconnect(connection, this::executeReconnect);
     }
 
     @EventListener
@@ -238,14 +260,18 @@ public class DhanWebSocketConnectionManager {
         if (!connections.containsKey(event.connectionId())) {
             return;
         }
-        int reason = event.reasonCode();
-        if (DhanFeedDisconnect.isAuthenticationFailure(reason)) {
-            authService.markCredentialsRejected(reason);
-        }
-        if (DhanFeedDisconnect.isNonRetryable(reason)) {
-            suspended.add(event.connectionId());
-            log.error("Dhan connection [{}] will not auto-reconnect: Feed Disconnect reason {} ({})",
-                    event.connectionId(), reason, DhanFeedDisconnect.describe(reason));
+        var connection = connections.get(event.connectionId());
+        synchronized (connection) {
+            if (shuttingDown || event.attempt() != connection.dhanAttempt()) return;
+            int reason = event.reasonCode();
+            if (DhanFeedDisconnect.isAuthenticationFailure(reason)) {
+                authService.markCredentialsRejected(reason);
+            }
+            if (DhanFeedDisconnect.isNonRetryable(reason)) {
+                suspended.add(event.connectionId());
+                log.error("Dhan connection [{}] will not auto-reconnect: Feed Disconnect reason {} ({})",
+                        event.connectionId(), reason, DhanFeedDisconnect.describe(reason));
+            }
         }
     }
 
@@ -267,15 +293,21 @@ public class DhanWebSocketConnectionManager {
         // A handshake failure transitions the connection to FAILED inside the client, and
         // onConnectionStateChanged schedules the reconnect from that event - so this method
         // deliberately does not schedule a second one.
-        return webSocketClient.connect(connection, token, clientId)
-                .thenRun(() -> {
-                    log.info("Dhan connection [{}] established. Restoring subscriptions...", connection.getConnectionId());
-                    replaySubscriptions(connection.getConnectionId());
-                })
-                .exceptionally(ex -> {
-                    log.warn("Dhan connection attempt failed for [{}]: {}", connection.getConnectionId(), ex.getMessage());
-                    return null;
-                });
+        synchronized (connection) {
+            if (shuttingDown || suspended.contains(connection.getConnectionId()))
+                return CompletableFuture.completedFuture(null);
+            var result = webSocketClient.connect(connection, token, clientId);
+            long attempt = connection.dhanAttempt();
+            return result.thenRun(() -> {
+                synchronized (connection) {
+                    if (!shuttingDown && attempt == connection.dhanAttempt())
+                        replaySubscriptions(connection.getConnectionId());
+                }
+            }).exceptionally(failure -> {
+                log.warn("Dhan connection attempt or subscription restore failed");
+                return null;
+            });
+        }
     }
 
     public void replaySubscriptions(ConnectionIdentifier id) {
@@ -284,12 +316,15 @@ public class DhanWebSocketConnectionManager {
         if (connection == null || keys.isEmpty()) {
             return;
         }
-        if (connection.getSocket() == null || connection.getState() != ConnectionState.CONNECTED) {
-            log.warn("Cannot replay Dhan subscriptions on [{}]: socket is not CONNECTED", id);
-            return;
+        synchronized (connection) {
+            if (shuttingDown || operatorReconnects.contains(id) || suspended.contains(id)) return;
+            if (connection.getSocket() == null || connection.getState() != ConnectionState.CONNECTED) {
+                log.warn("Cannot replay Dhan subscriptions on [{}]: socket is not CONNECTED", id);
+                return;
+            }
+            log.info("REPLAYING {} Dhan subscriptions on [{}]", keys.size(), id);
+            webSocketClient.sendSubscribe(connection, subscriptionMode(), keys);
         }
-        log.info("REPLAYING {} Dhan subscriptions on [{}]", keys.size(), id);
-        webSocketClient.sendSubscribe(connection, subscriptionMode(), keys);
     }
 
     public CompletableFuture<Void> forceReconnect(ConnectionIdentifier id) {
@@ -299,11 +334,21 @@ public class DhanWebSocketConnectionManager {
         if (token.isEmpty() || clientId.isEmpty()) {
             return CompletableFuture.failedFuture(new IllegalStateException("No usable Dhan credentials for reconnect"));
         }
-        suspended.remove(id);
-        operatorReconnects.add(id);
-        return webSocketClient.disconnect(connection, 1000, "Operator forced reconnect")
-                .whenComplete((ignored, error) -> operatorReconnects.remove(id))
-                .thenCompose(v -> connectConnection(connection, token.get(), clientId.get()));
+        synchronized (connection) {
+            if (shuttingDown || !operatorReconnects.add(id))
+                return CompletableFuture.failedFuture(new IllegalStateException("Dhan reconnect unavailable"));
+            suspended.remove(id);
+            var closing = webSocketClient.disconnect(connection, 1000, "Operator forced reconnect");
+            long attempt = connection.dhanAttempt();
+            return closing.handle((ignored,failure) -> {
+                synchronized (connection) {
+                    operatorReconnects.remove(id);
+                    if (failure != null || shuttingDown || attempt != connection.dhanAttempt())
+                        return CompletableFuture.<Void>failedFuture(new IllegalStateException("Reconnect superseded"));
+                    return connectConnection(connection, token.get(), clientId.get());
+                }
+            }).thenCompose(result -> result);
+        }
     }
 
     @PreDestroy

@@ -147,6 +147,7 @@ class NativeContractTest {
                      Optional.of(relay))) {
             var handler = new DhanWebSocketFrameListener(connection,heartbeat,()->{},bridge,reason->{},
                     new java.util.concurrent.atomic.AtomicLong());
+            handler.onOpen(socket);
             var update = oi(0);
             handler.onBinary(socket,ByteBuffer.wrap(update,0,5),false);
             assertEquals(0,spool.pending());
@@ -230,6 +231,14 @@ class NativeContractTest {
                 shared = realIngress(s,spool,m);
             } finally {m.stop();}
 
+            // Disposable schema. Force a journal failure after the evidence insert, before the listener starts.
+            jdbc.execute("ALTER TABLE typed_market_observations ADD CONSTRAINT injected_failure CHECK (false)");
+            String original = mapper.writeValueAsString(packet);
+            assertThrows(org.springframework.dao.DataAccessException.class, () ->
+                    inbox.accept(new ConsumerRecord<>(s.topic(),0,0,packet.key(),original)));
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM native_market_evidence",Integer.class));
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM typed_market_observations",Integer.class));
+            jdbc.execute("ALTER TABLE typed_market_observations DROP CONSTRAINT injected_failure");
             var registry = new SimpleMeterRegistry();
             var listener = new NativeConfiguration().nativeListener(s,props,inbox,registry);
             listener.start();

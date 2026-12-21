@@ -11,6 +11,16 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class WebSocketConnection {
 
+    // Dhan authority is changed and consumed under this connection's monitor.
+    private long dhanAttempt;
+
+    public synchronized long beginDhanAttempt() {
+        clearReconnectPending();
+        return ++dhanAttempt;
+    }
+
+    public synchronized long dhanAttempt() { return dhanAttempt; }
+
     private final ConnectionIdentifier connectionId;
     private final AtomicReference<WebSocket> activeWebSocket = new AtomicReference<>();
     private final AtomicReference<ConnectionState> currentState = new AtomicReference<>(ConnectionState.DISCONNECTED);

@@ -144,3 +144,7 @@ KI-70 and KI-71 above describe the legacy path. IPC v3 retains the signed word a
 ### KI-77 Native shadow capacity and continuity
 
 The isolated sync-per-frame route accumulates deadline misses under load. A pinned mapping change can stop pending recovery. The new group lacks the live consumer?s topic-epoch and retention fences. Keep disabled pending paced backlog, handover and retention-loss qualification. Do not relax sync or acknowledgement checks.
+
+## DHAN-02C-R1
+
+KI-77 remains failed. The serial debug path missed 854 deadlines at 1,000 offered. See [R1 paired results](../verification/VYT-E2E-DHAN-02C-R1/13-PERFORMANCE-IMPACT.md). KI-76 remains open across pre-sync failure and operator-managed recovery. Preserve unbound legacy evidence for supervised reconciliation.

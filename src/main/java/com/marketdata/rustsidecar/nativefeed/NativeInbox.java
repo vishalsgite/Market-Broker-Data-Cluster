@@ -45,6 +45,8 @@ public final class NativeInbox {
         if (!packet.key().equals(record.key()) || !settings.topic().equals(record.topic())
                 || !record.topic().equals(packet.capture().topic()))
             throw new IllegalStateException("Wrong native route");
+        try { packet.verify(settings); }
+        catch (IllegalArgumentException invalid) { throw new IllegalStateException("Inconsistent native packet"); }
         return tx.execute(status -> {
             var known = clock.instant();
             int inserted = jdbc.update("""

@@ -21,7 +21,7 @@ public final class NativeWire {
 
     public record Capture(String provider, UUID generation, long frame, String connection, String session,
                           UUID master, long mapping, long receipt_seconds, int receipt_nanos, long monotonic,
-                          int schema, String topic) {
+                          int schema, String topic, String authority) {
         public Capture {
             Objects.requireNonNull(generation);
             Objects.requireNonNull(master);
@@ -53,7 +53,7 @@ public final class NativeWire {
                 throw new IllegalArgumentException("Invalid native frame");
             return new Frame(new Capture(provider.toUpperCase(Locale.ROOT), id.generation(), id.frame(),
                     digest(connection.getBytes(StandardCharsets.UTF_8)),day(received),s.master(),s.mapping(),
-                    received.getEpochSecond(),received.getNano(),monotonic,3,s.topic()),
+                    received.getEpochSecond(),received.getNano(),monotonic,3,s.topic(),s.authority()),
                     Base64.getEncoder().encodeToString(bytes));
         }
     }
@@ -121,9 +121,24 @@ public final class NativeWire {
             };
         }
 
+        void verify(NativeSettings s) {
+            if (!s.authority().equals(capture.authority) || !s.master().equals(capture.master)
+                    || s.mapping()!=capture.mapping || !s.topic().equals(capture.topic))
+                throw new IllegalStateException("Missing original economic authority");
+            NativeSemantics.verify(this);
+            if (kind.equals("STATUS") || kind.equals("DISCONNECT")) {
+                if (canonical!=null) throw new IllegalStateException("Control with canonical identity");
+                return;
+            }
+            var approved = s.bindings().stream().filter(x->x.provider().equals(capture.provider)
+                    && x.security()==security && Objects.equals(segment,x.segmentCode()))
+                    .map(NativeSettings.Binding::canonical).findFirst().orElse(null);
+            if (!Objects.equals(approved,canonical))
+                throw new IllegalStateException("Unverified native canonical identity");
+        }
+
         public List<MarketObservation> project(NativeSettings s, Instant knownAt) {
-            if (!s.master().equals(capture.master) || s.mapping()!=capture.mapping || !s.topic().equals(capture.topic))
-                throw new IllegalStateException("Incompatible native roster");
+            verify(s);
             if (!quality.equals("OBSERVED") || kind.equals("STATUS") || kind.equals("DISCONNECT")) return List.of();
             var b=s.bindings().stream().filter(x->x.provider().equals(capture.provider) && x.security()==security
                     && Objects.equals(segment,x.segmentCode()) && x.canonical().equals(canonical))

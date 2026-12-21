@@ -61,6 +61,8 @@ public final class NativeSpool implements AutoCloseable {
 
     public synchronized boolean admit(Frame frame) throws IOException {
         if (closed) throw new IOException("Spool closed");
+        if (!settings.authority().equals(frame.capture().authority()))
+            throw new IOException("Capture authority mismatch");
         String key=name(frame.capture());
         if (files.containsKey(key)) {
             if (!read(key).equals(frame)) throw new IllegalStateException("Conflicting pending frame");
@@ -131,6 +133,8 @@ public final class NativeSpool implements AutoCloseable {
             Frame frame;
             try { frame=read(key); }
             catch (IOException | RuntimeException corrupt) { quarantine(key); throw corrupt; }
+            if (!settings.authority().equals(frame.capture().authority()))
+                throw new IOException("Original capture binding unavailable");
             if (!frame.capture().master().equals(settings.master()) || frame.capture().mapping()!=settings.mapping()
                     || !frame.capture().topic().equals(settings.topic()))
                 throw new IOException("Restore matching roster before replay");
@@ -139,6 +143,7 @@ public final class NativeSpool implements AutoCloseable {
             try { response=sender.send(frame); }
             catch (MalformedFrame invalid) { quarantine(key); throw invalid; }
             check(frame,response);
+            for (var outcome : response.results()) outcome.evidence().verify(settings);
             synchronized(this) {
                 if (closed) return false;
                 Files.delete(settings.directory().resolve(key));
@@ -162,6 +167,8 @@ public final class NativeSpool implements AutoCloseable {
         int ordinal=0;
         for (var outcome:response.results()) {
             Packet packet=outcome.evidence();
+            try { NativeSemantics.verify(packet); }
+            catch (RuntimeException mismatch) { throw new IOException("Inconsistent native evidence"); }
             var raw=Base64.getDecoder().decode(packet.raw());
             if (!packet.capture().equals(frame.capture()) || packet.packet()!=ordinal++
                     || kite && Short.toUnsignedInt(src.getShort())!=raw.length

@@ -87,59 +87,67 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
                     new ConnectionFailedException("Cannot connect to Dhan: access token or client id is empty"));
         }
 
-        URI uri = buildConnectUri(wsBaseUrl, accessToken, clientId);
-        stateManager.transitionState(connection, ConnectionState.CONNECTING, "Initiating Dhan socket handshake");
-
-        DhanWebSocketFrameListener listener = new DhanWebSocketFrameListener(
-                connection,
-                heartbeatMonitor,
-                () -> stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Socket closed or encountered error"),
-                rustForwardingBridge,
-                reason -> eventPublisher.publishEvent(new DhanFeedDisconnectedEvent(connection.getConnectionId(), reason)),
-                unforwardedFrames,
-                metrics
-        );
-
-        // No subprotocol: Dhan documents none (unlike Kite's "binary").
-        return httpClient.newWebSocketBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .buildAsync(uri, listener)
-                .thenAccept(ws -> {
-                    connection.setSocket(ws);
+        synchronized (connection) {
+            WebSocket old = connection.getSocket();
+            var listener = new DhanWebSocketFrameListener(connection, heartbeatMonitor,
+                    () -> stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Transport ended"),
+                    rustForwardingBridge,
+                    reason -> eventPublisher.publishEvent(new DhanFeedDisconnectedEvent(
+                            connection.getConnectionId(), reason, connection.dhanAttempt())),
+                    unforwardedFrames, metrics);
+            long attempt = listener.attempt();
+            connection.setSocket(null);
+            if (old != null) old.abort();
+            stateManager.transitionState(connection, ConnectionState.CONNECTING, "Dhan handshake");
+            CompletableFuture<WebSocket> pending;
+            try {
+                pending = httpClient.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
+                        .buildAsync(buildConnectUri(wsBaseUrl, accessToken, clientId), listener);
+            } catch (RuntimeException failure) {
+                pending = CompletableFuture.failedFuture(new ConnectionFailedException("Dhan connection setup failed"));
+            }
+            return pending.handle((socket, failure) -> {
+                synchronized (connection) {
+                    if (attempt != connection.dhanAttempt() || connection.getState() != ConnectionState.CONNECTING) {
+                        if (socket != null && connection.getSocket() != socket) socket.abort();
+                        throw new ConnectionFailedException("Superseded Dhan attempt");
+                    }
+                    if (failure != null || socket == null || connection.getSocket() != socket) {
+                        connection.beginDhanAttempt();
+                        if (socket != null) socket.abort();
+                        stateManager.transitionState(connection, ConnectionState.FAILED, "Dhan handshake failed");
+                        throw new ConnectionFailedException("Dhan handshake failed");
+                    }
                     stateManager.transitionState(connection, ConnectionState.CONNECTED, "Handshake successful");
-                })
-                .exceptionally(ex -> {
-                    // Never log the URI: it carries the access token as a query parameter.
-                    log.error("Failed to establish WebSocket handshake with Dhan at {}: {}", wsBaseUrl, ex.getMessage());
-                    stateManager.transitionState(connection, ConnectionState.FAILED, "Dhan handshake failed");
-                    throw new ConnectionFailedException("Dhan WebSocket handshake failed: " + ex.getMessage(), ex);
-                });
+                    return null;
+                }
+            });
+        }
     }
 
     @Override
     public CompletableFuture<Void> disconnect(WebSocketConnection connection, int statusCode, String reason) {
-        WebSocket socket = connection.getSocket();
-        if (socket == null || socket.isInputClosed() || socket.isOutputClosed()) {
-            stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Socket already closed");
-            return CompletableFuture.completedFuture(null);
-        }
-
-        log.info("Gracefully disconnecting Dhan socket [{}] with code: {}, reason: '{}'",
-                connection.getConnectionId(), statusCode, reason);
-        try {
-            sendDisconnectFeed(connection);
-        } catch (RuntimeException e) {
-            log.debug("Dhan Disconnect Feed request not sent on [{}]: {}", connection.getConnectionId(), e.getMessage());
-        }
-
-        return socket.sendClose(statusCode, reason)
-                .thenRun(() -> stateManager.transitionState(connection, ConnectionState.DISCONNECTED, reason))
-                .exceptionally(ex -> {
-                    log.warn("Error during graceful sendClose. Forcing socket abort on [{}]", connection.getConnectionId());
-                    socket.abort();
-                    stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Aborted");
+        synchronized (connection) {
+            long attempt = connection.beginDhanAttempt();
+            WebSocket socket = connection.getSocket();
+            if (socket == null || socket.isInputClosed() || socket.isOutputClosed()) {
+                stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Socket already closed");
+                return CompletableFuture.completedFuture(null);
+            }
+            try { sendDisconnectFeed(connection); }
+            catch (RuntimeException unavailable) { log.debug("Dhan disconnect message unavailable"); }
+            CompletableFuture<WebSocket> close;
+            try { close = socket.sendClose(statusCode, "Closing"); }
+            catch (RuntimeException failed) { close = CompletableFuture.failedFuture(new IllegalStateException()); }
+            return close.handle((ignored, failed) -> {
+                synchronized (connection) {
+                    if (failed != null) socket.abort();
+                    if (connection.dhanAttempt() == attempt)
+                        stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Dhan socket closed");
                     return null;
-                });
+                }
+            });
+        }
     }
 
     @Override
@@ -168,7 +176,7 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
         if (instruments == null || instruments.isEmpty()) return;
         WebSocket socket = requireConnectedSocket(connection, operation);
         for (String payload : buildInstrumentMessages(requestCode, instruments)) {
-            log.debug("Dispatching Dhan {} message to [{}]: {}", operation, connection.getConnectionId(), payload);
+            log.debug("Dispatching Dhan {}", operation);
             dispatchTextSync(socket, connection, payload, operation);
         }
     }
@@ -217,7 +225,7 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
             socket.sendText(payload, true).get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw new IllegalStateException(
-                    "Failed to transmit Dhan " + operation + " frame over socket [" + connection.getConnectionId() + "]", e);
+                    "Failed to transmit Dhan " + operation + " frame over socket [" + connection.getConnectionId() + "]");
         }
     }
 }

@@ -103,11 +103,15 @@ public class ReconnectManager {
         log.warn("SCHEDULING RECONNECT [{}]: Attempt #{} after backoff {}ms",
                 connection.getConnectionId(), attempt, backoff.toMillis());
 
+        long authority = connection.dhanAttempt();
         scheduler.schedule(() -> {
             // Release the claim before invoking the action: if the action itself fails again
             // synchronously (triggering another scheduleReconnect call through the normal
             // state-change event path), that genuinely new failure must be able to proceed.
-            connection.clearReconnectPending();
+            synchronized (connection) {
+                if (connection.dhanAttempt() != authority) return;
+                connection.clearReconnectPending();
+            }
             try {
                 reconnectAction.accept(connection);
             } catch (Exception e) {

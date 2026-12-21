@@ -19,6 +19,8 @@ pub struct Capture {
     pub receipt_seconds: i64,
     pub receipt_nanos: u32,
     pub monotonic: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub authority: String,
     pub schema: u32,
     pub topic: String,
 }
@@ -355,6 +357,11 @@ impl Route {
         payload: &str,
         mapper: &InMemoryInstrumentMapper,
     ) -> Result<Vec<Value>, &'static str> {
+        if self.destination.is_some()
+            && (c.authority.len() != 64 || !c.authority.bytes().all(|x| x.is_ascii_hexdigit()))
+        {
+            return Err("AUTHORITY_REQUIRED");
+        }
         if c.schema != 3
             || !matches!(c.provider.as_str(), "KITE" | "DHAN")
             || c.frame <= 0
@@ -427,6 +434,7 @@ mod tests {
             receipt_seconds: 1750000000,
             receipt_nanos: 123456789,
             monotonic: -100,
+            authority: "a".repeat(64),
             schema: 3,
             topic: "test".into(),
         };

@@ -210,4 +210,72 @@ class DhanWebSocketConnectionManagerTest {
         verify(client).sendSubscribe(eq(connection), eq(DhanSubscriptionMode.FULL), captor.capture());
         assertEquals(4, captor.getValue().size());
     }
+    @Test void forcedReplacementFencesAttemptAndCredentialEvent() {
+        var config=DhanTestProperties.with(DhanTestProperties.liveDhan("test","1000000001",1,10,"FULL"));
+        var http=mock(java.net.http.HttpClient.class);
+        var builder=mock(WebSocket.Builder.class,RETURNS_SELF);
+        when(http.newWebSocketBuilder()).thenReturn(builder);
+        var listeners=new java.util.ArrayList<WebSocket.Listener>();
+        var futures=new java.util.ArrayList<CompletableFuture<WebSocket>>();
+        when(builder.buildAsync(any(),any())).thenAnswer(call->{
+            listeners.add(call.getArgument(1));
+            var pending=new CompletableFuture<WebSocket>();
+            futures.add(pending);
+            return pending;
+        });
+        when(authService.getAccessToken()).thenReturn(Optional.of("fixture"));
+        when(authService.getClientId()).thenReturn(Optional.of("fixture"));
+        var target=new java.util.concurrent.atomic.AtomicReference<DhanWebSocketConnectionManager>();
+        org.springframework.context.ApplicationEventPublisher events=e->{
+            if(e instanceof DhanFeedDisconnectedEvent disconnect)target.get().onFeedDisconnected(disconnect);
+            if(e instanceof DhanConnectionStateChangedEvent change)target.get().onConnectionStateChanged(change);
+        };
+        var state=new DhanConnectionStateManager(events);
+        var wire=new com.marketdata.connectivity.websocket.JavaNetDhanWebSocketClient(http,
+                mock(com.marketdata.connectivity.heartbeat.HeartbeatMonitor.class),state,null,events,null,config);
+        var manager=new DhanWebSocketConnectionManager(wire,state,reconnectManager,authService,config);
+        target.set(manager);
+        assertThrows(IllegalStateException.class,manager::requireAuthoritativeRoute);
+        var conn=manager.getPrimaryConnection().orElseThrow();
+        var id=conn.getConnectionId();
+        var first=manager.startConnections();
+        long expired=conn.dhanAttempt();
+        var forced=manager.forceReconnect(id);
+        var current=mock(WebSocket.class);
+        listeners.get(1).onOpen(current);
+        futures.get(1).complete(current);
+        forced.join();
+        var stale=mock(WebSocket.class);
+        listeners.getFirst().onOpen(stale);
+        futures.getFirst().complete(stale);
+        first.join();
+        manager.onFeedDisconnected(new DhanFeedDisconnectedEvent(id,807,expired));
+        assertSame(current,conn.getSocket());
+        assertEquals(ConnectionState.CONNECTED,conn.getState());
+        byte[] invalid={50,0,0,2,0,0,0,0,39,3};
+        var l=listeners.get(1);
+        l.onBinary(current,java.nio.ByteBuffer.wrap(invalid),true);
+        verify(authService,never()).markCredentialsRejected(anyInt());
+        invalid[1]=10;
+        l.onBinary(current,java.nio.ByteBuffer.wrap(invalid),true);
+        verify(authService).markCredentialsRejected(807);
+        l.onClose(current,1000,"test");
+        assertEquals(ConnectionState.SUSPENDED,conn.getState());
+        verifyNoInteractions(reconnectManager);
+    }
+
+    @Test void handshakeDoesNotExposeOriginalThrowable() {
+        var config=DhanTestProperties.with(DhanTestProperties.liveDhan("test","1000000001",1,10,"FULL"));
+        var http=mock(java.net.http.HttpClient.class);
+        var builder=mock(WebSocket.Builder.class,RETURNS_SELF);
+        when(http.newWebSocketBuilder()).thenReturn(builder);
+        String secret=java.util.UUID.randomUUID().toString();
+        when(builder.buildAsync(any(),any())).thenReturn(CompletableFuture.failedFuture(new RuntimeException(secret)));
+        var wire=new com.marketdata.connectivity.websocket.JavaNetDhanWebSocketClient(http,
+                mock(com.marketdata.connectivity.heartbeat.HeartbeatMonitor.class),new DhanConnectionStateManager(e->{}),
+                null,e->{},null,config);
+        var result=wire.connect(new WebSocketConnection(ConnectionIdentifier.of("test")),secret,secret);
+        Throwable ex=assertThrows(java.util.concurrent.CompletionException.class,result::join);
+        while(ex!=null){assertFalse(ex.toString().contains(secret));ex=ex.getCause();}
+    }
 }

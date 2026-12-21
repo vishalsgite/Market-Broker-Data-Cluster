@@ -145,7 +145,7 @@ public final class RustSidecarClient implements AutoCloseable {
             }
         } catch (IOException e) {
             if (!closed.get()) {
-                log.warn("rust-sidecar: control channel read loop terminated: {}", e.toString());
+                log.warn("rust-sidecar: control channel read loop terminated: {}", e.getClass().getSimpleName());
             }
         } finally {
             closed.set(true);
@@ -168,8 +168,8 @@ public final class RustSidecarClient implements AutoCloseable {
             if (future != null) {
                 future.complete(msg);
             } else {
-                log.warn("rust-sidecar: received response for unknown/expired requestId={} (type={}); " +
-                        "likely already timed out and evicted locally", correlationId, msg.getClass().getSimpleName());
+                log.warn("rust-sidecar: received response for unknown/expired response (type={}); " +
+                        "likely already timed out and evicted locally", msg.getClass().getSimpleName());
             }
         } else if (msg instanceof SidecarMessage.Heartbeat hb) {
             // Ambient (non-reply) heartbeat: dedicated health-monitoring channel only,
@@ -263,7 +263,7 @@ public final class RustSidecarClient implements AutoCloseable {
             if (cause instanceof IOException io) {
                 throw io;
             }
-            throw new IOException("rust sidecar request " + what + " failed", cause);
+            throw new IOException("rust sidecar request " + what + " failed");
         }
     }
 

@@ -242,4 +242,29 @@ public class R2ReviewTest {
             throw e;
         }
     }
+
+    @Test void twoMinutesAllOrdersAndRedelivery() {
+        var ticks=new java.util.ArrayList<>(frameAt(59,100,120,140));
+        ticks.add(frameAt(61,150).getFirst());
+        int schedules=0;
+        for(int a=0;a<4;a++) for(int b=0;b<4;b++) for(int c=0;c<4;c++) for(int d=0;d<4;d++){
+            var order=List.of(a,b,c,d);
+            if(new java.util.HashSet<>(order).size()!=4)continue;
+            var clock=mock(Clock.class);
+            when(clock.instant()).thenReturn(T.plusSeconds(61).plusMillis(25));
+            var buffer=new RollingCandleBuffer();
+            var agg=aggregator(buffer,clock);
+            for(int replay=0;replay<2;replay++){
+                // Supply each original eligibility cutoff. No watermark has finalized either minute.
+                for(int i:order){
+                    when(clock.instant()).thenReturn(ticks.get(i).systemIngressTimestamp());
+                    agg.processTick(ticks.get(i));
+                }
+                assertEquals(40,bucket(buffer,0).toImmutable(false).volume(),order.toString());
+                assertEquals(10,bucket(buffer,1).toImmutable(false).volume(),order.toString());
+            }
+            schedules++;
+        }
+        assertEquals(24,schedules);
+    }
 }

@@ -38,6 +38,16 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     private static final long UNFORWARDED_LOG_EVERY = 10_000;
 
     private final WebSocketConnection connection;
+    private final long attempt;
+    private boolean opened;
+    private boolean terminal;
+    private boolean disconnected;
+
+    long attempt() { return attempt; }
+
+    private boolean owns(WebSocket socket) {
+        return !terminal && opened && connection.dhanAttempt() == attempt && connection.getSocket() == socket;
+    }
     private final HeartbeatMonitor heartbeatMonitor;
     private final Runnable onClosedCallback;
     private final RustFrameForwardingBridge rustForwardingBridge;
@@ -75,6 +85,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             MarketDataMetricsFacade metrics
     ) {
         this.connection = connection;
+        this.attempt = connection.beginDhanAttempt();
         this.heartbeatMonitor = heartbeatMonitor;
         this.onClosedCallback = onClosedCallback;
         this.rustForwardingBridge = rustForwardingBridge;
@@ -85,13 +96,28 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
 
     @Override
     public void onOpen(WebSocket webSocket) {
-        log.info("Dhan WebSocket transport channel OPENED for {}", connection.getConnectionId());
-        connection.setSocket(webSocket);
+        synchronized (connection) {
+            if (terminal || connection.dhanAttempt() != attempt || opened) {
+                if (!owns(webSocket)) webSocket.abort();
+                return;
+            }
+            opened = true;
+            connection.setSocket(webSocket);
+        }
         webSocket.request(1);
     }
 
     @Override
     public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
+        synchronized (connection) {
+            if (!owns(webSocket)) return null;
+            if (!disconnected) accumulate(data,last);
+        }
+        webSocket.request(1);
+        return null;
+    }
+
+    private void accumulate(ByteBuffer data, boolean last) {
         int length = data.remaining();
         if (length > 0) {
             if (discardingOversizedMessage) {
@@ -125,25 +151,36 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             }
         }
 
-        webSocket.request(1);
-        return null;
+    }
+
+    private String captureConnection() {
+        return connection.getConnectionId().value() + "/" + attempt;
     }
 
     private void handleCompleteMessage(byte[] completePayload) {
-        connection.recordFrame(completePayload.length);
-        heartbeatMonitor.recordActivity(connection.getConnectionId());
-
-        if (DhanFeedDisconnect.isFeedDisconnect(completePayload)) {
-            int reason = DhanFeedDisconnect.parseReasonCode(completePayload).orElse(-1);
-            log.error("Dhan Feed Disconnect received on [{}]: reason {} ({})", connection.getConnectionId(),
-                    reason, DhanFeedDisconnect.describe(reason));
-            if (rustForwardingBridge != null)
-                rustForwardingBridge.captureDisconnect(completePayload, connection.getConnectionId().value());
-            feedDisconnectHandler.accept(reason);
+        // Only a standalone v2 disconnect grants control authority. Mixed frames are evidence only.
+        if (Byte.toUnsignedInt(completePayload[0]) == DhanFeedDisconnect.RESPONSE_CODE) {
+            var reason = DhanFeedDisconnect.parseReasonCode(completePayload);
+            if (reason.isEmpty()) {
+                log.warn("Dhan control rejected (invalid standalone length, bytes={})", completePayload.length);
+                return;
+            }
+            disconnected = true;
+            connection.recordFrame(completePayload.length);
+            heartbeatMonitor.recordActivity(connection.getConnectionId());
+            try {
+                feedDisconnectHandler.accept(reason.getAsInt());
+            } finally {
+                if (rustForwardingBridge != null) {
+                    try { rustForwardingBridge.captureDisconnect(completePayload, captureConnection()); }
+                    catch (RuntimeException failed) { log.error("Dhan control evidence refused"); }
+                }
+            }
             return;
         }
-
-        String connectionId = connection.getConnectionId().value();
+        connection.recordFrame(completePayload.length);
+        heartbeatMonitor.recordActivity(connection.getConnectionId());
+        String connectionId = captureConnection();
         boolean forwarded = rustForwardingBridge != null
                 && rustForwardingBridge.tryForward(completePayload, connectionId, PROVIDER_ID);
         if (!forwarded) {
@@ -161,45 +198,51 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     @Override
     public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
         // Dhan documents no text responses on the market feed; log anything received.
-        connection.recordActivity();
-        heartbeatMonitor.recordActivity(connection.getConnectionId());
-        log.info("Dhan WebSocket text frame received on [{}]: {}", connection.getConnectionId(), data);
+        synchronized (connection) {
+            if (!owns(webSocket) || disconnected) return null;
+            activity();
+            log.info("Dhan text received (characters={}, final={})", data.length(), last);
+        }
         webSocket.request(1);
         return null;
     }
 
-    @Override
-    public CompletionStage<?> onPing(WebSocket webSocket, ByteBuffer message) {
-        // java.net.http.WebSocket sends the pong automatically; the default implementation
-        // requests the next message.
+    private void activity() {
         connection.recordActivity();
         heartbeatMonitor.recordActivity(connection.getConnectionId());
-        return WebSocket.Listener.super.onPing(webSocket, message);
     }
 
-    @Override
-    public CompletionStage<?> onPong(WebSocket webSocket, ByteBuffer message) {
-        connection.recordActivity();
-        heartbeatMonitor.recordActivity(connection.getConnectionId());
-        webSocket.request(1);
+    @Override public CompletionStage<?> onPing(WebSocket socket, ByteBuffer message) {
+        synchronized (connection) {
+            if (!owns(socket) || disconnected) return null;
+            activity();
+        }
+        return WebSocket.Listener.super.onPing(socket, message);
+    }
+
+    @Override public CompletionStage<?> onPong(WebSocket socket, ByteBuffer message) {
+        synchronized (connection) {
+            if (!owns(socket) || disconnected) return null;
+            activity();
+        }
+        socket.request(1);
         return null;
     }
 
-    @Override
-    public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
-        log.warn("Dhan WebSocket channel CLOSED by remote server on [{}]: status={}, reason='{}'",
-                connection.getConnectionId(), statusCode, reason);
-        fragmentBuffer.reset();
-        discardingOversizedMessage = false;
-        onClosedCallback.run();
+    private void finish(WebSocket socket, int status) {
+        synchronized (connection) {
+            if (!owns(socket)) return;
+            terminal = true;
+            fragmentBuffer.reset();
+            log.warn("Dhan transport terminated (status={})", status);
+            onClosedCallback.run();
+        }
+    }
+
+    @Override public CompletionStage<?> onClose(WebSocket socket, int statusCode, String reason) {
+        finish(socket,statusCode);
         return null;
     }
 
-    @Override
-    public void onError(WebSocket webSocket, Throwable error) {
-        log.error("Dhan WebSocket transport error on channel [{}]", connection.getConnectionId(), error);
-        fragmentBuffer.reset();
-        discardingOversizedMessage = false;
-        onClosedCallback.run();
-    }
+    @Override public void onError(WebSocket socket, Throwable error) { finish(socket,-1); }
 }

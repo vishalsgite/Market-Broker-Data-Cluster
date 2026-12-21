@@ -19,14 +19,14 @@ public final class DhanFeedDisconnect {
 
     /** Returns the reason code if {@code payload} is a complete Feed Disconnect message. */
     public static OptionalInt parseReasonCode(byte[] payload) {
-        if (payload == null || payload.length < PACKET_BYTES || (payload[0] & 0xFF) != RESPONSE_CODE) {
+        if (payload == null || payload.length != PACKET_BYTES || payload[1] != PACKET_BYTES || payload[2] != 0 || (payload[0] & 0xFF) != RESPONSE_CODE) {
             return OptionalInt.empty();
         }
         return OptionalInt.of((payload[8] & 0xFF) | ((payload[9] & 0xFF) << 8));
     }
 
     public static boolean isFeedDisconnect(byte[] payload) {
-        return payload != null && payload.length > 0 && (payload[0] & 0xFF) == RESPONSE_CODE;
+        return parseReasonCode(payload).isPresent();
     }
 
     /**

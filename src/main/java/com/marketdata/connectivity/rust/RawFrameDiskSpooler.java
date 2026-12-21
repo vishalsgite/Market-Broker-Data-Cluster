@@ -80,7 +80,7 @@ public class RawFrameDiskSpooler {
             // construction here would prevent the rest of S1 from starting over a
             // best-effort recovery path. The first real spoolFrame() call will surface
             // a RawFrameSpoolException if the directory genuinely cannot be created.
-            log.warn("raw-frame-spool: failed to pre-create spool directory {} at startup: {}", spoolDir, e.toString());
+            log.warn("raw-frame-spool: operation failed");
         }
     }
 
@@ -101,7 +101,7 @@ public class RawFrameDiskSpooler {
             json = objectMapper.writeValueAsString(record) + System.lineSeparator();
         } catch (Exception e) {
             recordFailure("serialize", e);
-            throw new RawFrameSpoolException("Failed to serialize raw frame for durable spool", e);
+            throw new RawFrameSpoolException("Failed to serialize raw frame for durable spool", null);
         }
         try (FileOutputStream fos = new FileOutputStream(targetFile.toFile(), true)) {
             fos.write(json.getBytes(StandardCharsets.UTF_8));
@@ -110,11 +110,11 @@ public class RawFrameDiskSpooler {
                 fos.getFD().sync();
             } catch (SyncFailedException syncFailure) {
                 recordFailure("fsync", syncFailure);
-                throw new RawFrameSpoolException("Failed to fsync raw frame spool file " + targetFile, syncFailure);
+                throw new RawFrameSpoolException("Failed to fsync raw frame spool file ", null);
             }
         } catch (IOException e) {
             recordFailure("write", e);
-            throw new RawFrameSpoolException("Failed to append raw frame to durable spool file " + targetFile, e);
+            throw new RawFrameSpoolException("Failed to append raw frame to durable spool file ", null);
         }
         lastWriteFailed.set(false);
         totalSpooled.incrementAndGet();
@@ -146,7 +146,7 @@ public class RawFrameDiskSpooler {
                 replayedThisCall += replayFile(file, replayAttempt, MAX_REPLAY_RECORDS_PER_CALL - replayedThisCall);
             }
         } catch (IOException e) {
-            log.error("raw-frame-spool: failed to list spool directory {} for replay", spoolDirectory, e);
+            log.error("raw-frame-spool: operation failed");
         }
         return replayedThisCall;
     }
@@ -156,7 +156,7 @@ public class RawFrameDiskSpooler {
         try {
             lines = Files.readAllLines(file, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            log.error("raw-frame-spool: failed to read spool file {} for replay; leaving untouched", file, e);
+            log.error("raw-frame-spool: operation failed");
             return 0;
         }
 
@@ -179,7 +179,7 @@ public class RawFrameDiskSpooler {
                 // never silently discard it either -- quarantine (drop from the active
                 // spool, but counted and logged) rather than retry forever.
                 totalQuarantinedCorrupt.incrementAndGet();
-                log.error("raw-frame-spool: quarantining corrupt spool record in {} (line {})", file, i, malformed);
+                log.error("raw-frame-spool: corrupt record retained");
                 continue;
             }
             boolean ok;
@@ -187,8 +187,7 @@ public class RawFrameDiskSpooler {
                 ok = replayAttempt.tryReplay(record.provider(), record.connectionId(), Base64.getDecoder().decode(record.payloadBase64()));
             } catch (Exception replayError) {
                 ok = false;
-                log.warn("raw-frame-spool: replay attempt threw for provider={} connectionId={}: {}",
-                        record.provider(), record.connectionId(), replayError.toString());
+                log.warn("raw-frame-spool: operation failed");
             }
             if (ok) {
                 replayed++;
@@ -200,8 +199,7 @@ public class RawFrameDiskSpooler {
         try {
             persistRemainder(file, remaining);
         } catch (IOException e) {
-            log.error("raw-frame-spool: failed to persist remaining unreplayed records for {} after replay attempt; "
-                    + "original file left untouched to avoid data loss", file, e);
+            log.error("raw-frame-spool: operation failed");
             return 0; // nothing durably confirmed as replayed in this file this call.
         }
 
@@ -240,9 +238,9 @@ public class RawFrameDiskSpooler {
     private void recordFailure(String phase, Throwable cause) {
         lastWriteFailed.set(true);
         totalSpoolFailures.incrementAndGet();
-        lastFailureDetail.set(Instant.now() + " phase=" + phase + " cause=" + cause);
+        lastFailureDetail.set(Instant.now() + " phase=" + phase + " cause=" + cause.getClass().getSimpleName());
         log.error("CRITICAL: Failed to durably spool raw provider frame! phase={}, totalFailures={}",
-                phase, totalSpoolFailures.get(), cause);
+                phase, totalSpoolFailures.get());
     }
 
     public boolean lastWriteFailed() {
@@ -280,7 +278,7 @@ public class RawFrameDiskSpooler {
                 }
             }
         } catch (IOException e) {
-            log.warn("raw-frame-spool: failed to compute pending count: {}", e.toString());
+            log.warn("raw-frame-spool: operation failed");
         }
         return count;
     }

@@ -118,3 +118,7 @@ manager in production.
 ## Experimental native shadow
 
 Leave `marketdata.native-shadow.enabled` absent. Enabling requires an isolated roster, directory, topic and explicit limits listed in [the offline configuration contract](../verification/VYT-E2E-DHAN-02C/22-CONFIGURATION-AND-ACTIVATION-DEPENDENCIES.md). The restricted and historical role fences still apply.
+
+## DHAN-02C-R1
+
+The Dhan manager rejects live acquisition at initialization. No Rust or shadow flag overrides this fence. See [all combinations](../verification/VYT-E2E-DHAN-02C-R1/09-CONFIGURATION-TRUTH-TABLE.csv). Native bindings accept a terms object with revision, contract-vintage, quantity-convention, tick-rule, lot-authority, calendar and classification. Archive the complete original roster with every deployment. Changed economic content withholds pending work. Never substitute current settings for the [original manifest](../verification/VYT-E2E-DHAN-02C-R1/06-ECONOMIC-BINDING-CONTRACT.md).

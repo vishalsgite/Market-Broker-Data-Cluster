@@ -121,7 +121,7 @@ public class RustSidecarLifecycleManager {
             try {
                 c.send(new ControlMessage.Shutdown());
             } catch (IOException e) {
-                log.warn("rust-sidecar: failed to send graceful Shutdown, forcing process termination: {}", e.toString());
+                log.warn("rust-sidecar: failed to send graceful Shutdown, forcing process termination: {}", e.getClass().getSimpleName());
             }
         }
         Process p = process.get();
@@ -247,7 +247,7 @@ public class RustSidecarLifecycleManager {
         if (response instanceof SidecarMessage.Overloaded overloaded) {
             throw new IOException("rust sidecar rejected request as overloaded: " + overloaded.reason());
         }
-        throw new IOException("rust sidecar sent unexpected response: " + response);
+        throw new IOException("rust sidecar sent unexpected response: " + response.getClass().getSimpleName());
     }
 
     /**
@@ -270,7 +270,7 @@ public class RustSidecarLifecycleManager {
         if (response instanceof SidecarMessage.MappingSnapshotAck ack) {
             return ack;
         }
-        throw new IOException("rust sidecar sent unexpected response to MappingSnapshot: " + response);
+        throw new IOException("rust sidecar sent unexpected response to MappingSnapshot: " + response.getClass().getSimpleName());
     }
 
     /**
@@ -302,7 +302,7 @@ public class RustSidecarLifecycleManager {
                 Thread.currentThread().interrupt();
                 return;
             } catch (Exception e) {
-                log.warn("rust-sidecar: lifecycle attempt failed: {}", e.toString());
+                log.warn("rust-sidecar: lifecycle attempt failed: {}", e.getClass().getSimpleName());
             }
             if (shuttingDown) {
                 return;
@@ -348,7 +348,7 @@ public class RustSidecarLifecycleManager {
     private void runOneSidecarLifecycle() throws IOException, InterruptedException {
         String bindAddr = properties.bindHost() + ":" + properties.bindPort();
         String binaryPath = resolveBinaryPath();
-        log.info("rust-sidecar: launching {} with bind address {}", binaryPath, bindAddr);
+        log.info("Launching local Rust sidecar");
         ProcessBuilder pb = new ProcessBuilder(binaryPath, bindAddr);
         // Only the launching process chooses a Kafka destination for v3.
         pb.environment().keySet().removeIf(k -> k.startsWith("MBDC_SHADOW_"));
@@ -381,7 +381,7 @@ public class RustSidecarLifecycleManager {
                     new ControlMessage.Handshake(ControlMessage.PROTOCOL_VERSION, "market-data-service-java-control-plane"),
                     properties.connectTimeout());
             if (ack instanceof SidecarMessage.HandshakeRejected rejected) {
-                throw new IOException("rust sidecar rejected handshake: " + rejected.reason());
+                throw new IOException("rust sidecar rejected handshake: " + "incompatible");
             }
             if (!(ack instanceof SidecarMessage.HandshakeAck handshakeAck)) {
                 throw new IOException("rust sidecar sent unexpected first message: " + ack);
@@ -431,7 +431,7 @@ public class RustSidecarLifecycleManager {
 
     private void onMessage(SidecarMessage msg) {
         if (msg instanceof SidecarMessage.Error err) {
-            log.warn("rust-sidecar reported error: {}", err.message());
+            log.warn("rust-sidecar reported protocol error");
         }
     }
 

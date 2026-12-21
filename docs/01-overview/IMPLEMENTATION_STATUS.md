@@ -225,3 +225,7 @@ The Java publication path distinguishes local admission from completion of Kafka
 ## DHAN-02C disabled checkpoint
 
 [Offline native evidence](../verification/VYT-E2E-DHAN-02C/01-EXECUTIVE-VERDICT.md) covers IPC v3, an independent shadow topic, process restart and transactional journal replay. Keep native shadow and live providers off. The current restricted deployment still prohibits this sidecar. Capacity, routing authority, retention, recovery and provider qualification remain open.
+
+## DHAN-02C-R1
+
+Synthetic counterexamples for socket replacement, malformed controls, interpretation drift, forged receipts and unsafe diagnostics now have regression tests. The shadow checkpoint remains disabled. See [R1](../verification/VYT-E2E-DHAN-02C-R1/01-EXECUTIVE-VERDICT.md).

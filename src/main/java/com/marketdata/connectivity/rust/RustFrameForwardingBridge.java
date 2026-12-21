@@ -197,7 +197,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
             framesIrrecoverablyLost.incrementAndGet();
             log.error("CRITICAL: raw {} frame on connection [{}] could not be forwarded ({}) AND durable spool also "
                             + "failed -- frame is genuinely lost. Total irrecoverable losses so far: {}",
-                    provider, connectionId, reason, framesIrrecoverablyLost.get(), spoolFailure);
+                    provider, connectionId, reason, framesIrrecoverablyLost.get());
             return false;
         }
     }
@@ -354,7 +354,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
                 log.error("rust-frame-forwarder: batch of {} frame(s) (provider={}) was accepted by the sidecar but its "
                                 + "Kafka publisher reported a connect error: {} -- requested={}, published={}, duplicates={}, "
                                 + "rejected={}, publishErrors={}",
-                        group.size(), provider, result.kafkaConnectError(), result.requested(), result.published(),
+                        group.size(), provider, "unavailable", result.requested(), result.published(),
                         result.duplicates(), result.rejected(), result.publishErrors());
             } else if (result.rejected() > 0 || result.publishErrors() > 0) {
                 log.warn("rust-frame-forwarder: batch of {} frame(s) (provider={}) had partial failures -- "
@@ -369,7 +369,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
             // still processed exactly once overall and never silently dropped (mandate:
             // no data loss, explicit overflow/error handling).
             log.warn("rust-frame-forwarder: forwardRawFrames failed for a batch of {} frame(s) (provider={}), " +
-                    "recovering every frame in it individually: {}", group.size(), provider, e.toString());
+                    "recovering every frame in it individually: {}", group.size(), provider, e.getClass().getSimpleName());
             for (FrameTask task : group) {
                 framesFallenBackAsync.incrementAndGet();
                 if (!hasJavaDecoder(provider)) {
@@ -383,7 +383,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
                         framesIrrecoverablyLost.incrementAndGet();
                         log.error("CRITICAL: raw {} frame on connection [{}] failed mid-batch AND durable spool also "
                                         + "failed -- frame is genuinely lost. Total irrecoverable losses so far: {}",
-                                provider, task.connectionId(), framesIrrecoverablyLost.get(), spoolFailure);
+                                provider, task.connectionId(), framesIrrecoverablyLost.get());
                     }
                     continue;
                 }
@@ -438,7 +438,7 @@ public class RustFrameForwardingBridge implements AutoCloseable {
                     framesIrrecoverablyLost.incrementAndGet();
                     log.error("CRITICAL: raw frame stranded during bridge shutdown on connection [{}] AND durable spool "
                             + "also failed -- frame is genuinely lost. Total irrecoverable losses so far: {}",
-                            task.connectionId(), framesIrrecoverablyLost.get(), spoolFailure);
+                            task.connectionId(), framesIrrecoverablyLost.get());
                 }
             }
             log.error("rust-frame-forwarder: shutdown drain did not complete within {} ms (an outstanding sidecar IPC "

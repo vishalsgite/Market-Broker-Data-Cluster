@@ -29,14 +29,59 @@ public record NativeSettings(
     }
 
     public record Binding(String provider, long security, Integer segmentCode, UUID canonical,
-                          String venue, String segment, int priceScale) {
+                          String venue, String segment, int priceScale, Terms terms) {
+        public Binding(String provider, long security, Integer segmentCode, UUID canonical,
+                       String venue, String segment, int priceScale) {
+            this(provider,security,segmentCode,canonical,venue,segment,priceScale,null);
+        }
+        @org.springframework.boot.context.properties.bind.ConstructorBinding
         public Binding {
             Objects.requireNonNull(canonical);
+            if (terms == null) terms = Terms.unqualified();
             if (security <= 0 || security > 0xffffffffL || venue.isBlank() || segment.isBlank()
                     || priceScale < 0 || priceScale > 9
                     || !("KITE".equals(provider) && segmentCode == null || "DHAN".equals(provider)
                     && segmentCode != null && segmentCode >= 0 && segmentCode <= 255 && priceScale == 0))
                 throw new IllegalArgumentException("Invalid native binding");
+        }
+    }
+
+    /** Unsupported terms are explicit. No live lot, tick or settlement authority follows from a shadow roster. */
+    public record Terms(String revision, String contractVintage, String quantityConvention,
+                        String tickRule, String lotAuthority, String calendar, String classification) {
+        public Terms {
+            for (String term : List.of(revision,contractVintage,quantityConvention,tickRule,lotAuthority,calendar,classification))
+                if (term.isBlank()) throw new IllegalArgumentException("Incomplete economic terms");
+        }
+        static Terms unqualified() {
+            return new Terms("unqualified","unqualified","wire","unqualified","unqualified","IST-date","unqualified");
+        }
+    }
+
+    public String authority() {
+        try {
+            var bytes = new java.io.ByteArrayOutputStream();
+            var out = new java.io.DataOutputStream(bytes);
+            out.writeUTF("MBDC-ordinary-1|packet-3|IST-date|unsigned|binary32|pow10|prior-close|day-zero-unknown");
+            out.writeUTF(master.toString());
+            out.writeLong(mapping);
+            out.writeInt(bindings.size());
+            for (Binding b : bindings.stream().sorted(java.util.Comparator.comparing(Binding::provider)
+                    .thenComparingLong(Binding::security).thenComparingInt(x -> x.segmentCode==null?-1:x.segmentCode)).toList()) {
+                out.writeUTF(b.provider);
+                out.writeLong(b.security);
+                out.writeInt(b.segmentCode==null?-1:b.segmentCode);
+                out.writeUTF(b.canonical.toString());
+                out.writeUTF(b.venue);
+                out.writeUTF(b.segment);
+                out.writeInt(b.priceScale);
+                Terms t=b.terms;
+                for (String v : List.of(t.revision,t.contractVintage,t.quantityConvention,t.tickRule,
+                        t.lotAuthority,t.calendar,t.classification)) out.writeUTF(v);
+            }
+            return NativeWire.digest(bytes.toByteArray());
+        } catch (java.io.IOException invalid) {
+            throw new IllegalArgumentException("Cannot encode binding");
         }
     }
 }

@@ -40,8 +40,11 @@ class DhanWebSocketFrameListenerTest {
     private final AtomicLong unforwarded = new AtomicLong();
 
     private DhanWebSocketFrameListener listener() {
-        return new DhanWebSocketFrameListener(connection, heartbeatMonitor, () -> {}, bridge,
+        var l = new DhanWebSocketFrameListener(connection, heartbeatMonitor, () -> {}, bridge,
                 disconnectReasons::add, unforwarded);
+        l.onOpen(webSocket);
+        org.mockito.Mockito.clearInvocations(webSocket);
+        return l;
     }
 
     @Test
@@ -50,7 +53,7 @@ class DhanWebSocketFrameListenerTest {
 
         listener().onBinary(webSocket, ByteBuffer.wrap(TICKER), true);
 
-        verify(bridge).tryForward(eq(TICKER), eq("DHAN_WS_CONN_0"), eq("dhan"));
+        verify(bridge).tryForward(eq(TICKER), eq("DHAN_WS_CONN_0/1"), eq("dhan"));
         verify(heartbeatMonitor).recordActivity(connection.getConnectionId());
         verify(webSocket).request(1);
         assertEquals(1, connection.getTotalFramesReceived());
@@ -66,7 +69,7 @@ class DhanWebSocketFrameListenerTest {
         listener.onBinary(webSocket, ByteBuffer.wrap(TICKER, 0, 5), false);
         listener.onBinary(webSocket, ByteBuffer.wrap(TICKER, 5, TICKER.length - 5), true);
 
-        verify(bridge, times(1)).tryForward(eq(TICKER), eq("DHAN_WS_CONN_0"), eq("dhan"));
+        verify(bridge, times(1)).tryForward(eq(TICKER), eq("DHAN_WS_CONN_0/1"), eq("dhan"));
         assertEquals(1, connection.getTotalFramesReceived());
     }
 
@@ -97,6 +100,7 @@ class DhanWebSocketFrameListenerTest {
         DhanWebSocketFrameListener listener = new DhanWebSocketFrameListener(connection, heartbeatMonitor, () -> {},
                 null, disconnectReasons::add, unforwarded);
 
+        listener.onOpen(webSocket);
         listener.onBinary(webSocket, ByteBuffer.wrap(TICKER), true);
 
         assertEquals(1, unforwarded.get());
@@ -117,6 +121,7 @@ class DhanWebSocketFrameListenerTest {
                 bridge, disconnectReasons::add, unforwarded, metrics);
 
         // First fragment pushes the buffer past the 64 KiB limit -> rejected, buffer reset.
+        listener.onOpen(webSocket);
         listener.onBinary(webSocket, ByteBuffer.wrap(new byte[70_000]), false);
         // Trailing fragments of the SAME oversized message must be silently discarded, not
         // treated as the start of a new message.
@@ -133,7 +138,7 @@ class DhanWebSocketFrameListenerTest {
         when(bridge.tryForward(any(), anyString(), anyString())).thenReturn(true);
         listener.onBinary(webSocket, ByteBuffer.wrap(TICKER), true);
 
-        verify(bridge, times(1)).tryForward(eq(TICKER), eq("DHAN_WS_CONN_0"), eq("dhan"));
+        verify(bridge, times(1)).tryForward(eq(TICKER), eq("DHAN_WS_CONN_0/1"), eq("dhan"));
         assertEquals(1, connection.getTotalFramesReceived());
     }
 }
