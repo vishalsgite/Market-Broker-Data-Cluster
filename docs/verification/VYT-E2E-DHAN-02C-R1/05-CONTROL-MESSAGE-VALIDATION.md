@@ -1,0 +1,5 @@
+# R1-02 | Verified for standalone v2 controls
+
+Reviewed 2026-12-21 against the [official export](https://docs.dhanhq.co/docs-export.md) and [pinned SDK](https://github.com/dhan-oss/DhanHQ-py/blob/a7b384ab2aa7621fa3c2b9801f62fd9052831858/src/dhanhq/marketfeed.py). The response header occupies eight bytes. The reason occupies the two following little-endian bytes. Reason 807 denotes an expired token. A leading byte alone previously triggered a decision and declared length was ignored.
+
+For credential decisions require a current Dhan socket, a complete standalone message of ten bytes, code 50 and a matching unsigned little-endian size. Do not infer an undocumented control security ID. Unknown reasons remain numerical and never become authentication errors. The listener dispatches at most once, even if the optional shadow capture fails. A control followed by extra data is refused. A later embedded control in a data-first message has no credential authority. Multiple controls in a single message are unqualified. Closing the socket is independent of interpreting a reason. No provider connection was used.

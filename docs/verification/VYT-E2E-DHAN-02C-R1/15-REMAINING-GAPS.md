@@ -1,0 +1,5 @@
+# Unresolved obligations
+
+Keep all prior [programme gates](../VYT-E2E-DHAN-02C/19-REMAINING-GAPS.md) and report 14 entries open. KI-77 remains failed. Do not enable live Dhan. A shadow observer cannot serve as an authoritative market-data consumer. RoutePolicy exercised the Spring manager initialization and shadow settings factory for all eight flag combinations using synthetic fixtures. No authentication or socket client interactions occurred. Only the isolated successful shadow profile was exercised through the separate Spring probe.
+
+Fault rows describe the strongest demonstrated boundary including inherited evidence. Broker response loss at the transport layer, exact mid-send kill, device exhaustion during force, permission loss, legacy spool supervision, distributed ownership, retention and topic recreation, cross-session operator recovery, production archives and downstream precision are open. There is no lossless guarantee before durable capture. A failed or missing disk cannot provide custody.

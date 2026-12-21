@@ -1,0 +1,11 @@
+Condition,Outcome,Evidence
+Original NSE scale 2,120.01,immutableInterpretation
+Same mapping scale 0,withheld,immutableInterpretation
+Same mapping BSE,withheld,immutableInterpretation
+Reopen changed roster,pending,economicRosterMustSurviveRestart
+Change operational limits,digest preserved,economicRosterMustSurviveRestart
+Financial terms change,different digest,economicRosterMustSurviveRestart
+Wrong roster version,pending,quarantineAndMappingFencePreserveBytes
+Expired binding unavailable,withhold,design only
+Session replacement,independent date scope,existing state reducer only
+Legacy capture missing authority,no automatic adoption,StorageFault

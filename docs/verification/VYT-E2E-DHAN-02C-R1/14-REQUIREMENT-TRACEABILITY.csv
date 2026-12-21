@@ -1,0 +1,26 @@
+ID,Requirement,R1 scope,Evidence
+G04,Separate economic and knowledge clocks,Carry forward. End-to-end visibility and provider clock authority,02C report 18
+G16,Preserve acquired fields,Carry forward. Unqualified segments and downstream paths,02C report 18
+G24,Vintage and archive identity,Carry forward. Provider master history,02C report 18
+G25,Observe without price,Carry forward. Offline shadow only,02C report 18
+KI-69,Mapping convergence,Carry forward. Asynchronous roster convergence,02C report 18
+KI-70,Signed index word,Carry forward. Meaning and scale,02C report 18
+KI-71,Native delivery,Carry forward. Legacy Rust and native live paths,02C report 18
+KI-72,Legacy identity,Carry forward. Legacy IDs remain lossy projections,02C report 18
+KI-73,Retention and ownership,Carry forward. Topic epoch and distributed fencing,02C report 18
+KI-74,Consumer adoption,Carry forward. Public typed consumers,02C report 18
+KI-75,Bounded admission,Carry forward. Capacity and outage drain,02C report 18
+KI-76,Pre-ack durability,Carry forward. R2 normalized publication and hardware faults,02C report 18
+KI-77,Shadow throughput,Carry forward. Capacity improvement required before activation,02C report 18
+D04,Independent OI and references,Carry forward. Synthetic ordinary feed only,02C report 18
+D05,Clock authority,Carry forward. Ordinary v3 shadow only,02C report 18
+D06,Economic mutations,Carry forward. Wider domain and hostile input validation,02C report 18
+D07,Partial data,Carry forward. Tested modes only,02C report 18
+D20,Checked domains,Carry forward. Tick rules and signedness,02C report 18
+D22,Typed contract,Carry forward. Cross-service contracts and mixed deployment,02C report 18
+D24,Day close,Carry forward. Provider intraday semantics,02C report 18
+R1-01,Socket isolation,Tested boundaries only,AuthorityReviewTest and report 04
+R1-02,Control validation,Tested boundaries only,AuthorityReviewTest and report 05
+R1-03,Immutable binding,Tested boundaries only,AuthorityReviewTest and report 06
+R1-04,Semantic receipt,Tested boundaries only,AuthorityReviewTest and report 07
+R1-05,Diagnostic privacy,Tested boundaries only,AuthorityReviewTest and report 08

@@ -1,0 +1,9 @@
+Dhan live,Rust enabled,Native shadow,Disposition,Basis
+0,0,0,Dhan off,live disabled
+0,0,1,REFUSE missing Rust,NativeConfiguration
+0,1,0,Dhan off,live disabled
+0,1,1,isolated shadow only,NativeConfiguration
+1,0,0,REFUSE live acquisition,Dhan manager post-construct
+1,0,1,REFUSE live acquisition,Dhan manager post-construct
+1,1,0,REFUSE live acquisition,Dhan manager post-construct
+1,1,1,REFUSE live acquisition,Dhan manager post-construct

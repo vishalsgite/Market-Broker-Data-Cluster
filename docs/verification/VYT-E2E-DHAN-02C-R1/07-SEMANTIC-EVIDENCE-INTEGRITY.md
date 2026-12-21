@@ -1,0 +1,5 @@
+# R1-04 | Verified for supported synthetic layouts
+
+The previous acknowledgement compared bytes and coordinates but trusted the asserted fields. NativeSemantics independently reads raw offsets and checks exact integral values, widths, sign, side and rank, counts, field inventory, kind, provider header and quality. NativeSpool also compares each packet to its slice of the original capture and requires every broker acknowledgement. NativeInbox validates before SQL and the typed projection checks authority independently. Inconsistent results fail before retirement or current-state eligibility.
+
+The corpus driver wraps the unchanged 02C independent oracle. ReceiptCost rechecks returned Rust evidence and mutates individual numbers, presence, kind, quality and nested depth. See observed.txt. The Kafka integration independently rejects changed OI. A new recipient without a trusted copy cannot detect coordinated malicious replacement of both the original and all its derivatives. Topic provenance, tamper resistance and authorization remain operational requirements.
