@@ -338,6 +338,20 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
             break;
         }
         match msg {
+            ControlMessage::ObserveGroup { request_id, frames } => {
+                if request_id.is_empty() || request_id.len()>128 {
+                    let _ = send(&writer, &SidecarMessage::Error { request_id: None, message: "Invalid request id".into() });
+                    continue;
+                }
+                let native_micros = wall_clock_epoch_micros();
+                let response = match route.group(&frames, &state.mapper) {
+                    Ok(frames) => SidecarMessage::ObservedGroup {
+                        request_id, frames, native_micros, completed_micros: wall_clock_epoch_micros()
+                    },
+                    Err(reason) => SidecarMessage::Error { request_id: Some(request_id), message: reason.into() },
+                };
+                if send(&writer, &response).is_err() { break; }
+            }
             ControlMessage::Observe { request_id, capture, payload } => {
                 if request_id.is_empty() || request_id.len()>128 {
                     let _ = send(&writer, &SidecarMessage::Error { request_id: None, message: "Invalid request id".into() });

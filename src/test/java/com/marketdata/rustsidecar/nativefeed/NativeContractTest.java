@@ -276,4 +276,62 @@ class NativeContractTest {
             System.out.println("CUSTODY frames=6 physical=12 duplicate=3 sql=9 components=8 offset=12 pending=0");
         } finally {broker.destroy();}
     }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="isolated.test.infrastructure",matches="true")
+    void fullGroupReplyLostBeforeRetirementAcrossBothRestarts() throws Exception {
+        var single = settings(10,0);
+        var s = new NativeSettings(dir,single.topic(),single.group(),single.master(),1,single.bindings(),
+                4096,8192,10,81920,0,8,100,20,100,500,3000).grouped(4,200,8);
+        var exe = Path.of("rust/target/debug/rust-sidecar").toAbsolutePath();
+        assertEquals(0,new ProcessBuilder("cargo","build","--locked","--offline","-p","sidecar")
+                .directory(Path.of("rust").toFile()).inheritIO().start().waitFor());
+        var broker = new EmbeddedKafkaKraftBroker(1,1,s.topic());
+        broker.afterPropertiesSet();
+        try (var pg = EmbeddedPostgres.builder().start();
+             var admin = Admin.create(Map.of("bootstrap.servers",broker.getBrokersAsString()))) {
+            int port;
+            try(var socket = new ServerSocket(0)) {port = socket.getLocalPort();}
+            var props = new RustSidecarProperties(true,exe.toString(),"127.0.0.1",port,broker.getBrokersAsString(),
+                    "unused",Duration.ofSeconds(10),Duration.ofSeconds(30),0,null,null);
+            var jdbc = new JdbcTemplate(pg.getPostgresDatabase());
+            for (String migration : List.of("V51__typed_market_observations","V53__native_market_evidence"))
+                jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration/"+migration+".sql")));
+            var mapper = new ObjectMapper().findAndRegisterModules();
+            var journal = new ObservationJournal(jdbc,mapper);
+            var inbox=new NativeInbox(jdbc,journal,s,Clock.systemUTC());
+            var group=List.of(frame(s,1,oi(0)),frame(s,2,oi(1001)),frame(s,3,oi(1002)));
+            var first=start(s,props);
+            try (var disk=new NativeSpool(s)) {
+                disk.seal(group);
+                assertThrows(IOException.class,()->disk.stepGroup(batch->{
+                    var observed=first.observeGroup(batch);
+                    for(int i=0;i<group.size();i++) NativeSpool.check(group.get(i),observed.get(i));
+                    assertTrue(first.currentProcessForTesting().destroyForcibly().waitFor(5,TimeUnit.SECONDS));
+                    return observed.subList(0,2);
+                }));
+                assertEquals(3,disk.pending());
+                assertEquals(0,disk.acknowledgements());
+            } finally {first.stop();}
+            var second=start(s,props);
+            try (var disk=new NativeSpool(s)) {
+                assertEquals(3,disk.stepGroup(second::observeGroup));
+                assertEquals(0,disk.pending());
+            } finally {second.stop();}
+            var registry=new SimpleMeterRegistry();
+            var listener=new NativeConfiguration().nativeListener(s,props,inbox,registry);
+            listener.start();
+            try {
+                await().atMost(Duration.ofSeconds(30)).until(()->{
+                    var off=admin.listConsumerGroupOffsets(s.group()).partitionsToOffsetAndMetadata()
+                            .get(5,TimeUnit.SECONDS).get(new TopicPartition(s.topic(),0));
+                    return off!=null && off.offset()==6;
+                });
+            } finally {listener.stop();}
+            assertEquals(3,jdbc.queryForObject("SELECT count(*) FROM native_market_evidence",Integer.class));
+            assertEquals(3,jdbc.queryForObject("SELECT count(*) FROM typed_market_observations",Integer.class));
+            assertEquals(3,registry.get("native.shadow.sql").tag("result","DUPLICATE").counter().count());
+            System.out.println("SEGMENT physical=6 offset=6 sql=3 typed=3 pending=0 duplicates=3");
+        } finally {broker.destroy();}
+    }
 }

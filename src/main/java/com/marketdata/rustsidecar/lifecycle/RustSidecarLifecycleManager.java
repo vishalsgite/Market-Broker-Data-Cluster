@@ -97,6 +97,29 @@ public class RustSidecarLifecycleManager {
         log.warn("Native shadow enabled={} Separate evidence only. No native live authority.", shadow != null);
     }
 
+    public List<SidecarMessage.Observed> observeGroup(
+            List<com.marketdata.rustsidecar.nativefeed.NativeWire.Frame> frames)
+            throws IOException, InterruptedException {
+        if (frames.size()==1) return List.of(observe(frames.getFirst()));
+        if (frames.isEmpty() || frames.size()>64) throw new IOException("Invalid group size");
+        var c=client.get();
+        if (c==null || !isReadyForProductionFrames()) throw new IOException("Sidecar not synchronized");
+        String id=RustSidecarClient.newRequestId();
+        var reply=c.sendAndAwait(id,new ControlMessage.ObserveGroup(id,frames),properties.connectTimeout());
+        if (reply instanceof SidecarMessage.ObservedGroup group && id.equals(group.requestId())
+                && group.frames().size()==frames.size())
+            return group.frames().stream().map(items -> new SidecarMessage.Observed(id,items,
+                    group.nativeMicros(),group.completedMicros())).toList();
+        // The native group limit is checked before any submission. Single Observe
+        // uses the same bound evidence contract and retains all packet checks.
+        if (reply instanceof SidecarMessage.Error error && "GROUP_LIMIT".equals(error.message())) {
+            var results=new java.util.ArrayList<SidecarMessage.Observed>();
+            for (var frame:frames) results.add(observe(frame));
+            return results;
+        }
+        throw new IOException("Native group unconfirmed");
+    }
+
     public SidecarMessage.Observed observe(com.marketdata.rustsidecar.nativefeed.NativeWire.Frame frame)
             throws IOException, InterruptedException {
         RustSidecarClient c = client.get();

@@ -148,3 +148,7 @@ The isolated sync-per-frame route accumulates deadline misses under load. A pinn
 ## DHAN-02C-R1
 
 KI-77 remains failed. The serial debug path missed 854 deadlines at 1,000 offered. See [R1 paired results](../verification/VYT-E2E-DHAN-02C-R1/13-PERFORMANCE-IMPACT.md). KI-76 remains open across pre-sync failure and operator-managed recovery. Preserve unbound legacy evidence for supervised reconciliation.
+
+## DHAN-02C-R2
+
+KI-77 remains failed. The grouped release path improved the short screen but repeated higher-rate runs reached the bounded spool. Refused acquisitions represent lost coverage. See the [measured outcomes](../verification/VYT-E2E-DHAN-02C-R2/14-END-TO-END-CAPACITY.csv). KI-76 still requires pre-admission and distributed continuity qualification.

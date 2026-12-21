@@ -10,6 +10,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
 @JsonSubTypes({
+        @JsonSubTypes.Type(value = SidecarMessage.ObservedGroup.class, name = "ObservedGroup"),
         @JsonSubTypes.Type(value = SidecarMessage.Observed.class, name = "Observed"),
         @JsonSubTypes.Type(value = SidecarMessage.HandshakeAck.class, name = "HandshakeAck"),
         @JsonSubTypes.Type(value = SidecarMessage.HandshakeRejected.class, name = "HandshakeRejected"),
@@ -46,6 +47,7 @@ public sealed interface SidecarMessage {
             case MappingDeltaAck a -> a.requestId();
             case MappingDeltaRejected a -> a.requestId();
             case Heartbeat h -> h.inReplyToRequestId();
+            case ObservedGroup g -> g.requestId();
             case Observed o -> o.requestId();
             case BatchResult b -> b.requestId();
             case Overloaded o -> o.requestId();
@@ -55,6 +57,11 @@ public sealed interface SidecarMessage {
             case ShuttingDown ignored -> null;
         };
     }
+
+    record ObservedGroup(@JsonProperty("request_id") String requestId,
+                         java.util.List<java.util.List<Outcome>> frames,
+                         @JsonProperty("native_micros") long nativeMicros,
+                         @JsonProperty("completed_micros") long completedMicros) implements SidecarMessage {}
 
     record Outcome(com.marketdata.rustsidecar.nativefeed.NativeWire.Packet evidence, String status) {}
 

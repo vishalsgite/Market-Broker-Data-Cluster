@@ -1,0 +1,83 @@
+package com.marketdata.rustsidecar.nativefeed;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.concurrent.*;
+import static com.marketdata.rustsidecar.nativefeed.NativeWire.Frame;
+
+/** Only the writer acknowledges waiters, after their complete sealed group is durable. */
+final class NativeGroupWriter {
+    private record Request(Frame frame, CompletableFuture<Boolean> result) {}
+    private final NativeSettings.Flush limits;
+    private final ArrayBlockingQueue<Request> queue;
+    private final NativeSpool spool;
+    private final Thread thread;
+    private boolean closing;
+
+    NativeGroupWriter(NativeSpool spool, NativeSettings.Flush limits) {
+        this.spool=spool;
+        this.limits=limits;
+        queue=new ArrayBlockingQueue<>(limits.queue());
+        thread=Thread.ofPlatform().daemon().name("native-group-writer").start(this::run);
+    }
+
+    int queued() { return queue.size(); }
+
+    boolean admit(Frame frame) throws IOException {
+        var r=new Request(frame,new CompletableFuture<>());
+        synchronized (this) {
+            if (closing || !thread.isAlive() || !queue.offer(r))
+                throw new IOException("Native writer unavailable or saturated");
+        }
+        try { return r.result.join(); }
+        catch (CompletionException failure) {
+            if (failure.getCause() instanceof IllegalStateException conflict) throw conflict;
+            throw new IOException("Unconfirmed native flush");
+        }
+    }
+
+    synchronized void stop() {
+        closing=true;
+        refuseQueued();
+        // Do not interrupt force or close the channel of an in-flight writer.
+        queue.offer(new Request(null,new CompletableFuture<>()));
+    }
+
+    private void refuseQueued() {
+        Request waiting;
+        while ((waiting=queue.poll())!=null)
+            waiting.result.completeExceptionally(new IOException("Writer stopped"));
+    }
+
+    private void run() {
+        var group=new ArrayList<Request>(limits.records());
+        try {
+            while (true) {
+                var first=queue.take();
+                if (first.frame==null) return;
+                group.add(first);
+                long until=System.nanoTime()+limits.waitMicros()*1000L;
+                boolean end=false;
+                while(group.size()<limits.records()) {
+                    var next=queue.poll(Math.max(0,until-System.nanoTime()),TimeUnit.NANOSECONDS);
+                    if(next==null) break;
+                    if(next.frame==null) { end=true; break; }
+                    group.add(next);
+                }
+                try {
+                    var admitted=spool.seal(group.stream().map(Request::frame).toList());
+                    for(int i=0;i<group.size();i++) group.get(i).result.complete(admitted[i]);
+                } catch (IOException | RuntimeException failed) {
+                    for(var r:group) r.result.completeExceptionally(failed);
+                }
+                group.clear();
+                if(end) return;
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } finally {
+            for(var r:group) r.result.completeExceptionally(new IOException("Flush unresolved"));
+            synchronized (this) { closing=true; refuseQueued(); }
+        }
+    }
+}

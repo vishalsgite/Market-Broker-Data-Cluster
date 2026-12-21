@@ -25,6 +25,13 @@ pub struct Capture {
     pub topic: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    capture: Capture,
+    payload: String,
+}
+
 fn word(b: &[u8], at: usize, little: bool) -> u32 {
     // The dispatch table checks the entire layout before any field access.
     let bytes = b[at..at + 4].try_into().unwrap();
@@ -323,7 +330,7 @@ impl Route {
         }
     }
 
-    fn publish(&mut self, topic: &str, key: &str, bytes: &[u8]) -> &'static str {
+    fn publish(&mut self, topic: &str, data: &[(String, Vec<u8>)]) -> &'static str {
         let Some((hosts, expected, timeout)) = &self.destination else {
             return "DECODED";
         };
@@ -342,8 +349,47 @@ impl Route {
             };
             self.producer = Some(producer);
         }
-        let record = kafka::producer::Record::from_key_value(topic, key.as_bytes(), bytes);
-        if self.producer.as_mut().unwrap().send(&record).is_ok() {
+        if data.is_empty() {
+            return "DECODED";
+        }
+        let producer = self.producer.as_mut().unwrap();
+        let Some(count) = producer
+            .client()
+            .topics()
+            .partitions(topic)
+            .map(|p| p.len() as u32)
+        else {
+            self.producer = None;
+            return "RETRYABLE";
+        };
+        if count == 0 {
+            self.producer = None;
+            return "RETRYABLE";
+        }
+        // Match kafka 0.10 DefaultPartitioner for non-empty keys. Require a positive
+        // confirmation for each partition sent, even on a nominally successful call.
+        let mut awaiting = std::collections::BTreeSet::new();
+        let records: Vec<_> = data
+            .iter()
+            .map(|(key, bytes)| {
+                use std::hash::Hasher;
+                let mut h = kafka::producer::DefaultHasher::default();
+                h.write(key.as_bytes());
+                let partition = ((h.finish() as u32) % count) as i32;
+                awaiting.insert(partition);
+                kafka::producer::Record::from_key_value(topic, key.as_bytes(), bytes.as_slice())
+                    .with_partition(partition)
+            })
+            .collect();
+        if producer.send_all(&records).is_ok_and(|confirmations| {
+            confirmations.into_iter().all(|confirm| {
+                confirm.topic == topic
+                    && confirm
+                        .partition_confirms
+                        .into_iter()
+                        .all(|p| p.offset.is_ok_and(|n| n >= 0) && awaiting.remove(&p.partition))
+            }) && awaiting.is_empty()
+        }) {
             "ACKNOWLEDGED"
         } else {
             self.producer = None;
@@ -356,6 +402,55 @@ impl Route {
         c: &Capture,
         payload: &str,
         mapper: &InMemoryInstrumentMapper,
+    ) -> Result<Vec<Value>, &'static str> {
+        let mut data = Vec::new();
+        let mut result = self.prepare(c, payload, mapper, &mut data)?;
+        let status = self.publish(&c.topic, &data);
+        for outcome in &mut result {
+            outcome["status"] = json!(status);
+        }
+        Ok(result)
+    }
+
+    pub fn group(
+        &mut self,
+        frames: &[Input],
+        mapper: &InMemoryInstrumentMapper,
+    ) -> Result<Vec<Vec<Value>>, &'static str> {
+        if frames.is_empty() || frames.len() > 64 {
+            return Err("GROUP_LIMIT");
+        }
+        let first = &frames[0].capture;
+        let mut data = Vec::new();
+        let mut results = Vec::with_capacity(frames.len());
+        for f in frames {
+            if f.capture.topic != first.topic
+                || f.capture.authority != first.authority
+                || f.capture.master != first.master
+            {
+                return Err("AUTHORITY_REQUIRED");
+            }
+            results.push(self.prepare(&f.capture, &f.payload, mapper, &mut data)?);
+            if data.len() > MAX_PACKETS {
+                return Err("GROUP_LIMIT");
+            }
+        }
+        if data.iter().map(|(_, v)| v.len()).sum::<usize>() > MAX_FRAME / 2 {
+            return Err("GROUP_LIMIT");
+        }
+        let status = self.publish(&first.topic, &data);
+        for result in results.iter_mut().flatten() {
+            result["status"] = json!(status);
+        }
+        Ok(results)
+    }
+
+    fn prepare(
+        &self,
+        c: &Capture,
+        payload: &str,
+        mapper: &InMemoryInstrumentMapper,
+        data: &mut Vec<(String, Vec<u8>)>,
     ) -> Result<Vec<Value>, &'static str> {
         if self.destination.is_some()
             && (c.authority.len() != 64 || !c.authority.bytes().all(|x| x.is_ascii_hexdigit()))
@@ -391,8 +486,8 @@ impl Route {
             let p = packet(c, i, b, mapper);
             let key = p.canonical.as_deref().unwrap_or(&p.delivery);
             let evidence = serde_json::to_vec(&p).map_err(|_| "ENCODING")?;
-            let status = self.publish(&c.topic, key, &evidence);
-            results.push(json!({"evidence":p,"status":status}));
+            data.push((key.to_owned(), evidence));
+            results.push(json!({"evidence":p}));
         }
         Ok(results)
     }
@@ -452,5 +547,57 @@ mod tests {
         assert_eq!(packet[0]["evidence"]["fields"], json!({"OI":0}));
         c.generation = "x".repeat(36);
         assert_eq!(route.observe(&c, &raw, &mapper), Err("INVALID_ORIGIN"));
+    }
+
+    #[test]
+    fn grouped_outcomes_keep_positions_and_fail_before_publication() {
+        let c = Capture {
+            provider: "DHAN".into(),
+            generation: "00000000-0000-0000-0000-000000000001".into(),
+            session: "2025-06-15".into(),
+            connection: "a".repeat(64),
+            master: "00000000-0000-0000-0000-000000000002".into(),
+            mapping: 1,
+            frame: 1,
+            receipt_seconds: 1750000000,
+            receipt_nanos: 123456789,
+            monotonic: -100,
+            authority: "a".repeat(64),
+            schema: 3,
+            topic: "test".into(),
+        };
+
+        let mapper = InMemoryInstrumentMapper::new();
+        mapper.replace_snapshot(1, &[]);
+        let mut route = Route {
+            destination: None,
+            producer: None,
+        };
+        let first = Input {
+            capture: c,
+            payload: STANDARD.encode([5, 12, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0]),
+        };
+        let mut second = first.clone();
+        second.capture.frame = 2;
+        let ok = route
+            .group(&[first.clone(), second.clone()], &mapper)
+            .unwrap();
+        assert_eq!(ok[0][0]["status"], "DECODED");
+        assert_ne!(
+            ok[0][0]["evidence"]["delivery"],
+            ok[1][0]["evidence"]["delivery"]
+        );
+        second.capture.authority = "b".repeat(64);
+        assert_eq!(
+            route.group(&[first.clone(), second], &mapper),
+            Err("AUTHORITY_REQUIRED")
+        );
+        assert_eq!(
+            route.group(&vec![first.clone(); 65], &mapper),
+            Err("GROUP_LIMIT")
+        );
+        let mut bad = first.clone();
+        bad.payload = STANDARD.encode([5, 12]);
+        assert_eq!(route.group(&[first, bad], &mapper), Err("TRUNCATED_HEADER"));
     }
 }

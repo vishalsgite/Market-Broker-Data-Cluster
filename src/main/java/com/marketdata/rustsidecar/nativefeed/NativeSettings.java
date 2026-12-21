@@ -10,7 +10,30 @@ import java.util.HashSet;
 public record NativeSettings(
         Path directory, String topic, String group, UUID master, long mapping, List<Binding> bindings,
         int maxFrameBytes, int maxFileBytes, int maxPending, long maxBytes, long reserveBytes,
-        int batch, int replayPerSecond, int retryMillis, int maxRetryMillis, int drainMillis, int ackMillis) {
+        int batch, int replayPerSecond, int retryMillis, int maxRetryMillis, int drainMillis, int ackMillis,
+        Flush flush) {
+    public NativeSettings(Path directory, String topic, String group, UUID master, long mapping, List<Binding> bindings,
+                          int maxFrameBytes, int maxFileBytes, int maxPending, long maxBytes, long reserveBytes,
+                          int batch, int replayPerSecond, int retryMillis, int maxRetryMillis, int drainMillis, int ackMillis) {
+        this(directory,topic,group,master,mapping,bindings,maxFrameBytes,maxFileBytes,maxPending,maxBytes,reserveBytes,
+                batch,replayPerSecond,retryMillis,maxRetryMillis,drainMillis,ackMillis,null);
+    }
+
+    /** One sealed segment per group. No active-file tail or mutable acknowledgement bitmap. */
+    public record Flush(int records, int waitMicros, int queue) {
+        public Flush {
+            if (records < 1 || records > 64 || waitMicros < 0 || waitMicros > 1_000_000 || queue < records)
+                throw new IllegalArgumentException("Invalid native flush limits");
+        }
+    }
+
+    public NativeSettings grouped(int records, int waitMicros, int queue) {
+        return new NativeSettings(directory,topic,group,master,mapping,bindings,maxFrameBytes,maxFileBytes,maxPending,
+                maxBytes,reserveBytes,batch,replayPerSecond,retryMillis,maxRetryMillis,drainMillis,ackMillis,
+                new Flush(records,waitMicros,queue));
+    }
+
+    @org.springframework.boot.context.properties.bind.ConstructorBinding
     public NativeSettings {
         Objects.requireNonNull(directory);
         Objects.requireNonNull(master);
@@ -22,6 +45,11 @@ public record NativeSettings(
                 || batch > maxPending || replayPerSecond < 1 || retryMillis <= 0 || maxRetryMillis < retryMillis
                 || drainMillis < 1 || ackMillis < 1)
             throw new IllegalArgumentException("Invalid native custody settings");
+        if (flush==null) flush=new Flush(1,0,1);
+        if (flush.queue()>maxPending || flush.records()>batch
+                || (long)maxFileBytes*flush.records()>8*1024*1024
+                || (long)maxFileBytes*flush.queue()>maxBytes)
+            throw new IllegalArgumentException("Native group exceeds custody bounds");
         var keys = new HashSet<String>();
         for (Binding b : bindings)
             if (!keys.add(b.provider + "/" + b.segmentCode + "/" + b.security))
@@ -58,7 +86,19 @@ public record NativeSettings(
         }
     }
 
+    // One immutable reference pair. Eviction or interleaving settings can only cause a recomputation.
+    private record Cached(NativeSettings settings, String digest) {}
+    private static volatile Cached last;
+
     public String authority() {
+        Cached cached=last;
+        if (cached!=null && cached.settings==this) return cached.digest;
+        String result=computeAuthority();
+        last=new Cached(this,result);
+        return result;
+    }
+
+    private String computeAuthority() {
         try {
             var bytes = new java.io.ByteArrayOutputStream();
             var out = new java.io.DataOutputStream(bytes);

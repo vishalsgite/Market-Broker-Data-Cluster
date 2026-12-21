@@ -10,7 +10,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.time.Clock;
-import java.util.Objects;
+import java.util.*;
+import com.marketdata.observation.MarketObservation;
 
 /** First visibility is assigned once here. Exact replay never changes known-at or enters live sinks. */
 public final class NativeInbox {
@@ -35,7 +36,55 @@ public final class NativeInbox {
 
     public enum Result { JOURNALED, EVIDENCE_ONLY, DUPLICATE }
 
-    public Result accept(ConsumerRecord<String,String> record) {
+    /** Commit one bounded poll atomically before the listener may acknowledge its offsets. */
+    public java.util.List<Result> acceptBatch(java.util.List<ConsumerRecord<String,String>> records) {
+        if (records.isEmpty() || records.size()>settings.batch()) throw new IllegalArgumentException("Bad poll size");
+        if (records.size()==1) return List.of(accept(records.getFirst()));
+        if (records.size()>256) throw new IllegalArgumentException("Native poll exceeds SQL limit");
+        var packets=records.stream().map(this::validated).toList();
+        return tx.execute(status -> {
+            var known=new ArrayList<java.time.Instant>();
+            var params=new ArrayList<Object>();
+            for (int i=0;i<records.size();i++) {
+                var r=records.get(i);
+                var t=clock.instant();
+                known.add(t);
+                Collections.addAll(params,packets.get(i).delivery(),r.value(),r.topic(),r.partition(),r.offset(),
+                        t.getEpochSecond(),t.getNano());
+            }
+            var rows=String.join(",",Collections.nCopies(records.size(),"(?,?::jsonb,?,?,?,?,?)"));
+            var fresh=new HashSet<>(jdbc.query("INSERT INTO native_market_evidence "
+                    +"(delivery_id,evidence,topic,partition_id,kafka_offset,known_seconds,known_nanos) VALUES "+rows
+                    +" ON CONFLICT (delivery_id) DO NOTHING RETURNING delivery_id",
+                    (rs,n)->rs.getString(1),params.toArray()));
+            // Reconcile every occurrence, including a different payload for a repeated ID in this poll.
+            var pairs=String.join(",",Collections.nCopies(records.size(),"(?,?::jsonb)"));
+            params.clear();
+            for (int i=0;i<records.size();i++)
+                Collections.addAll(params,packets.get(i).delivery(),records.get(i).value());
+            var matched=jdbc.queryForObject("SELECT count(*) FROM (VALUES "+pairs+") v(id,payload) "
+                    +"JOIN native_market_evidence e ON e.delivery_id=v.id AND e.evidence=v.payload",
+                    Integer.class,params.toArray());
+            if (!Objects.equals(matched,records.size())) throw new IllegalStateException("Native custody conflict");
+            var events=new ArrayList<MarketObservation>();
+            var results=new ArrayList<Result>();
+            for (int i=0;i<records.size();i++) {
+                var packet=packets.get(i);
+                if (!fresh.remove(packet.delivery())) {
+                    results.add(Result.DUPLICATE);
+                    continue;
+                }
+                var projected=packet.project(settings,known.get(i));
+                events.addAll(projected);
+                results.add(projected.isEmpty()?Result.EVIDENCE_ONLY:Result.JOURNALED);
+            }
+            if (!fresh.isEmpty()) throw new IllegalStateException("Unexpected native delivery");
+            journal.appendNewShadow(events);
+            return List.copyOf(results);
+        });
+    }
+
+    private NativeWire.Packet validated(ConsumerRecord<String,String> record) {
         NativeWire.Packet packet;
         try {
             packet = json.readValue(record.value(), NativeWire.Packet.class);
@@ -47,6 +96,11 @@ public final class NativeInbox {
             throw new IllegalStateException("Wrong native route");
         try { packet.verify(settings); }
         catch (IllegalArgumentException invalid) { throw new IllegalStateException("Inconsistent native packet"); }
+        return packet;
+    }
+
+    public Result accept(ConsumerRecord<String,String> record) {
+        var packet=validated(record);
         return tx.execute(status -> {
             var known = clock.instant();
             int inserted = jdbc.update("""

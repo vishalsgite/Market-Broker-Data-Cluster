@@ -229,3 +229,7 @@ The Java publication path distinguishes local admission from completion of Kafka
 ## DHAN-02C-R1
 
 Synthetic counterexamples for socket replacement, malformed controls, interpretation drift, forged receipts and unsafe diagnostics now have regression tests. The shadow checkpoint remains disabled. See [R1](../verification/VYT-E2E-DHAN-02C-R1/01-EXECUTIVE-VERDICT.md).
+
+## DHAN-02C-R2
+
+Offline shadow custody supports sealed groups and per-frame acknowledgement checks. The native performance gate remains failed. See [DHAN-02C-R2](../verification/VYT-E2E-DHAN-02C-R2/01-EXECUTIVE-VERDICT.md). R1 activation and provider restrictions remain in effect.

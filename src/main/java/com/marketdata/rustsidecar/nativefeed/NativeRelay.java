@@ -22,6 +22,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     private volatile boolean closed;
     private volatile boolean refused;
     private volatile boolean stalled;
+    private volatile boolean inFlight;
 
     public NativeRelay(NativeSettings settings, NativeSpool spool, RustSidecarLifecycleManager manager,
                        LiveGatewayOwnership ownership, MeterRegistry metrics) {
@@ -30,10 +31,14 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         this.manager = manager;
         this.ownership = ownership;
         this.metrics = metrics;
+        metrics.gauge("native.shadow.replay.inflight",this,relay->relay.inFlight?1:0);
         metrics.gauge("native.shadow.pending", spool, NativeSpool::pending);
         metrics.gauge("native.shadow.bytes", spool, NativeSpool::bytes);
         metrics.gauge("native.shadow.oldest.ms", spool, NativeSpool::ageMillis);
         metrics.gauge("native.shadow.quarantine", spool, NativeSpool::quarantineCount);
+        metrics.gauge("native.shadow.writer.queued",spool,NativeSpool::queued);
+        metrics.gauge("native.shadow.flush.count",spool,NativeSpool::flushes);
+        metrics.gauge("native.shadow.flush.nanos",spool,NativeSpool::flushNanos);
         worker = Thread.ofPlatform().daemon().name("native-shadow-replay").start(this::recover);
     }
 
@@ -42,7 +47,10 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.counter("native.shadow.frames").increment();
         try {
             if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
+            long started=System.nanoTime();
             boolean added = spool.admit(NativeWire.Frame.of(settings, provider, connection, bytes, id, receipt, monotonic));
+            if (added) java.util.concurrent.locks.LockSupport.unpark(worker);
+            metrics.timer("native.shadow.admission").record(System.nanoTime()-started,java.util.concurrent.TimeUnit.NANOSECONDS);
             metrics.counter("native.shadow.spool", "result", added ? "admitted" : "duplicate").increment();
             return true;
         } catch (IOException | RuntimeException failure) {
@@ -57,21 +65,31 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         while (!closed) {
             try {
                 if (spool.pending() == 0 || !ownership.acceptsLiveWork()) {
-                    Thread.sleep(settings.retryMillis());
+                    java.util.concurrent.locks.LockSupport.parkNanos(settings.retryMillis()*1_000_000L);
+                    if (Thread.interrupted()) throw new InterruptedException();
                     continue;
                 }
-                for (int i = 0; !closed && i < settings.batch() && ownership.acceptsLiveWork(); i++) {
-                    if (!spool.step(frame -> {
-                        var result = manager.observe(frame);
-                        for (var packet : result.results()) {
-                            String outcome = "ACKNOWLEDGED".equals(packet.status()) ? "ack" : "unconfirmed";
-                            metrics.counter("native.shadow.publication", "result", outcome).increment();
+                for (int i=0; !closed && i<settings.batch() && ownership.acceptsLiveWork();) {
+                    long started=System.nanoTime();
+                    int count=spool.stepGroup(frames -> {
+                        inFlight=true;
+                        try {
+                            var replies=manager.observeGroup(frames);
+                            recordOutcomes(replies);
+                            return replies;
+                        } finally {
+                            inFlight=false;
                         }
-                        return result;
-                    })) break;
-                    stalled = false;
-                    delay = settings.retryMillis();
-                    Thread.sleep(java.time.Duration.ofNanos(1 + 1_000_000_000L / settings.replayPerSecond()));
+                    });
+                    if (count==0) break;
+                    i+=count;
+                    stalled=false;
+                    delay=settings.retryMillis();
+                    long elapsed=System.nanoTime()-started;
+                    metrics.summary("native.shadow.group").record(count);
+                    metrics.timer("native.shadow.reconciliation").record(elapsed,java.util.concurrent.TimeUnit.NANOSECONDS);
+                    long wait=count*1_000_000_000L/settings.replayPerSecond()-elapsed;
+                    if (wait>0) Thread.sleep(java.time.Duration.ofNanos(wait));
                 }
             } catch (InterruptedException stop) {
                 Thread.currentThread().interrupt();
@@ -86,10 +104,19 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         }
     }
 
+    private void recordOutcomes(java.util.List<com.marketdata.rustsidecar.protocol.SidecarMessage.Observed> replies) {
+        for (var reply:replies) for (var packet:reply.results()) {
+            String outcome="ACKNOWLEDGED".equals(packet.status()) ? "ack" : "unconfirmed";
+            metrics.counter("native.shadow.publication","result",outcome).increment();
+        }
+    }
+
     @Override public Health health() {
+        long oldest=spool.ageMillis();
         boolean ready = manager.isReadyForProductionFrames() && ownership.acceptsLiveWork() && worker.isAlive()
-                && !closed && !refused && !stalled && spool.quarantineCount() == 0;
-        return (ready ? Health.up() : Health.down()).withDetail("pending", spool.pending())
+                && !closed && !refused && !stalled && spool.quarantineCount() == 0
+                && oldest <= (long)settings.ackMillis()+settings.maxRetryMillis();
+        return (ready ? Health.up() : Health.down()).withDetail("pending", spool.pending()).withDetail("oldestMs",oldest)
                 .withDetail("refused", refused).withDetail("quarantine", spool.quarantineCount()).build();
     }
 

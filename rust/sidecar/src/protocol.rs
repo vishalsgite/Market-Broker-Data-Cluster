@@ -17,6 +17,7 @@ fn default_provider() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ControlMessage {
+    ObserveGroup { request_id: String, frames: Vec<crate::evidence::Input> },
     Observe { request_id: String, capture: crate::evidence::Capture, payload: String },
     /// First message on a new connection. Rust replies with HandshakeAck or
     /// rejects the connection (version mismatch) and closes it.
@@ -117,6 +118,7 @@ pub struct MappingEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SidecarMessage {
+    ObservedGroup { request_id: String, frames: Vec<Vec<serde_json::Value>>, native_micros: i64, completed_micros: i64 },
     Observed { request_id: String, results: Vec<serde_json::Value>, native_micros: i64, completed_micros: i64 },
     HandshakeAck { protocol_version: u32, pid: u32, server: String },
     HandshakeRejected { reason: String },

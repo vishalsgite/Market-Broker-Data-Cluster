@@ -53,15 +53,21 @@ public class NativeConfiguration {
         var consumer = new DefaultKafkaConsumerFactory<String,String>(Map.of(
                 "bootstrap.servers", rust.kafkaBrokers(), "group.id", settings.group(),
                 "auto.offset.reset", "earliest", "isolation.level", "read_committed",
-                "enable.auto.commit", false, "allow.auto.create.topics", false),
+                "max.poll.records",Math.min(256,settings.batch()), "enable.auto.commit", false, "allow.auto.create.topics", false),
                 new StringDeserializer(), new StringDeserializer());
         var props = new ContainerProperties(settings.topic());
-        props.setAckMode(ContainerProperties.AckMode.RECORD);
+        props.setAckMode(ContainerProperties.AckMode.BATCH);
         props.setSyncCommits(true);
-        props.setMessageListener((MessageListener<String,String>) record -> {
+        props.setMessageListener((BatchMessageListener<String,String>) records -> {
+            if (records.isEmpty()) return;
+            var record=records.getFirst();
             try {
-                var result = inbox.accept(record);
-                metrics.counter("native.shadow.sql", "result", result.name()).increment();
+                long start=System.nanoTime();
+                var results=inbox.acceptBatch(records);
+                metrics.timer("native.shadow.sql.commit").record(System.nanoTime()-start,
+                        java.util.concurrent.TimeUnit.NANOSECONDS);
+                for (var result:results)
+                    metrics.counter("native.shadow.sql", "result", result.name()).increment();
             } catch (RuntimeException failure) {
                 metrics.counter("native.shadow.sql", "result", "failed").increment();
                 throw new IllegalStateException("Native reconciliation failed at partition "

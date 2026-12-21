@@ -16,6 +16,7 @@ import java.util.List;
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
 @JsonSubTypes({
+        @JsonSubTypes.Type(value = ControlMessage.ObserveGroup.class, name = "ObserveGroup"),
         @JsonSubTypes.Type(value = ControlMessage.Observe.class, name = "Observe"),
         @JsonSubTypes.Type(value = ControlMessage.Handshake.class, name = "Handshake"),
         @JsonSubTypes.Type(value = ControlMessage.MappingSnapshot.class, name = "MappingSnapshot"),
@@ -32,6 +33,10 @@ public sealed interface ControlMessage {
      * Version 3 requires packet outcomes for Kite and Dhan.
      */
     int PROTOCOL_VERSION = 3;
+
+    record ObserveGroup(@JsonProperty("request_id") String requestId,
+                        java.util.List<com.marketdata.rustsidecar.nativefeed.NativeWire.Frame> frames)
+            implements ControlMessage {}
 
     record Observe(@JsonProperty("request_id") String requestId,
                    com.marketdata.rustsidecar.nativefeed.NativeWire.Capture capture,

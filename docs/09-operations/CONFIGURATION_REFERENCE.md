@@ -122,3 +122,7 @@ Leave `marketdata.native-shadow.enabled` absent. Enabling requires an isolated r
 ## DHAN-02C-R1
 
 The Dhan manager rejects live acquisition at initialization. No Rust or shadow flag overrides this fence. See [all combinations](../verification/VYT-E2E-DHAN-02C-R1/09-CONFIGURATION-TRUTH-TABLE.csv). Native bindings accept a terms object with revision, contract-vintage, quantity-convention, tick-rule, lot-authority, calendar and classification. Archive the complete original roster with every deployment. Changed economic content withholds pending work. Never substitute current settings for the [original manifest](../verification/VYT-E2E-DHAN-02C-R1/06-ECONOMIC-BINDING-CONTRACT.md).
+
+## DHAN-02C-R2
+
+Optional native-shadow.flush settings control the bounded writer. The default uses one capture per durable file. Read the [configuration and alert limits](../verification/VYT-E2E-DHAN-02C-R2/10-BACKPRESSURE-AND-RESOURCE-BOUNDS.md) and [segment recovery contract](../verification/VYT-E2E-DHAN-02C-R2/06-DURABLE-JOURNAL-ARCHITECTURE.md) before changing a test profile. Do not enable a live feed.
