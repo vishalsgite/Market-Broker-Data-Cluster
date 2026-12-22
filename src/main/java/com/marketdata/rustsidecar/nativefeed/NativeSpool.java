@@ -25,10 +25,21 @@ public final class NativeSpool implements AutoCloseable {
     private final NavigableMap<String,Long> files = new TreeMap<>();
     // Local custody age only. Never use these times as provider or availability clocks.
     private final Map<String,Long> creation = new HashMap<>();
-    private final Map<String,String> owners = new HashMap<>();
+    private final NavigableMap<String,String> owners = new TreeMap<>();
+    private final Set<String> unavailable = new HashSet<>();
     private final NativeGroupWriter writer;
     private long bytes;
     private record Segment(int version,List<Frame> frames) {}
+    private final LongAdder selectionNanos=new LongAdder();
+    private final LongAdder validationNanos=new LongAdder();
+    private final LongAdder retirementNanos=new LongAdder();
+    private final LongAdder reads=new LongAdder();
+
+    public long selectionNanos() { return selectionNanos.sum(); }
+    public long validationNanos() { return validationNanos.sum(); }
+    public long retirementNanos() { return retirementNanos.sum(); }
+    public long reads() { return reads.sum(); }
+
     private final LongAdder flushes=new LongAdder();
     private final LongAdder flushNanos=new LongAdder();
 
@@ -60,9 +71,11 @@ public final class NativeSpool implements AutoCloseable {
                         if (name.endsWith(".group.ready")) {
                             if (size > segmentLimit()) throw new IOException("Restore original segment limits");
                             List<Frame> frames;
-                            try { frames=read(name); }
-                            catch (IOException | RuntimeException corrupt) {
+                            try { frames=read(name).pending(); }
+                            catch (Corrupt corrupt) {
                                 quarantine(name);
+                                if (owners.size()+poisoned>settings.maxPending() || bytes>settings.maxBytes())
+                                    throw new IOException("Existing quarantine exceeds capacity");
                                 continue;
                             }
                             if (frames.size()>settings.flush().records())
@@ -89,7 +102,7 @@ public final class NativeSpool implements AutoCloseable {
     private int segmentLimit() { return settings.maxFileBytes()*settings.flush().records(); }
 
     private static String name(Capture c) {
-        return "capture-"+c.generation()+"-"+String.format(Locale.ROOT,"%019d",c.frame())+".ready";
+        return "capture-"+c.generation()+"-"+"0".repeat(19-Long.toString(c.frame()).length())+c.frame()+".ready";
     }
 
     private static String groupKey(Frame first) {
@@ -105,6 +118,7 @@ public final class NativeSpool implements AutoCloseable {
         var data=ByteBuffer.wrap(bytes);
         if (!dhan && data.remaining()<2) return false;
         int count=dhan?0:Short.toUnsignedInt(data.getShort());
+        if (!dhan && (count==0 || count>4096)) return false;
         int packets=0;
         while(data.hasRemaining()) {
             if (data.remaining()<(dhan?8:2)) return false;
@@ -114,6 +128,13 @@ public final class NativeSpool implements AutoCloseable {
             data.position(data.position()+length);
         }
         return dhan || packets==count;
+    }
+
+    java.util.concurrent.CompletionStage<Boolean> defer(Frame frame) throws IOException {
+        if (writer==null || !settings.flush().deferSocket()) throw new IOException("Deferred admission disabled");
+        // Invalid wire input is rare. Preserve its separate durable diagnostic route.
+        if (!groupable(frame)) return java.util.concurrent.CompletableFuture.completedFuture(admit(frame));
+        return writer.submit(frame);
     }
 
     public boolean admit(Frame frame) throws IOException {
@@ -135,7 +156,7 @@ public final class NativeSpool implements AutoCloseable {
             String member=name(frame.capture());
             String existing=owners.get(member);
             if (existing!=null) {
-                if (!read(existing).contains(frame)) throw new IllegalStateException("Conflicting pending frame");
+                if (!read(existing).pending().contains(frame)) throw new IllegalStateException("Conflicting pending frame");
                 continue;
             }
             var prior=unique.putIfAbsent(member,frame);
@@ -149,6 +170,9 @@ public final class NativeSpool implements AutoCloseable {
         var first=members.getFirst();
         boolean single=members.size()==1;
         String key=single?name(first.capture()):groupKey(first);
+        // A legacy segment may still own the filename of an isolated invalid leader.
+        // ATOMIC_MOVE alone is allowed to replace an existing target on some filesystems.
+        if (files.containsKey(key)) throw new IOException("Capture filename still in custody");
         byte[] body=json.writeValueAsBytes(single?first:new Segment(1,members));
         int length=Math.addExact(body.length,HEADER);
         if (owners.size()+poisoned>settings.maxPending()-members.size()
@@ -180,33 +204,68 @@ public final class NativeSpool implements AutoCloseable {
         return result;
     }
 
-    private List<Frame> read(String key) throws IOException {
+    private static final class Corrupt extends IOException {
+        Corrupt(String reason) { super(reason); }
+    }
+
+    // A cursor identifies the acknowledged prefix of structurally valid members.
+    // Bind it to these exact sealed bytes. Never rely on a bare integer in a filename.
+    private record Page(String base, String hash, int skipped, List<Frame> pending, boolean damaged) {
+        String cursor(int count) {
+            String proof=digest((hash+":"+count).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            return base.replace(".group.ready",".p"+count+"-"+proof+".group.ready");
+        }
+    }
+
+    private Page read(String key) throws IOException {
         var path=settings.directory().resolve(key);
+        boolean group=key.endsWith(".group.ready");
         long length=Files.size(path);
-        if (length<HEADER || length>(key.endsWith(".group.ready")?segmentLimit():settings.maxFileBytes())) throw new IOException("Bad capture length");
+        if (length>(group?segmentLimit():settings.maxFileBytes()))
+            throw new IOException("Restore original spool limits");
+        if (length<HEADER) throw new Corrupt("Bad capture length");
         byte[] record;
         try (var input=Files.newInputStream(path)) { record=input.readNBytes((int)length); }
-        if (record.length!=length || ByteBuffer.wrap(record).getInt()!=length-HEADER)
-            throw new IOException("Torn native capture");
+        if (record.length!=length) throw new IOException("Incomplete native read");
+        if (ByteBuffer.wrap(record).getInt()!=length-HEADER) throw new Corrupt("Torn native capture");
         byte[] body=Arrays.copyOfRange(record,HEADER,record.length);
-        if (!digest(body).equals(new String(record,4,64,java.nio.charset.StandardCharsets.US_ASCII)))
-            throw new IOException("Capture checksum mismatch");
-        if (key.endsWith(".group.ready")) {
+        String hash=digest(body);
+        if (!hash.equals(new String(record,4,64,java.nio.charset.StandardCharsets.US_ASCII)))
+            throw new Corrupt("Capture checksum mismatch");
+        try {
+            if (!group) {
+                Frame frame=json.readValue(body,Frame.class);
+                if (!name(frame.capture()).equals(key)) throw new Corrupt("Capture identity mismatch");
+                return new Page(key,hash,0,List.of(frame),false);
+            }
             var segment=json.readValue(body,Segment.class);
             var frames=segment.frames();
-            if (segment.version()!=1 || frames.size()<2 || !groupKey(frames.getFirst()).equals(key))
-                throw new IOException("Invalid native segment");
+            if (segment.version()!=1) throw new IOException("Unsupported segment version");
+            if (frames.size()<2) throw new Corrupt("Invalid native segment");
+            if (frames.size()>settings.flush().records()) throw new IOException("Restore original group count");
+            String base=groupKey(frames.getFirst());
             String previous="";
+            var valid=new ArrayList<Frame>();
             for (Frame frame:frames) {
                 String member=name(frame.capture());
-                if (member.compareTo(previous)<=0) throw new IOException("Invalid member sequence");
+                if (member.compareTo(previous)<=0) throw new Corrupt("Invalid member sequence");
                 previous=member;
+                if (frame.payload().length()>4L*((settings.maxFrameBytes()+2)/3))
+                    throw new IOException("Restore original frame limit");
+                if (Base64.getDecoder().decode(frame.payload()).length>settings.maxFrameBytes())
+                    throw new IOException("Restore original frame limit");
+                if (groupable(frame)) valid.add(frame);
             }
-            return List.copyOf(frames);
+            if (valid.isEmpty()) throw new Corrupt("No framed members");
+            var page=new Page(base,hash,0,valid,valid.size()!=frames.size());
+            if (base.equals(key)) return page;
+            for (int i=1;i<valid.size();i++)
+                if (page.cursor(i).equals(key))
+                    return new Page(base,hash,i,valid.subList(i,valid.size()),page.damaged());
+            throw new Corrupt("Invalid segment cursor");
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException | NullPointerException invalid) {
+            throw new Corrupt("Invalid capture encoding");
         }
-        Frame frame=json.readValue(body,Frame.class);
-        if (!name(frame.capture()).equals(key)) throw new IOException("Capture identity mismatch");
-        return List.of(frame);
     }
 
     public interface Sender {
@@ -215,6 +274,7 @@ public final class NativeSpool implements AutoCloseable {
 
     private synchronized void quarantine(String key) throws IOException {
         if (closed) throw new IOException("Native owner closed");
+        if (Files.exists(settings.directory().resolve(key+".bad"))) throw new IOException("Existing quarantine");
         Files.move(settings.directory().resolve(key),settings.directory().resolve(key+".bad"),
                 StandardCopyOption.ATOMIC_MOVE);
         files.remove(key);
@@ -238,50 +298,107 @@ public final class NativeSpool implements AutoCloseable {
         List<SidecarMessage.Observed> send(List<Frame> frames) throws IOException, InterruptedException;
     }
 
+    // The snapshot is the selection boundary. Later admissions compete on the next pass.
+    // Segment membership (including a concurrent writer's flush order) has no ordering authority.
+    private synchronized Map<String,Integer> prefix() throws IOException {
+        Map<String,Integer> take=new LinkedHashMap<>();
+        if (closed || owners.isEmpty()) return take;
+        int limit=settings.flush().records()==1 ? 1 : Math.min(64,settings.batch());
+        long budget=0;
+        for (var entry:owners.entrySet()) {
+            String key=entry.getValue();
+            if (unavailable.contains(key)) continue;
+            if (!take.containsKey(key)) {
+                budget+=files.get(key);
+                if (budget>8L*1024*1024) break;
+            }
+            take.merge(key,1,Integer::sum);
+            if (--limit==0) break;
+        }
+        if (take.isEmpty()) throw new IOException("Original capture binding unavailable");
+        return take;
+    }
+
+    private boolean bound(Frame frame) {
+        var c=frame.capture();
+        return settings.authority().equals(c.authority()) && c.master().equals(settings.master())
+                && c.mapping()==settings.mapping() && c.topic().equals(settings.topic());
+    }
+
+    private void retire(String key,Page page,int count) throws IOException {
+        var path=settings.directory().resolve(key);
+        var group=page.pending();
+        if (count<group.size()) {
+            // The file itself is immutable. A crash leaves either the old (retry)
+            // or new (confirmed prefix) name. Retain the original byte charge and age.
+            String next=page.cursor(page.skipped()+count);
+            var dest=settings.directory().resolve(next);
+            if (Files.exists(dest)) throw new IOException("Overlapping replay cursor");
+            Files.move(path,dest,StandardCopyOption.ATOMIC_MOVE);
+            files.put(next,files.remove(key));
+            creation.put(next,creation.remove(key));
+            for (Frame f:group.subList(count,group.size()))
+                owners.replace(name(f.capture()),key,next);
+        } else if (page.damaged()) {
+            quarantine(key);
+            return;
+        } else {
+            Files.delete(path);
+            bytes-=files.remove(key);
+            creation.remove(key);
+        }
+        for (Frame frame:group.subList(0,count)) owners.remove(name(frame.capture()),key);
+    }
+
     public int stepGroup(BatchSender sender) throws IOException, InterruptedException {
         synchronized (replay) {
-            var keys=new ArrayList<String>();
-            int limit=settings.flush().records()==1 ? 1 : Math.min(64,settings.batch());
-            synchronized(this) {
-                if (files.isEmpty() || closed) return 0;
-                long budget=0;
-                for (var file:files.entrySet()) {
-                    budget+=file.getValue();
-                    if (keys.size()>=limit || budget>8L*1024*1024) break;
-                    keys.add(file.getKey());
-                }
-            }
+            long started=System.nanoTime();
+            var selected=prefix();
+            if (selected.isEmpty()) return 0;
+            var pages=new HashMap<String,Page>();
             var frames=new ArrayList<Frame>();
-            var selected=new ArrayList<String>();
-            for (String key:keys) {
-                List<Frame> group;
-                try { group=read(key); }
-                catch (IOException | RuntimeException corrupt) { quarantine(key); throw corrupt; }
-                if (frames.size()+group.size()>limit) break;
-                boolean isolated=group.size()==1 && !groupable(group.getFirst());
-                if (isolated && !frames.isEmpty()) break;
-                boolean valid=true;
-                for (Frame frame:group) {
-                    var c=frame.capture();
-                    if (!settings.authority().equals(c.authority()) || !c.master().equals(settings.master())
-                            || c.mapping()!=settings.mapping() || !c.topic().equals(settings.topic()))
-                        valid=false;
+            for (var entry:selected.entrySet()) {
+                String key=entry.getKey();
+                Page page;
+                try { page=read(key); }
+                catch (Corrupt corrupt) { quarantine(key); throw corrupt; }
+                if (page.pending().stream().anyMatch(f->!bound(f))) {
+                    synchronized (this) { unavailable.add(key); }
+                    throw new IOException("Original capture binding unavailable");
                 }
-                if (!valid && frames.isEmpty()) throw new IOException("Original capture binding unavailable");
-                if (!valid) break;
-                selected.add(key);
-                frames.addAll(group);
-                if (isolated) break;
+                reads.increment();
+                pages.put(key,page);
+                frames.addAll(page.pending().subList(0,entry.getValue()));
             }
-            if (frames.isEmpty()) throw new IOException("No eligible native segment");
-            frames.sort(Comparator.comparing(f->name(f.capture())));
+            frames.sort(Comparator.comparing((Frame f)->f.capture().generation().toString())
+                    .thenComparingLong(f->f.capture().frame()));
+            // A singleton control, heartbeat or malformed message takes the attributable
+            // Observe route. Cut at its actual position, even inside another file's range.
+            int end=0;
+            for (Frame frame:frames) {
+                if (!groupable(frame)) {
+                    if (end==0) end=1;
+                    break;
+                }
+                end++;
+            }
+            if (end<frames.size()) {
+                frames.subList(end,frames.size()).clear();
+                selected.clear();
+                synchronized(this) {
+                    for (Frame f:frames) selected.merge(owners.get(name(f.capture())),1,Integer::sum);
+                }
+            }
+            selectionNanos.add(System.nanoTime()-started);
             attempts.add(frames.size());
             List<SidecarMessage.Observed> replies;
             try { replies=sender.send(List.copyOf(frames)); }
             catch (MalformedFrame invalid) {
-                if (frames.size()==1) quarantine(selected.getFirst());
+                if (frames.size()==1 && !groupable(frames.getFirst()))
+                    quarantine(selected.keySet().iterator().next());
                 throw invalid;
             }
+            started=System.nanoTime();
             if (replies.size()!=frames.size()) throw new IOException("Incomplete group response");
             int packets=0;
             for (int i=0;i<frames.size();i++) {
@@ -289,16 +406,15 @@ public final class NativeSpool implements AutoCloseable {
                 check(frames.get(i),reply,settings);
                 packets+=reply.results().size();
             }
+            validationNanos.add(System.nanoTime()-started);
+            started=System.nanoTime();
             synchronized(this) {
                 if (closed) return 0;
-                for (String key:selected) {
-                    Files.delete(settings.directory().resolve(key));
-                    bytes-=files.remove(key);
-                    creation.remove(key);
-                    for (Frame frame:frames) owners.remove(name(frame.capture()),key);
-                }
+                for (var entry:selected.entrySet())
+                    retire(entry.getKey(),pages.get(entry.getKey()),entry.getValue());
                 acknowledged.add(packets);
             }
+            retirementNanos.add(System.nanoTime()-started);
             return frames.size();
         }
     }

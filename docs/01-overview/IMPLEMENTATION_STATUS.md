@@ -233,3 +233,7 @@ Synthetic counterexamples for socket replacement, malformed controls, interpreta
 ## DHAN-02C-R2
 
 Offline shadow custody supports sealed groups and per-frame acknowledgement checks. The native performance gate remains failed. See [DHAN-02C-R2](../verification/VYT-E2E-DHAN-02C-R2/01-EXECUTIVE-VERDICT.md). R1 activation and provider restrictions remain in effect.
+
+## DHAN-02C-R3
+
+The disabled shadow route now checks pending order across sealed files, isolates malformed envelopes and supports optional bounded pending socket submissions. See [R3 measurements and remaining gates](../verification/VYT-E2E-DHAN-02C-R3/01-EXECUTIVE-VERDICT.md). No change to live authority, instrument selection or downstream activation.

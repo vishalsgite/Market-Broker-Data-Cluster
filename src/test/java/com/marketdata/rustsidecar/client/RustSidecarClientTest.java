@@ -54,6 +54,22 @@ class RustSidecarClientTest {
     }
 
     @Test
+    void chunkedRepliesKeepSuffixAndRejectUnterminatedOrExcessInput() throws Exception {
+        var lines=new RustSidecarClient.Lines();
+        var text="x".repeat(16383);
+        try(var reader=new java.io.BufferedReader(new java.io.StringReader(text+"\n\n{}\npartial"))){
+            org.junit.jupiter.api.Assertions.assertEquals(text,lines.next(reader));
+            org.junit.jupiter.api.Assertions.assertEquals("",lines.next(reader));
+            org.junit.jupiter.api.Assertions.assertEquals("{}",lines.next(reader));
+            org.junit.jupiter.api.Assertions.assertNull(lines.next(reader));
+        }
+        try(var reader=new java.io.BufferedReader(new java.io.StringReader("x".repeat(16*1024*1024+1)+"\n"))){
+            org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                    ()->new RustSidecarClient.Lines().next(reader));
+        }
+    }
+
+    @Test
     @Timeout(10)
     void ambientHeartbeatDoesNotConsumeAConcurrentlyOutstandingRequestsResponse() throws Exception {
         server = FakeSidecarServer.start();

@@ -153,13 +153,27 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
 
     }
 
+    // This only identifies complete adjacent envelopes for shadow evidence.
+    // Deliberately grant no connection or credential authority to any member.
+    private static boolean framedSequence(byte[] bytes) {
+        int members=0;
+        for (int i=0;i<bytes.length;members++) {
+            if (bytes.length-i<8) return false;
+            int length=(bytes[i+1]&255) | (bytes[i+2]&255)<<8;
+            if (length<8 || length>bytes.length-i) return false;
+            i+=length;
+        }
+        return members>1;
+    }
+
     private String captureConnection() {
         return connection.getConnectionId().value() + "/" + attempt;
     }
 
     private void handleCompleteMessage(byte[] completePayload) {
         // Only a standalone v2 disconnect grants control authority. Mixed frames are evidence only.
-        if (Byte.toUnsignedInt(completePayload[0]) == DhanFeedDisconnect.RESPONSE_CODE) {
+        if (Byte.toUnsignedInt(completePayload[0]) == DhanFeedDisconnect.RESPONSE_CODE
+                && !framedSequence(completePayload)) {
             var reason = DhanFeedDisconnect.parseReasonCode(completePayload);
             if (reason.isEmpty()) {
                 log.warn("Dhan control rejected (invalid standalone length, bytes={})", completePayload.length);
@@ -181,18 +195,25 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
         connection.recordFrame(completePayload.length);
         heartbeatMonitor.recordActivity(connection.getConnectionId());
         String connectionId = captureConnection();
-        boolean forwarded = rustForwardingBridge != null
-                && rustForwardingBridge.tryForward(completePayload, connectionId, PROVIDER_ID);
-        if (!forwarded) {
-            // There is no Java Dhan decoder, and the Java ingestion pipeline's decoder is
-            // Kite-only, so a frame the sidecar cannot take is counted and dropped - never
-            // handed to the Kite decoder.
-            long dropped = unforwardedFrames.incrementAndGet();
-            if (dropped == 1 || dropped % UNFORWARDED_LOG_EVERY == 0) {
-                log.warn("Dhan frame not forwarded (Rust sidecar unavailable); {} Dhan frames dropped so far on [{}]",
-                        dropped, connection.getConnectionId());
+        if (rustForwardingBridge!=null) {
+            var pending=rustForwardingBridge.pendingDhan(completePayload,connectionId);
+            if (pending.isPresent()) {
+                // Keep demand moving. Completion may only account for this original
+                // submission, never touch a replacement's socket state or liveness.
+                pending.get().whenComplete((ok,error)->{
+                    if (error!=null || !Boolean.TRUE.equals(ok)) unforwarded();
+                });
+                return;
             }
+            if (rustForwardingBridge.tryForward(completePayload,connectionId,PROVIDER_ID)) return;
         }
+        unforwarded();
+    }
+
+    private void unforwarded() {
+        long dropped=unforwardedFrames.incrementAndGet();
+        if (dropped==1 || dropped%UNFORWARDED_LOG_EVERY==0)
+            log.warn("Dhan shadow handoff unconfirmed (cumulative={})",dropped);
     }
 
     @Override

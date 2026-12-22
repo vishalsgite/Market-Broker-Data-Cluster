@@ -95,6 +95,12 @@ public class RustFrameForwardingBridge implements AutoCloseable {
         this.versioned = true;
     }
 
+    /** Empty selects the existing synchronous path. A present future is not a receipt. */
+    public Optional<java.util.concurrent.CompletionStage<Boolean>> pendingDhan(byte[] bytes,String connection) {
+        if (!acceptingFrames.get() || shadow==null || !shadow.deferredSocket()) return Optional.empty();
+        return Optional.of(shadow.deferDhan(bytes,connection));
+    }
+
     public void captureDisconnect(byte[] bytes, String connection) {
         if (shadow != null) tryForward(bytes, connection, "dhan");
     }

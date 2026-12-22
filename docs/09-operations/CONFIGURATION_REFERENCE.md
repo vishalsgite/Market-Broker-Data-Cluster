@@ -126,3 +126,7 @@ The Dhan manager rejects live acquisition at initialization. No Rust or shadow f
 ## DHAN-02C-R2
 
 Optional native-shadow.flush settings control the bounded writer. The default uses one capture per durable file. Read the [configuration and alert limits](../verification/VYT-E2E-DHAN-02C-R2/10-BACKPRESSURE-AND-RESOURCE-BOUNDS.md) and [segment recovery contract](../verification/VYT-E2E-DHAN-02C-R2/06-DURABLE-JOURNAL-ARCHITECTURE.md) before changing a test profile. Do not enable a live feed.
+
+## DHAN-02C-R3
+
+The new optional `marketdata.native-shadow.flush.defer-socket` defaults to false and requires grouped custody (records greater than one). Applies only to ordinary Dhan shadow forwarding. An enabled listener resumes demand after submission. Memory-only work can be lost before durable confirmation. Never count a queue offer as durable. All prior route restrictions and activation defaults remain. Keep disabled outside disposable tests. See [alerts](../verification/VYT-E2E-DHAN-02C-R3/12-OWNERSHIP-AND-BACKPRESSURE.md) and [recovery](../verification/VYT-E2E-DHAN-02C-R3/06-MALFORMED-GROUP-ISOLATION.md). Never reopen a partially retired spool with an older reader.

@@ -23,13 +23,17 @@ final class NativeGroupWriter {
 
     int queued() { return queue.size(); }
 
-    boolean admit(Frame frame) throws IOException {
+    CompletableFuture<Boolean> submit(Frame frame) throws IOException {
         var r=new Request(frame,new CompletableFuture<>());
         synchronized (this) {
             if (closing || !thread.isAlive() || !queue.offer(r))
                 throw new IOException("Native writer unavailable or saturated");
         }
-        try { return r.result.join(); }
+        return r.result;
+    }
+
+    boolean admit(Frame frame) throws IOException {
+        try { return submit(frame).join(); }
         catch (CompletionException failure) {
             if (failure.getCause() instanceof IllegalStateException conflict) throw conflict;
             throw new IOException("Unconfirmed native flush");

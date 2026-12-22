@@ -152,3 +152,7 @@ KI-77 remains failed. The serial debug path missed 854 deadlines at 1,000 offere
 ## DHAN-02C-R2
 
 KI-77 remains failed. The grouped release path improved the short screen but repeated higher-rate runs reached the bounded spool. Refused acquisitions represent lost coverage. See the [measured outcomes](../verification/VYT-E2E-DHAN-02C-R2/14-END-TO-END-CAPACITY.csv). KI-76 still requires pre-admission and distributed continuity qualification.
+
+## DHAN-02C-R3
+
+R3-01 through R3-05 track cross-segment overtaking, malformed neighbours, mixed controls, workload aliasing and socket capacity. R3-06 and R3-07 cover bounded response parsing and filename preservation. The offline fixes do not close KI-76 or operational KI-77. Pending acknowledgements, transient I/O or loss of the original roster can still exhaust local capacity. Preserve original bytes, restore access and reconcile against committed records. See [R3 status](../verification/VYT-E2E-DHAN-02C-R3/20-REQUIREMENT-TRACEABILITY.csv).

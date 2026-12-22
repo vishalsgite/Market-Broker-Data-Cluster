@@ -20,9 +20,12 @@ public record NativeSettings(
     }
 
     /** One sealed segment per group. No active-file tail or mutable acknowledgement bitmap. */
-    public record Flush(int records, int waitMicros, int queue) {
+    public record Flush(int records, int waitMicros, int queue, boolean deferSocket) {
+        public Flush(int records, int waitMicros, int queue) { this(records,waitMicros,queue,false); }
+
+        @org.springframework.boot.context.properties.bind.ConstructorBinding
         public Flush {
-            if (records < 1 || records > 64 || waitMicros < 0 || waitMicros > 1_000_000 || queue < records)
+            if ((deferSocket && records==1) || records < 1 || records > 64 || waitMicros < 0 || waitMicros > 1_000_000 || queue < records)
                 throw new IllegalArgumentException("Invalid native flush limits");
         }
     }

@@ -119,20 +119,39 @@ public final class RustSidecarClient implements AutoCloseable {
         return UUID.randomUUID().toString();
     }
 
-    private static String boundedLine(BufferedReader reader) throws IOException {
-        StringBuilder line = new StringBuilder();
-        for (int ch; (ch = reader.read()) != -1;) {
-            if (ch == '\n') return line.toString();
-            if (line.length() >= 16 * 1024 * 1024) throw new IOException("Excessive IPC response");
-            line.append((char) ch);
+    /** A single reader retains the suffix when a TCP read coalesces several replies. */
+    static final class Lines {
+        private final char[] buffer = new char[8192];
+        private int cursor;
+        private int available;
+
+        String next(BufferedReader reader) throws IOException {
+            var line = new StringBuilder();
+            while (true) {
+                if (cursor == available) {
+                    available = reader.read(buffer);
+                    if (available < 0) return null;
+                    cursor = 0;
+                }
+                int first = cursor;
+                while (cursor < available && buffer[cursor] != '\n') cursor++;
+                int count = cursor - first;
+                if (count > 16 * 1024 * 1024 - line.length())
+                    throw new IOException("Excessive IPC response");
+                line.append(buffer, first, count);
+                if (cursor < available) {
+                    cursor++;
+                    return line.toString();
+                }
+            }
         }
-        return null;
     }
 
     private void readLoop(BufferedReader reader) {
         try {
+            var lines = new Lines();
             String line;
-            while (!closed.get() && (line = boundedLine(reader)) != null) {
+            while (!closed.get() && (line = lines.next(reader)) != null) {
                 if (line.isBlank()) {
                     continue;
                 }

@@ -116,3 +116,7 @@ actual `docker-compose.yml` services).
 ## Optional native shadow
 
 A complete message receives one Java capture. The optional [v3 path](../verification/VYT-E2E-DHAN-02C/04-NATIVE-DATA-FLOW.md) syncs it before IPC. Rust publishes per-packet evidence to a separate internal topic. Java reconciles it in V53 and projects approved components into V51. Kite continues through Java for live effects. Shadow recovery cannot feed candles, live Redis or subscribers.
+
+## DHAN-02C-R3
+
+The optional Dhan shadow listener can return demand while custody is still pending. Socket ownership is checked at dispatch. Only a completed force, rename and index install grant local durable admission. Replay selects an ordered snapshot of pending members. Interrupted partial retirement can resend original observations. The consumer reconciles exact evidence. See [replay order](../verification/VYT-E2E-DHAN-02C-R3/05-REPLAY-ORDERING-CONTRACT.md) and [mixed control handling](../verification/VYT-E2E-DHAN-02C-R3/07-DHAN-CONTROL-EVIDENCE.md).

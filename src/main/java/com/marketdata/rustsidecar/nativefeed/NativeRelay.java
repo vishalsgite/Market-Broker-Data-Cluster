@@ -10,6 +10,9 @@ import org.springframework.boot.actuate.health.HealthIndicator;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** A single replayer, with no separate queue or second native spool owner. */
 public final class NativeRelay implements AutoCloseable, HealthIndicator {
@@ -19,6 +22,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     private final LiveGatewayOwnership ownership;
     private final MeterRegistry metrics;
     private final Thread worker;
+    private final AtomicInteger unconfirmed = new AtomicInteger();
     private volatile boolean closed;
     private volatile boolean refused;
     private volatile boolean stalled;
@@ -39,7 +43,47 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.gauge("native.shadow.writer.queued",spool,NativeSpool::queued);
         metrics.gauge("native.shadow.flush.count",spool,NativeSpool::flushes);
         metrics.gauge("native.shadow.flush.nanos",spool,NativeSpool::flushNanos);
+        metrics.gauge("native.shadow.selection.nanos",spool,NativeSpool::selectionNanos);
+        metrics.gauge("native.shadow.validation.nanos",spool,NativeSpool::validationNanos);
+        metrics.gauge("native.shadow.retirement.nanos",spool,NativeSpool::retirementNanos);
+        metrics.gauge("native.shadow.memory.unconfirmed",unconfirmed);
         worker = Thread.ofPlatform().daemon().name("native-shadow-replay").start(this::recover);
+    }
+
+    public boolean deferredSocket() { return settings.flush().deferSocket(); }
+
+    // Called while the socket attempt still owns dispatch. No socket or current
+    // binding is consulted later to reinterpret this immutable submission.
+    public CompletionStage<Boolean> deferDhan(byte[] bytes,String connection) {
+        long started=System.nanoTime();
+        metrics.counter("native.shadow.frames").increment();
+        unconfirmed.incrementAndGet();
+        try {
+            if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
+            var frame=NativeWire.Frame.of(settings,"dhan",connection,bytes,Delivery.accept(),Instant.now(),started);
+            return spool.defer(frame).handle((added,error)->{
+                try {
+                    if (error!=null) return refuse();
+                    confirm(added,started);
+                    return true;
+                } finally { unconfirmed.decrementAndGet(); }
+            });
+        } catch (IOException | RuntimeException failure) {
+            unconfirmed.decrementAndGet();
+            return CompletableFuture.completedFuture(refuse());
+        }
+    }
+
+    private boolean refuse() {
+        refused=true;
+        metrics.counter("native.shadow.spool","result","refused").increment();
+        return false;
+    }
+
+    private void confirm(boolean added,long started) {
+        if (added) java.util.concurrent.locks.LockSupport.unpark(worker);
+        metrics.timer("native.shadow.admission").record(System.nanoTime()-started,java.util.concurrent.TimeUnit.NANOSECONDS);
+        metrics.counter("native.shadow.spool","result",added?"admitted":"duplicate").increment();
     }
 
     public boolean admit(byte[] bytes, String connection, String provider, Delivery.Capture id,
@@ -49,14 +93,10 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
             if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             long started=System.nanoTime();
             boolean added = spool.admit(NativeWire.Frame.of(settings, provider, connection, bytes, id, receipt, monotonic));
-            if (added) java.util.concurrent.locks.LockSupport.unpark(worker);
-            metrics.timer("native.shadow.admission").record(System.nanoTime()-started,java.util.concurrent.TimeUnit.NANOSECONDS);
-            metrics.counter("native.shadow.spool", "result", added ? "admitted" : "duplicate").increment();
+            confirm(added,started);
             return true;
         } catch (IOException | RuntimeException failure) {
-            refused = true;
-            metrics.counter("native.shadow.spool", "result", "refused").increment();
-            return false;
+            return refuse();
         }
     }
 
@@ -74,7 +114,16 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
                     int count=spool.stepGroup(frames -> {
                         inFlight=true;
                         try {
+                            long sent=System.nanoTime();
                             var replies=manager.observeGroup(frames);
+                            metrics.timer("native.shadow.ipc").record(System.nanoTime()-sent,
+                                    java.util.concurrent.TimeUnit.NANOSECONDS);
+                            if (!replies.isEmpty()) {
+                                var reply=replies.getFirst();
+                                long micros=reply.completedMicros()-reply.nativeMicros();
+                                if (micros>=0) metrics.timer("native.shadow.native.request")
+                                        .record(micros,java.util.concurrent.TimeUnit.MICROSECONDS);
+                            }
                             recordOutcomes(replies);
                             return replies;
                         } finally {
@@ -125,6 +174,6 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         worker.interrupt();
         worker.join(settings.drainMillis());
         metrics.counter("native.shadow.shutdown", "result",
-                worker.isAlive() || spool.pending() > 0 ? "pending" : "drained").increment();
+                worker.isAlive() || spool.pending() > 0 || unconfirmed.get()>0 ? "pending" : "drained").increment();
     }
 }
