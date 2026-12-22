@@ -138,3 +138,7 @@ No activation or default change. The shadow settings for maximum frame size, fil
 ## DHAN-02C-R4.1
 
 R4.1 adds no activation setting. Use a private local spool per owner and keep all tools away from its lock file while running. An existing empty legacy lock, missing witness or damaged marker requires [offline reconciliation](../verification/VYT-E2E-DHAN-02C-R4.1/06-COVERAGE-MARKER-INTEGRITY.md). Preserve the complete directory. Local UP can include work in progress. Check [consumer assignment, SQL commit and coverage separately](../verification/VYT-E2E-DHAN-02C-R4.1/16-HEALTH-AND-FRESHNESS-CONTRACT.md) before relying on any output.
+
+## DHAN-02C-R4.2
+
+Native preparation uses the existing acknowledgement budget for its read-only SQL transaction, rounded up to whole seconds. Datasource acquisition has a separate timeout. The benchmark enables synchronous PostgreSQL options only on a disposable server. No shadow or live setting was enabled by default.

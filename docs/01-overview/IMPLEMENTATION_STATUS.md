@@ -245,3 +245,7 @@ The [R4 review package](../verification/VYT-E2E-DHAN-02C-R4/01-EXECUTIVE-VERDICT
 ## DHAN-02C-R4.1
 
 [R4.1 evidence](../verification/VYT-E2E-DHAN-02C-R4.1/01-EXECUTIVE-VERDICT.md) separates same-host exclusion, owner-qualified coverage, local retirement, consumer progress and timed replay. Shadow publication remains isolated and opt-in. KI-76 and operational KI-77 remain open.
+
+## DHAN-02C-R4.2
+
+[R4.2](../verification/VYT-E2E-DHAN-02C-R4.2/01-EXECUTIVE-VERDICT.md) failed cold and sustained latency qualification. Corrected counts, fresh database probes and shadow regressions are available for review. Full operational qualification remains blocked.

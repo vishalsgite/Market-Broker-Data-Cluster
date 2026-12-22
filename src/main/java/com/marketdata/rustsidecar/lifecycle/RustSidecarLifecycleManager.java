@@ -90,6 +90,13 @@ public class RustSidecarLifecycleManager {
 
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void configureShadow(com.marketdata.rustsidecar.nativefeed.NativeSettings settings) {
+        if (settings!=null) {
+            mapper.writerFor(ControlMessage.ObserveGroup.class);
+            mapper.writerFor(ControlMessage.Observe.class);
+            mapper.writerFor(com.marketdata.rustsidecar.nativefeed.NativeWire.Frame.class);
+            mapper.readerFor(SidecarMessage.ObservedGroup.class);
+            mapper.readerFor(SidecarMessage.Observed.class);
+        }
         this.shadow = settings;
     }
 

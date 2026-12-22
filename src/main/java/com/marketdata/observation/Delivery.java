@@ -8,11 +8,13 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Capture identity v1. Generation is an opaque writer incarnation, never a wall clock or credential. */
 public record Delivery(String provider, UUID generation, long frame, int packet, int component)
         implements Serializable {
+    private static final java.util.regex.Pattern PROVIDER =
+            java.util.regex.Pattern.compile("[A-Z][A-Z0-9_]{0,31}");
     private static final UUID INCARNATION = UUID.randomUUID();
     private static final AtomicLong SEQUENCE = new AtomicLong();
 
     public Delivery {
-        if (!provider.matches("[A-Z][A-Z0-9_]{0,31}") || frame <= 0 || packet < 0 || component < 0)
+        if (!PROVIDER.matcher(provider).matches() || frame <= 0 || packet < 0 || component < 0)
             throw new IllegalArgumentException("Invalid capture coordinates");
         Objects.requireNonNull(generation);
     }

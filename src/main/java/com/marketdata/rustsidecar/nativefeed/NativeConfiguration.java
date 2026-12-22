@@ -50,6 +50,15 @@ public class NativeConfiguration {
 
     @Bean KafkaMessageListenerContainer<String,String> nativeListener(NativeSettings settings,
             RustSidecarProperties rust, NativeInbox inbox, MeterRegistry metrics) {
+        // Prepare the production transaction and codecs before Kafka assignment.
+        // An outage must leave existing broker evidence available for recovery.
+        long preparing=System.nanoTime();
+        boolean prepared=inbox.prepare();
+        metrics.timer("native.shadow.preparation","result",prepared?"ready":"unavailable")
+                .record(System.nanoTime()-preparing,java.util.concurrent.TimeUnit.NANOSECONDS);
+        metrics.timer("native.shadow.sql.commit");
+        for (var outcome:NativeInbox.Result.values())
+            metrics.counter("native.shadow.sql","result",outcome.name());
         var consumer = new DefaultKafkaConsumerFactory<String,String>(Map.of(
                 "bootstrap.servers", rust.kafkaBrokers(), "group.id", settings.group(),
                 "auto.offset.reset", "earliest", "isolation.level", "read_committed",
@@ -104,9 +113,13 @@ public class NativeConfiguration {
             double lag=assigned?consumerLag(listener):Double.NaN;
             long commit=inbox.lastCommitMillis();
             boolean failed=inbox.sqlFailure();
-            var health=assigned && !failed ? org.springframework.boot.actuate.health.Health.up()
+            boolean reachable=assigned && inbox.probeDatabase();
+            var health=reachable && !failed ? org.springframework.boot.actuate.health.Health.up()
                     : org.springframework.boot.actuate.health.Health.down();
             return health.withDetail("assigned",assigned)
+                    .withDetail("databaseProbe",!assigned?"UNKNOWN":reachable?"READ_OK":"UNAVAILABLE")
+                    .withDetail("consumerPath",reachable && !failed?"AVAILABLE":"NOT_READY")
+                    .withDetail("economicEligibility","SHADOW_ONLY")
                     .withDetail("fetchLagMax",Double.isFinite(lag)?lag:"UNKNOWN")
                     .withDetail("sql",failed?"FAILED":commit==0?"UNKNOWN":"LAST_COMMIT_OK")
                     .withDetail("lastSqlCommitEpochMillis",commit==0?"UNKNOWN":commit)

@@ -25,6 +25,15 @@ public class ObservationJournal {
         this.mapper = mapper;
     }
 
+    /** Pre-resolve the shadow serialization contract without materializing an event. */
+    public void prepareShadowCodecs() {
+        mapper.writerFor(MarketObservation.class);
+        mapper.writerFor(MarketObservation.Scope.class);
+        mapper.writerFor(MarketObservation.Clocks.class);
+        mapper.writerFor(MarketObservation.Scalar.class);
+        mapper.writerFor(MarketObservation.Side.class);
+    }
+
     private String encode(Object value) {
         try {
             return mapper.writeValueAsString(value);

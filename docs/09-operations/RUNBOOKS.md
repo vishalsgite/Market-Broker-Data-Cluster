@@ -222,3 +222,7 @@ rollback. This procedure trades automatic takeover for producer exclusion.
 ## Offline native shadow incident
 
 On refusal, failed consumer health or quarantine, fence admissions and preserve pending files, Kafka coordinates and the original mapping. Use [the recovery procedure](../verification/VYT-E2E-DHAN-02C/11-SPOOL-AND-RECOVERY.md). Never replay shadow files into live sinks or skip a conflicting offset.
+
+## DHAN-02C-R4.2
+
+Check local ownership and coverage, mapping, writer and retirement progress, consumer assignment, read probe, last SQL result and offset lag separately. A failed or unknown database probe calls for schema and datasource checks before trusting a recovered path. Read access alone establishes neither write availability nor market freshness. See the [readiness contract](../verification/VYT-E2E-DHAN-02C-R4.2/17-HEALTH-AND-READINESS-CONTRACT.md).

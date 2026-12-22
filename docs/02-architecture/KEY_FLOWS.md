@@ -128,3 +128,7 @@ The optional Dhan shadow listener can return demand while custody is still pendi
 ## DHAN-02C-R4.1
 
 The [R4.1 directory owner](../verification/VYT-E2E-DHAN-02C-R4.1/04-LOCAL-OWNERSHIP-ARCHITECTURE.md) reserves its canonical identity in the platform MBean server before opening a dedicated OS lock channel. Never inspect native.lock with another channel in that JVM. Every successful file retirement advances the counters independently. The native consumer reconciles stored JSONB against the supplied batch inside the evidence and journal transaction.
+
+## DHAN-02C-R4.2
+
+Shadow startup resolves serialization resources, verifies the evidence and journal schema through a read-only transaction and registers fixed meters before ordinary delivery. The [path and measurement boundaries](../verification/VYT-E2E-DHAN-02C-R4.2/04-END-TO-END-CRITICAL-PATH.md) distinguish listener return from independent SQL visibility and final offset reconciliation.

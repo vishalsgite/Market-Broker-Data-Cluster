@@ -164,3 +164,7 @@ R4-01 and R4-02 correct repeated singleton quarantine blocking and inconsistent 
 ## DHAN-02C-R4.1
 
 [R4.1](../verification/VYT-E2E-DHAN-02C-R4.1/03-INDEPENDENT-COUNTEREXAMPLES.md) reproduces loss of Linux exclusion after an in-process contender, cleanup of foreign coverage evidence, and stale partial retirement accounting. Use only upgraded cooperating owners. Cross-host fencing, retained source authority, continuity and production capacity remain open under KI-76 and KI-77.
+
+## DHAN-02C-R4.2
+
+KI-77 remains open. The [R4.2 counterexamples](../verification/VYT-E2E-DHAN-02C-R4.2/03-INDEPENDENT-COUNTEREXAMPLES.md) show that R4.1 burst counts used the nominal rate and short trials compared a window with itself. Use exclusive scheduled coordinates, timestamped SQL results and disjoint windows. R4.2 opening and sustained failures remain visible in the corrected measurements.

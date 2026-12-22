@@ -60,6 +60,14 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.gauge("native.shadow.retired.files",spool,NativeSpool::retiredFiles);
         metrics.gauge("native.shadow.retired.packets",spool,NativeSpool::acknowledgements);
         metrics.gauge("native.shadow.retirement.unresolved",spool,NativeSpool::unresolvedRetirement);
+        // Register only fixed labels used on the first socket and replay paths.
+        for (String name:java.util.List.of("admission","ipc","native.request","reconciliation"))
+            metrics.timer("native.shadow."+name);
+        for (String name:java.util.List.of("frames","submitted"))
+            metrics.counter("native.shadow."+name);
+        metrics.counter("native.shadow.spool","result","admitted");
+        metrics.counter("native.shadow.publication","result","ack");
+        metrics.summary("native.shadow.group");
         worker = Thread.ofPlatform().daemon().name("native-shadow-replay").start(this::recover);
     }
 
@@ -214,6 +222,9 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
                 .withDetail("providerAvailability","UNKNOWN")
                 .withDetail("oldestMs",oldest).withDetail("writerAvailable",writer)
                 .withDetail("unconfirmed",memory).withDetail("owner",owner).withDetail("synchronized",synced)
+                .withDetail("localPath",ready?"AVAILABLE":"NOT_READY")
+                .withDetail("recoveryPending",spool.pending()>0)
+                .withDetail("lastRetirementEpochMillis",ack==0?"UNKNOWN":ack)
                 .withDetail("lastReconciliationAgeMs",since).withDetail("reconciled",caughtUp)
                 .withDetail("recentReconciliation",recent)
                 .withDetail("coverageUncertain",spool.coverageGap()).withDetail("withheld",spool.unavailableFiles())

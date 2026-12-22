@@ -146,6 +146,11 @@ public final class NativeSpool implements AutoCloseable {
             }
             withheld=unavailable.size();
             refresh();
+            // Resolve the actual custody codecs without creating a capture.
+            for (var type:List.of(Frame.class,Segment.class,Capture.class)) {
+                json.writerFor(type);
+                json.readerFor(type);
+            }
             coverage=new CoverageEpoch(dir,settings,lease);
             gap |= coverage.inherited();
             writer=settings.flush().records()==1?null:new NativeGroupWriter(this,settings.flush());

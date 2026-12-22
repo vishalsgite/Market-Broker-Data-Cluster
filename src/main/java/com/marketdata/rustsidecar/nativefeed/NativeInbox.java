@@ -34,6 +34,34 @@ public final class NativeInbox {
         this.clock = clock;
     }
 
+    // A prior commit is historical evidence only. Probe the configured database
+    // on a fresh read-only transaction, never inside a business poll.
+    boolean probeDatabase() {
+        try {
+            var probe=new TransactionTemplate(tx.getTransactionManager());
+            probe.setReadOnly(true);
+            probe.setTimeout(Math.toIntExact((settings.ackMillis()+999L)/1000));
+            return Boolean.TRUE.equals(probe.execute(status->jdbc.queryForObject("""
+                    SELECT NOT pg_is_in_recovery()
+                        AND NOT EXISTS (SELECT delivery_id, evidence, partition_id, kafka_offset
+                            FROM native_market_evidence WHERE false)
+                        AND NOT EXISTS (SELECT delivery_id, scope, known_seconds, known_nanos
+                            FROM typed_market_observations WHERE false)
+                        AND ?::jsonb = '{}'::jsonb
+                    """,Boolean.class,"{}")));
+        } catch(RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    boolean prepare() {
+        settings.authority();
+        json.readerFor(NativeWire.Packet.class);
+        json.readerFor(NativeWire.Capture.class);
+        journal.prepareShadowCodecs();
+        return probeDatabase();
+    }
+
     private volatile long lastCommitMillis;
     private volatile boolean sqlFailure;
     void committed(){ lastCommitMillis=System.currentTimeMillis(); sqlFailure=false; }
