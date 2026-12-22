@@ -1,0 +1,13 @@
+Window,Trigger,Local confirmed before stop,Recoverable ready after stop,Uncertain or unavailable,Physical Kafka total,SQL effects before recovery,Evidence,Scope
+A,Before deferred submit,0,0,Owner interval only,0,0,Boundaries,No offer confirmed
+B,Two submitted under held seal monitor,0,0,Two memory inputs lost,0,0,Boundaries,Both futures incomplete
+C,After dequeue before seal,0,0,Two unconfirmed,0,0,Boundaries,Group at writer
+D,Before first write and partial write adapter,0,0,One retained temporary diagnostic,0,0,Boundaries and PartialWrite,Partial real bytes retained
+E,Before force after write,0,0,One retained temporary diagnostic,0,0,Boundaries,No automatic promotion
+F,After force before move,0,0,One retained temporary diagnostic,0,0,Boundaries,No rename
+G,After move before indexing,0,2,Unanswered submit,0,0,Boundaries,Ready rebuilt
+H,After indexing before completion,0,2,Unanswered submit,0,0,Boundaries,Original identities
+I,Entering sender,2,2,No completed IPC,0,0,Boundaries,Separate CrashProbe exercises real native termination
+J,After broker append before custody receives reply,2,2,Outcome unknown to disk,2,0,RecoveryProof,Service received acknowledgement. No wire loss claim
+K,After receipt validation before retirement,2,2,Prior sends repeated,4,0,RecoveryProof,Same two identities
+L,After SQL commit before offset advance,2,0,Consumer redelivery,6,1,RecoveryProof,Final 2 unique and offset 6

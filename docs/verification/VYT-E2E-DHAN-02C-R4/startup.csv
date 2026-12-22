@@ -1,0 +1,7 @@
+JVM,Setup and Kafka ms,Postgres and schema ms,Wiring and disk ms,Rust to healthy ms,Mapping ms,Listener to assigned ms
+primary2,3602,11560,443,682,19,1042
+primary3,3988,12625,457,754,45,1392
+primary4,3737,11857,363,691,21,1095
+long,3976,11646,513,683,26,1221
+pressure,7278,20478,1047,1125,37,1757
+opening,6491,17943,776,812,53,2035

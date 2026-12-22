@@ -1,0 +1,12 @@
+Faults,Disposition,Direct observation,Verdict,Evidence
+Kafka unreachable and disk reserve,Refusal with original pending,2 retained 1 refused 0 acknowledged,VERIFIED,Combined
+Kafka unreachable and queue pressure,Explicit refusal and uncertain coverage,9 new 5 refused 4 deferred plus 2 previous pending,VERIFIED,Combined
+SQL unavailable while publication continues,Listener stopped with unchanged offsets,106 physical 0 offset then 106 offset and evidence 102 typed 4 unmapped,VERIFIED,Combined
+SQL lock and sidecar reconnect,No offset until release,2 physical 0 blocked offset then 2 typed 2 offset,VERIFIED,ProducerLoss
+Sidecar terminated between write and force,Original custody discoverable,1 ready after reopen,VERIFIED,ProducerLoss
+Temporary read failure and consumer failure,Held file restored and consumer retried,No corruption on read error then failed SQL poll and offset 0,PARTIALLY VERIFIED,Combined sequential windows
+Storage reserve with backlog,Refused new offer and preserved original,Pending replay under original limits,VERIFIED,RecoveryReviewTest.brokerFailureThenDiskReserveAndShutdownLeaveOriginalFile
+Unknown original authority,Retain and skip unavailable files,Alternate authority can progress after blocked attempt,VERIFIED,RecoveryReviewTest.authorityIsIndependentOfOperationalLimits
+Shutdown during broker outage,Fence and retain owner until release,Spring context shutdown and explicit unresolved timeout in earlier run,PARTIALLY VERIFIED,Combined and RecoveryReviewTest.delayedReplayRetainsDirectoryOwnershipUntilCompletion
+Disk failure,Controlled write fault and partial record,No positive local acknowledgement,VERIFIED,StorageFault and PartialWrite
+Physical device loss or multiple owners across hosts,No recovery proof,Local locks only,UNVERIFIED,R5 dependency

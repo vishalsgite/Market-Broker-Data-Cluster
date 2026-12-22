@@ -1,0 +1,85 @@
+firstClean
+[ERROR]   SegmentReviewTest.forcedWriteFailureAndAbandonedTemporaryDoNotSignalCustody:123 Expected java.io.IOException to be thrown, but nothing was thrown.
+[ERROR] Tests run: 1178, Failures: 1, Errors: 0, Skipped: 0
+red
+ATTEMPT 0 0 Existing quarantine pending=2
+ATTEMPT 0 1 Existing quarantine pending=2
+ATTEMPT 0 2 Existing quarantine pending=2
+ATTEMPT 1 0 Existing quarantine pending=2
+ATTEMPT 1 1 Existing quarantine pending=2
+ATTEMPT 1 2 Existing quarantine pending=2
+REPEAT admitted=1 neighbour=0
+LIMIT count=1 selected=1
+[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0, Time elapsed: 0.476 s <<< FAILURE! -- in com.marketdata.rustsidecar.nativefeed.RecoveryReviewTest
+java.io.IOException: Restore original frame limit
+[ERROR] Tests run: 3, Failures: 1, Errors: 1, Skipped: 0
+final
+ATTEMPT 0 0 offline pending=1
+ATTEMPT 0 1 offline pending=1
+ATTEMPT 0 2 offline pending=1
+ATTEMPT 1 0 offline pending=1
+ATTEMPT 1 1 offline pending=1
+ATTEMPT 1 2 offline pending=1
+REPEAT admitted=0 neighbour=6
+LIMIT count=1 selected=1
+LIMIT count=2 selected=2
+stops0
+STOP A 0 0 untracked
+MEMORY submitted=2 completed=0 pending=0
+STOP B 0 0 untracked
+STOP C 0 0 untracked
+STOP D 0 1 untracked
+STOP E 0 1 untracked
+STOP F 0 1 untracked
+STOP G 2 0 untracked
+STOP H 2 0 untracked
+STOP I 2 0 untracked
+cutsFinal
+STOP A 0 0 true
+MEMORY submitted=2 completed=0 pending=0
+STOP B 0 0 true
+STOP C 0 0 true
+STOP D 0 1 true
+STOP E 0 1 true
+STOP F 0 1 true
+STOP G 2 0 true
+STOP H 2 0 true
+STOP I 2 0 true
+partialFinal
+TORN partialBytes=511 confirmed=0 recovered=0 diagnostic=1 neighbour=1 gap=true
+restoreFinal
+CUT J pending=2 physical=2 uncertain=true
+CUT K pending=2 physical=4 uncertain=true
+CUT L typed=1 offset=0 physical=6
+RECOVER bad=1 rejectedRepeat=1 pending=0 physical=6 offset=6 sql=2 typed=2 duplicates=5 price=120.01
+combined
+OFFLINE delayMapping=down pending=2 refusal=1 confirmed=0 shutdownMs=104
+PRESSURE pending=6 submittedOffers=9 refused=5 confirmed=0
+Exception in thread "main" java.io.IOException: Native close unresolved
+compoundFinal
+OFFLINE delayMapping=down pending=2 refusal=1 confirmed=0 shutdownMs=44
+PRESSURE pending=6 submittedOffers=9 refused=5 confirmed=0
+TIMEOUT unresolved=true pending=6
+DBOFFLINE physical=106 recovered=6 new=100 offset=0 pending=0
+DBRESTORE offset=106 sql=106 typed=102 unmapped=4
+overlapFinal
+OVERLAP killedBeforeForce=1 recovered=1 reconnect=1 blockedOffset=0 physical=2 offset=2 typed=2
+finalpair
+ISOLATED valid=1 bad=1 pending=0
+NEIGHBOUR Kite price=120.01 reconstructed=1
+ORDER limit=2 offset=4 sql=4 typed=4 prefixEnd=2 discrepancies=0
+ORDER limit=64 offset=65 sql=65 typed=65 prefixEnd=64 discrepancies=0
+cold0
+LOAD warm 1 500 2500 2500 2500 0 2500 2500 2659 2500 2474 1985 5064 1250 640333 0 0 162 537669 9953 9826 20 59236173 4584500 1220994 2474 0 0
+STAGES 2399316 2208964
+DIST sql 2500 1036958 2383662 2493207 2519461 2523461
+LOAD mixed 1 500 2500 2500 2500 0 2500 2500 2659 2500 2470 0 5035 35 11462 0 0 165 550415 5187 9191 14 56954202 2576477 981831 2470 0 0
+STAGES 449966 272488
+DIST sql 2500 53691 71792 77073 84142 87135
+cold1
+LOAD warm 1 500 2500 2500 2500 0 2500 2500 2659 2500 2479 10 5087 119 33668 0 0 161 529089 10672 10048 13 57043317 2741777 1484496 2479 0 0
+STAGES 615667 341266
+DIST sql 2500 57458 120274 236081 265952 269952
+LOAD mixed 1 500 2500 2500 2500 0 2500 2500 2659 2500 2470 0 5042 41 12906 0 0 165 425561 5921 9472 19 55005698 2475416 1019053 2470 0 0
+STAGES 439133 255024
+DIST sql 2500 51975 70720 75878 88729 92729

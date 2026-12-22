@@ -1,0 +1,27 @@
+Run,Relay received,Submitted,Durable,Refused,Peak sampled unconfirmed,Gap
+primary2-1,2500,2500,2500,0,28,false
+primary2-2,14400,14400,14400,0,56,false
+primary2-3,30000,30000,30000,0,34,false
+primary2-4,60000,60000,60000,0,76,false
+primary2-5,61800,61800,61800,0,78,false
+primary3-1,2500,2500,2500,0,43,false
+primary3-2,14400,14400,14400,0,26,false
+primary3-3,30000,30000,30000,0,30,false
+primary3-4,60000,60000,60000,0,54,false
+primary3-5,61800,61800,61800,0,52,false
+primary4-1,2500,2500,2500,0,31,false
+primary4-2,14400,14400,14400,0,18,false
+primary4-3,30000,30000,30000,0,30,false
+primary4-4,60000,60000,60000,0,60,false
+primary4-5,61800,61800,61800,0,66,false
+long-1,2500,2500,2500,0,38,false
+long-2,927000,927000,927000,0,227,false
+pressure-1,2500,2500,2500,0,122,false
+pressure-2,80,80,80,0,5,false
+pressure-3,480,480,480,0,18,false
+pressure-4,2060,2060,2060,0,67,false
+pressure-5,2060,2060,2060,0,49,false
+pressure-6,61800,61800,61800,0,128,false
+pressure-7,61800,61800,61800,0,160,false
+pressure-8,61800,61800,61800,0,133,false
+opening-1,10300,10300,10300,0,250,false
