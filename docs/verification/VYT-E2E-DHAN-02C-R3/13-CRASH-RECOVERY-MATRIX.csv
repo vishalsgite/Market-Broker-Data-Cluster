@@ -1,0 +1,59 @@
+Case,Scenario,Driver or source,Verdict,Tested boundary or inherited limit
+R1-A,Normal,NativeContractTest,VERIFIED,Real websocket listeners to SQL via v3. No production connections
+R1-B,Offline before ingress,NativeSpool step,PARTIALLY VERIFIED,Offline exception then successful retry. No process supervision test for startup refusal
+R1-C,Death after admission,CrashProbe,VERIFIED,Child process halt 19. Pending 1
+R1-D,Death mid batch,NativeSpool.check,PARTIALLY VERIFIED,Partial reply rejected. Exact kill between two broker sends not forced
+R1-E,After append,CrashProbe,PARTIALLY VERIFIED,Kill after end offset 1. Reply untracked. Before-reply timing not established
+R1-F,Kafka unavailable,CustodyRate,VERIFIED,Closed loopback port. Pending 1 then ack
+R1-G,Unknown acknowledgement,NativeContractTest,PARTIALLY VERIFIED,Discard after complete acknowledgement. No broker response packet loss injection
+R1-H,Rust spool,legacy_controls,UNVERIFIED,Carried forward. No conversion of unbound legacy evidence
+R1-I,Java spool,NativeContractTest,VERIFIED,Reopen from disk exact frame
+R1-J,Restart both,CrashProbe,VERIFIED,Child JVM exit then sidecar kill and replay
+R1-K,Concurrent recovery,CrashProbe,VERIFIED,Two replayers one winner. Exclusive directory owner
+R1-L,Disk exhaustion,NativeContractTest,PARTIALLY VERIFIED,ENOSPC injected at FileChannel.write refused with zero admissions. Reserve and quota denial. No device exhaustion
+R1-M,Poison,NativeContractTest,VERIFIED,Torn and checksum damage quarantined. Following frame reachable
+R1-N,Capacity,NativeContractTest,VERIFIED,2 slots. Third refused. No silent eviction
+R1-O,Shutdown,NativeContractTest,PARTIALLY VERIFIED,Closed with pending. Live draining under blocked file syscall not qualified
+R1-P,SQL failure,NativeContractTest,VERIFIED,Injected typed CHECK failure rolled back evidence before consumer restart and reconciliation
+R1-Q,Redis,R2 tests,PARTIALLY VERIFIED,Live restart and cold protections separate. No shadow writes
+R1-R,Mapping change,NativeContractTest,PARTIALLY VERIFIED,Changed scale or venue with original version refused on reopen. Restore original roster for recovery
+R1-S,Session crossover,ReviewStateTest,PARTIALLY VERIFIED,Scoped Java reducer. No cross-day sidecar load test
+R1-T,Point in time,ReductionProbe,VERIFIED,Before and at each known-at. T7 retained late. Shadow contributions zero
+R2-1,Empty and singleton,NativeContractTest,VERIFIED,Compatible bound v3
+R2-2,Multi record,SegmentReviewTest,VERIFIED,Ordered group read and retirement
+R2-3,Partial header or payload,tornGroupNeverHidesTheNextSegment,VERIFIED,Retained damaged bytes and usable successor
+R2-4,Bad checksum and length,tornGroupNeverHidesTheNextSegment,VERIFIED,Changed length and payload
+R2-5,Abandoned writing file,forcedWriteFailureAndAbandonedTemporaryDoNotSignalCustody,VERIFIED,Exclusive create fails
+R2-6,Before force,StorageFault,PARTIALLY VERIFIED,Injected write exception. No actual kill during OS force
+R2-7,After force and rename,BacklogProbe,VERIFIED,Child process halt and restart
+R2-8,Before admission response,NativeGroupWriter,PARTIALLY VERIFIED,Waiters complete after seal by source inspection
+R2-9,After append before retirement,fullGroupReplyLostBeforeRetirementAcrossBothRestarts,VERIFIED,Kill then withhold one result. Three recovered
+R2-10,Partial receipt,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,No premature removal
+R2-11,Out of order,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,No premature removal
+R2-12,Unknown acknowledgement,missingConfirmationHoldsWholeGroupAndConcurrentReplayHasOneWinner,VERIFIED,Simulated status
+R2-14,Concurrent writer and restart,boundedFlushConcurrentWaitersAndRepeatedRestart,VERIFIED,File lock and two restarts
+R2-15,Concurrent replay,missingConfirmationHoldsWholeGroupAndConcurrentReplayHasOneWinner,VERIFIED,Own one replay critical section
+R2-16,Capacity,writerQueueDeniesExcessBeforeDurability,VERIFIED,No false success
+R2-17,Permissions,FileChannel,PARTIALLY VERIFIED,Create failure observed. OS ACL changes untested
+R2-18,Roster drift,changedInterpretationCannotReplayRecoveredGroup,VERIFIED,Withheld with both pending
+R2-19,Populated unbound v3,StorageFault,VERIFIED,No automatic migration
+R2-20,Populated bound v3,originalPendingAndGroupRecoverInOrderAfterLostReply,VERIFIED,Read coexistence
+R2-21,Broker unavailable,BacklogProbe,VERIFIED,Loopback refusal before submission
+R2-22,SQL blocked,BacklogProbe,VERIFIED,Verify offset zero while SQL blocked
+R2-23,SQL rewrite,batchConflictOrInvalidMiddleRollsBackWholePoll,VERIFIED,Both JDBC settings
+R2-24,Distributed ownership,R1 report 15,UNVERIFIED,Needs an external lease and topic continuity
+R2-25,Hardware interruption,R1 report 15,UNVERIFIED,Device power loss not qualified
+R3-01,Kill after admission before replay,OrderProof,VERIFIED,Child Runtime.halt 19 with both pending schedules
+R3-02,After force before rename,NativeSpool.seal,UNVERIFIED,No abrupt process exit forced at exactly this point. Preserve .writing
+R3-03,Rename before caller confirmation,NativeGroupWriter,PARTIALLY VERIFIED,Barrier proves no early confirmation. Exact crash point untested
+R3-04,Before force and queue pressure,deferredQueueCannotConfirmBeforeForceOrIgnoreExhaustion,PARTIALLY VERIFIED,No positive answer before lock release. In-memory work vulnerable on death
+R3-05,Incomplete reply and transient read,temporaryReadFailureLeavesEntireGroupForRecovery,VERIFIED,Move file away then restore and await original receipt
+R3-06,Corrupt cursor,corruptPartialCursorPreservesSealedEvidence,VERIFIED,Changed progress count quarantines original bytes
+R3-07,Mixed valid and malformed,legacyMalformedMemberKeepsBytesAndValidNeighbours,VERIFIED,All three positions plus reopen and unavailable send
+R3-08,Roster transition,oldRosterRemainsPendingWithoutBlockingNewAuthority,VERIFIED,Previous unavailable. Eligible successor progresses
+R3-09,Generation and gaps,delayedUniqueAndDifferentGenerationsNeedNoMissingPredecessor,VERIFIED,Same frame word under different generations
+R3-10,Completion after replacement,completionAfterReplacementAccountsOnlyOriginalAttempt,VERIFIED,Late failure increments loss accounting without changing socket
+R3-11,Storage and broker fail together,StorageFault and BacklogProbe,UNVERIFIED,Individual failures isolated. No end-to-end simultaneous failure proof
+R3-12,After publication before retirement,fullGroupReplyLostBeforeRetirementAcrossBothRestarts,VERIFIED,Physical retry reconciles exact duplicate packet IDs
+R3-13,Mid-creation process kill,forcedWriteFailureAndAbandonedTemporaryDoNotSignalCustody,PARTIALLY VERIFIED,Abandoned temporary and error. No real kill at each syscall
+R3-14,PostgreSQL offline,NativeContractTest and BacklogProbe,PARTIALLY VERIFIED,Transaction rollback and actual table lock. Full process outage unqualified

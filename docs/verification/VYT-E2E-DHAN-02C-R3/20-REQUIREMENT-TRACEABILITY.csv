@@ -1,0 +1,39 @@
+ID,Requirement,Scoped status,Source and evidence,Limits
+G04,Separate economic and knowledge clocks,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+G16,Preserve acquired fields,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+G24,Vintage and archive identity,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+G25,Observe without price,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-69,Mapping convergence,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-70,Signed index word,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-71,Native delivery,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-72,Legacy identity,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-73,Retention and ownership,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-74,Consumer adoption,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-75,Bounded admission,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-76,Pre-ack durability,PARTIALLY VERIFIED,R3 reports 12 and 13. No durability before positive admission.,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-77,Shadow throughput,PARTIALLY VERIFIED,"NativeSpool, NativeRelay, SocketLoad. R3 reports 09 to 18",Verified single-socket target only. Operational continuity and independent lanes open.
+D04,Independent OI and references,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+D05,Clock authority,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+D06,Economic mutations,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+D07,Partial data,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+D20,Checked domains,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+D22,Typed contract,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+D24,Day close,PARTIALLY VERIFIED,02C report 18,Inherited scope only. See R2 report 19 and R3 report 21.
+R1-01,Socket isolation,Retained,AuthorityReviewTest and report 04,Inherited scope only. See R2 report 19 and R3 report 21.
+R1-02,Control validation,Retained,AuthorityReviewTest and report 05,Inherited scope only. See R2 report 19 and R3 report 21.
+R1-03,Immutable binding,Retained,AuthorityReviewTest and report 06,Inherited scope only. See R2 report 19 and R3 report 21.
+R1-04,Semantic receipt,Retained,AuthorityReviewTest and report 07,Inherited scope only. See R2 report 19 and R3 report 21.
+R1-05,Diagnostic privacy,Retained,AuthorityReviewTest and report 08,Inherited scope only. See R2 report 19 and R3 report 21.
+R2-01,Single main and exact branch deletion,VERIFIED,R2 directory. git.csv and reports 02 and 03,Inherited scope only. See R2 report 19 and R3 report 21.
+R2-02,Durable group writer,PARTIALLY VERIFIED,R2 directory. NativeGroupWriter and SegmentReviewTest,Inherited scope only. See R2 report 19 and R3 report 21.
+R2-03,IPC and partition confirmations,PARTIALLY VERIFIED,R2 directory. sidecar evidence.rs and NativeContractTest,Inherited scope only. See R2 report 19 and R3 report 21.
+R2-04,Atomic SQL and offsets,VERIFIED,R2 directory. NativeInbox and BacklogProbe within tested single partition,Inherited scope only. See R2 report 19 and R3 report 21.
+R2-05,Bounded backpressure,PARTIALLY VERIFIED,R2 directory. NativeRelay and reports 10 and 11,Inherited scope only. See R2 report 19 and R3 report 21.
+KI-77-R2,Stable planning rate,FAILED,14-END-TO-END-CAPACITY.csv,Inherited scope only. See R2 report 19 and R3 report 21.
+R3-01,Order all eligible pending members,VERIFIED,NativeSpool.prefix and retire / OrderedReplayTest.crossSegmentPrefixAndRestart / OrderProof,03 to 05. Snapshot order only. Delayed evidence and failures can cause physical redelivery.
+R3-02,Protect valid neighbours and keep diagnostics,VERIFIED,NativeSpool.read and groupable / legacyMalformedMemberKeepsBytesAndValidNeighbours / OrderProof,04 and 06. Corrupt integrity envelopes withheld whole.
+R3-03,Symmetric mixed evidence without authority,VERIFIED,DhanWebSocketFrameListener.framedSequence / mixedControlIsSymmetricEvidenceOnly,07. Offline handling only. Provider behaviour undocumented.
+R3-04,Per-scope packet transitions,VERIFIED,TransitionTape / everyInstrumentSeesAllRequiredTransitions / SocketLoad,08 and transitions.csv. Synthetic distribution only.
+R3-05,Measure real demand and bounded ingress,PARTIALLY VERIFIED,pendingDhan / NativeRelay.deferDhan / NativeGroupWriter.submit / SocketLoad,09 to 18. One local owner. No sustained live or independent multi-owner lanes.
+R3-06,Bounded IPC response assembly,VERIFIED,RustSidecarClient.Lines / chunkedRepliesKeepSuffixAndRejectUnterminatedOrExcessInput,10 and 11. One outstanding replay group.
+R3-07,Do not replace malformed leader custody,VERIFIED,NativeSpool.seal / legacyMalformedMemberKeepsBytesAndValidNeighbours,06. Single local directory owner only.

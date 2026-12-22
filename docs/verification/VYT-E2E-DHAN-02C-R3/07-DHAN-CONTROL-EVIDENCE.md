@@ -1,0 +1,7 @@
+# Standalone authority only
+
+Reviewed 2026-12-22. The [official standard feed](https://docs.dhanhq.co/api/v2/live-market-feed/) and [official export](https://docs.dhanhq.co/docs-export.md) describe response code 50 with an eight-byte header and two-byte reason. The export also describes concatenation for a different eleven-byte-header protocol. That is insufficient evidence for mixed control semantics on this feed. The [pinned SDK](https://github.com/dhan-oss/DhanHQ-py/blob/a7b384ab2aa7621fa3c2b9801f62fd9052831858/src/dhanhq/marketfeed.py) dispatches process_data by first byte. No reviewed source establishes control precedence for concatenated standard envelopes.
+
+Treat mixed messages as undocumented. Current-socket, complete standalone v2 controls still go through DhanFeedDisconnect and the original rejection path independent of optional evidence availability. Multiple complete envelopes go to shadow custody in original order in either direction, with no disconnect or authentication action. No control packet becomes a price. Embedded ordinary packets retain shadow classification. An invalid initial control is denied without logging its bytes. A malformed tail after ordinary data remains subject to native framing rejection. No new credential semantics or authority beyond R1.
+
+Tests include fragmented mixed orders, doubled controls, malformed controls, stale sockets and recovery to a valid standalone reason. These results do not imply provider acceptance of concatenation.

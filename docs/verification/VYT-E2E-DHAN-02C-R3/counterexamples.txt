@@ -1,0 +1,29 @@
+red
+PREFIX limit=2 last=3
+PREFIX limit=64 last=65
+PREFIX limit=2 last=3
+PREFIX limit=64 last=65
+SERIAL offers=80 pending=80 flushes=80 forcePathUs=256661 elapsedUs=1255081
+[ERROR] Tests run: 11, Failures: 10, Errors: 0, Skipped: 0, Time elapsed: 4.738 s <<< FAILURE! -- in com.marketdata.rustsidecar.nativefeed.OrderedReplayTest
+[ERROR] Tests run: 11, Failures: 10, Errors: 0, Skipped: 0
+prepair
+BAD pending=2 quarantined=0
+FIRST observed=Scalar[number=3] expected=2 tiedEnd=1
+ORDER limit=2 offset=3 sql=3 typed=3 prefixEnd=3 discrepancies=3
+FIRST observed=Scalar[number=65] expected=64 tiedEnd=63
+ORDER limit=64 offset=65 sql=65 typed=65 prefixEnd=65 discrepancies=65
+final
+PREFIX limit=2 last=2
+PREFIX limit=64 last=64
+PREFIX limit=2 last=2
+PREFIX limit=64 last=64
+SERIAL offers=80 pending=80 flushes=80 forcePathUs=269781 elapsedUs=1248367
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.898 s -- in com.marketdata.rustsidecar.nativefeed.OrderedReplayTest
+finalpair
+BAD pending=0 quarantined=0
+ISOLATED valid=1 bad=1 pending=0
+NEIGHBOUR Kite price=120.01 reconstructed=1
+FIRST observed=Scalar[number=2] expected=2 tiedEnd=1
+ORDER limit=2 offset=4 sql=4 typed=4 prefixEnd=2 discrepancies=0
+FIRST observed=Scalar[number=64] expected=64 tiedEnd=63
+ORDER limit=64 offset=65 sql=65 typed=65 prefixEnd=64 discrepancies=0
