@@ -34,6 +34,13 @@ public final class NativeInbox {
         this.clock = clock;
     }
 
+    private volatile long lastCommitMillis;
+    private volatile boolean sqlFailure;
+    void committed(){ lastCommitMillis=System.currentTimeMillis(); sqlFailure=false; }
+    void failed(){ sqlFailure=true; }
+    long lastCommitMillis(){ return lastCommitMillis; }
+    boolean sqlFailure(){ return sqlFailure; }
+
     public enum Result { JOURNALED, EVIDENCE_ONLY, DUPLICATE }
 
     /** Commit one bounded poll atomically before the listener may acknowledge its offsets. */
@@ -53,19 +60,36 @@ public final class NativeInbox {
                         t.getEpochSecond(),t.getNano());
             }
             var rows=String.join(",",Collections.nCopies(records.size(),"(?,?::jsonb,?,?,?,?,?)"));
-            var fresh=new HashSet<>(jdbc.query("INSERT INTO native_market_evidence "
-                    +"(delivery_id,evidence,topic,partition_id,kafka_offset,known_seconds,known_nanos) VALUES "+rows
-                    +" ON CONFLICT (delivery_id) DO NOTHING RETURNING delivery_id",
-                    (rs,n)->rs.getString(1),params.toArray()));
-            // Reconcile every occurrence, including a different payload for a repeated ID in this poll.
-            var pairs=String.join(",",Collections.nCopies(records.size(),"(?,?::jsonb)"));
-            params.clear();
-            for (int i=0;i<records.size();i++)
-                Collections.addAll(params,packets.get(i).delivery(),records.get(i).value());
-            var matched=jdbc.queryForObject("SELECT count(*) FROM (VALUES "+pairs+") v(id,payload) "
-                    +"JOIN native_market_evidence e ON e.delivery_id=v.id AND e.evidence=v.payload",
-                    Integer.class,params.toArray());
-            if (!Objects.equals(matched,records.size())) throw new IllegalStateException("Native custody conflict");
+            // Parse each JSON document once on the fresh path. Check returned
+            // evidence against every supplied occurrence, including duplicates
+            // of the same delivery in this poll.
+            var fresh=new HashSet<>(jdbc.query("""
+                    WITH supplied(id,payload,topic,part,pos,seconds,nanos) AS MATERIALIZED (VALUES
+                    """+rows+"""
+                    ), stored AS (
+                        INSERT INTO native_market_evidence
+                            (delivery_id,evidence,topic,partition_id,kafka_offset,known_seconds,known_nanos)
+                        SELECT * FROM supplied
+                        ON CONFLICT (delivery_id) DO NOTHING RETURNING delivery_id,evidence
+                    )
+                    SELECT stored.delivery_id,stored.evidence=supplied.payload
+                    FROM stored JOIN supplied ON supplied.id=stored.delivery_id
+                    """, (rs,n)->{
+                        if (!rs.getBoolean(2)) throw new IllegalStateException("Native custody conflict");
+                        return rs.getString(1);
+                    },params.toArray()));
+            if (fresh.size()!=records.size()) {
+                // A concurrent winner can be invisible in the INSERT statement's
+                // snapshot. Reconcile all rows under the next READ COMMITTED snapshot.
+                var pairs=String.join(",",Collections.nCopies(records.size(),"(?,?::jsonb)"));
+                params.clear();
+                for (int i=0;i<records.size();i++)
+                    Collections.addAll(params,packets.get(i).delivery(),records.get(i).value());
+                var matched=jdbc.queryForObject("SELECT count(*) FROM (VALUES "+pairs+") v(id,payload) "
+                        +"JOIN native_market_evidence e ON e.delivery_id=v.id AND e.evidence=v.payload",
+                        Integer.class,params.toArray());
+                if (!Objects.equals(matched,records.size())) throw new IllegalStateException("Native custody conflict");
+            }
             var events=new ArrayList<MarketObservation>();
             var results=new ArrayList<Result>();
             for (int i=0;i<records.size();i++) {

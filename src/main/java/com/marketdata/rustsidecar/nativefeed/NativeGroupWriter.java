@@ -7,7 +7,10 @@ import static com.marketdata.rustsidecar.nativefeed.NativeWire.Frame;
 
 /** Only the writer acknowledges waiters, after their complete sealed group is durable. */
 final class NativeGroupWriter {
-    private record Request(Frame frame, CompletableFuture<Boolean> result) {}
+    private record Request(Frame frame, CompletableFuture<Boolean> result,long queuedAt) {}
+    private volatile long firstQueueNanos;
+    private volatile long collectionNanos;
+    String profile(){ return firstQueueNanos+" "+collectionNanos; }
     private final NativeSettings.Flush limits;
     private final ArrayBlockingQueue<Request> queue;
     private final NativeSpool spool;
@@ -24,7 +27,7 @@ final class NativeGroupWriter {
     int queued() { return queue.size(); }
 
     CompletableFuture<Boolean> submit(Frame frame) throws IOException {
-        var r=new Request(frame,new CompletableFuture<>());
+        var r=new Request(frame,new CompletableFuture<>(),System.nanoTime());
         synchronized (this) {
             if (closing || !thread.isAlive() || !queue.offer(r))
                 throw new IOException("Native writer unavailable or saturated");
@@ -47,7 +50,7 @@ final class NativeGroupWriter {
         if (closing) return;
         closing=true;
         // Do not interrupt force or close the channel of an in-flight writer.
-        queue.offer(new Request(null,new CompletableFuture<>()));
+        queue.offer(new Request(null,new CompletableFuture<>(),0));
     }
 
     private void refuseQueued() {
@@ -63,6 +66,8 @@ final class NativeGroupWriter {
                 if (closing && queue.isEmpty()) return;
                 var first=queue.take();
                 if (first.frame==null) return;
+                long collecting=System.nanoTime();
+                firstQueueNanos+=collecting-first.queuedAt();
                 group.add(first);
                 long until=System.nanoTime()+limits.waitMicros()*1000L;
                 boolean end=false;
@@ -73,6 +78,7 @@ final class NativeGroupWriter {
                     group.add(next);
                 }
                 try {
+                    collectionNanos+=System.nanoTime()-collecting;
                     var admitted=spool.seal(group.stream().map(Request::frame).toList());
                     for(int i=0;i<group.size();i++) group.get(i).result.complete(admitted[i]);
                 } catch (IOException | RuntimeException failed) {

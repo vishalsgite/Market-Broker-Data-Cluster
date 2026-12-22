@@ -124,3 +124,7 @@ The optional Dhan shadow listener can return demand while custody is still pendi
 ## DHAN-02C-R4
 
 [Custody](../verification/VYT-E2E-DHAN-02C-R4/06-CUSTODY-STATE-CONTRACT.md) now records an owner interval before accepting work. A surviving marker indicates possible missing coverage. The writer drains queued submissions under its original owner. Shutdown leaves the lock held through outstanding operations. Replay checks the original binding and the storage format ceilings independently of new acquisition limits.
+
+## DHAN-02C-R4.1
+
+The [R4.1 directory owner](../verification/VYT-E2E-DHAN-02C-R4.1/04-LOCAL-OWNERSHIP-ARCHITECTURE.md) reserves its canonical identity in the platform MBean server before opening a dedicated OS lock channel. Never inspect native.lock with another channel in that JVM. Every successful file retirement advances the counters independently. The native consumer reconciles stored JSONB against the supplied batch inside the evidence and journal transaction.

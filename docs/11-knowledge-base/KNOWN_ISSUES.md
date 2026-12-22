@@ -160,3 +160,7 @@ R3-01 through R3-05 track cross-segment overtaking, malformed neighbours, mixed 
 ## DHAN-02C-R4
 
 R4-01 and R4-02 correct repeated singleton quarantine blocking and inconsistent recovery under tuned limits. R4-03 through R4-07 track uncertainty before durable admission, startup tails, readiness, shutdown and combined failures. KI-76 still requires independent source coverage and distributed fencing. KI-77 has single-owner evidence only. See the [residual gates](../verification/VYT-E2E-DHAN-02C-R4/16-REMAINING-GAPS.md).
+
+## DHAN-02C-R4.1
+
+[R4.1](../verification/VYT-E2E-DHAN-02C-R4.1/03-INDEPENDENT-COUNTEREXAMPLES.md) reproduces loss of Linux exclusion after an in-process contender, cleanup of foreign coverage evidence, and stale partial retirement accounting. Use only upgraded cooperating owners. Cross-host fencing, retained source authority, continuity and production capacity remain open under KI-76 and KI-77.

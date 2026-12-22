@@ -6,7 +6,6 @@ import com.marketdata.rustsidecar.protocol.SidecarMessage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
@@ -20,8 +19,24 @@ public final class NativeSpool implements AutoCloseable {
     private static final int HEADER = 4 + 64;
     private final ObjectMapper json = new ObjectMapper();
     private final NativeSettings settings;
-    private final FileChannel channel;
-    private final FileLock lock;
+    private final NativeDirectoryLease lease;
+    private final CoverageEpoch coverage;
+    private final Path directory;
+    private volatile long lastReceiptNanos;
+    long lastReceiptNanos(){return lastReceiptNanos;}
+    private final LongAdder verifiedReceipts=new LongAdder();
+    private final LongAdder retiredFrames=new LongAdder();
+    private final LongAdder retiredFiles=new LongAdder();
+    private final Set<String> awaitingRetirement=new HashSet<>();
+    private volatile int unresolved;
+    private volatile boolean retirementFault;
+    public long verifiedReceipts(){return verifiedReceipts.sum();}
+    public long retiredFrames(){return retiredFrames.sum();}
+    public long retiredFiles(){return retiredFiles.sum();}
+    public int unresolvedRetirement(){return unresolved;}
+    public boolean retirementFault(){return retirementFault;}
+    public boolean holdsLease(){return lease.valid();}
+
     private final NavigableMap<String,Long> files = new TreeMap<>();
     // Local custody age only. Never use these times as provider or availability clocks.
     private final Map<String,Long> creation = new HashMap<>();
@@ -45,11 +60,24 @@ public final class NativeSpool implements AutoCloseable {
     private final LongAdder selectionNanos=new LongAdder();
     private final LongAdder validationNanos=new LongAdder();
     private final LongAdder retirementNanos=new LongAdder();
+    private final LongAdder prefixNanos=new LongAdder();
+    private final LongAdder readNanos=new LongAdder();
+    private final LongAdder hashNanos=new LongAdder();
+    private final LongAdder serializeNanos=new LongAdder();
+    private final LongAdder forceNanos=new LongAdder();
+    private final LongAdder renameNanos=new LongAdder();
+    private final LongAdder retirementWait=new LongAdder();
     private final LongAdder reads=new LongAdder();
 
     public long selectionNanos() { return selectionNanos.sum(); }
     public long validationNanos() { return validationNanos.sum(); }
     public long retirementNanos() { return retirementNanos.sum(); }
+    /** Cumulative monotonic nanoseconds. The component intervals may overlap. */
+    public String profile() {
+        return prefixNanos.sum()+" "+readNanos.sum()+" "+hashNanos.sum()+" "+serializeNanos.sum()+" "
+                +forceNanos.sum()+" "+renameNanos.sum()+" "+retirementWait.sum()+" "
+                +(writer==null ? "0 0" : writer.profile());
+    }
     public long reads() { return reads.sum(); }
 
     private final LongAdder flushes=new LongAdder();
@@ -65,11 +93,10 @@ public final class NativeSpool implements AutoCloseable {
 
     public NativeSpool(NativeSettings settings) throws IOException {
         this.settings = settings;
-        Path dir = Files.createDirectories(settings.directory());
-        channel = FileChannel.open(dir.resolve("native.lock"), CREATE, WRITE);
+        directory=Files.createDirectories(settings.directory()).toRealPath();
+        Path dir=directory;
+        lease=new NativeDirectoryLease(dir);
         try {
-            lock = channel.tryLock();
-            if (lock == null) throw new IOException("Native spool already owned");
             try (var entries = Files.newDirectoryStream(dir, "capture-*")) {
                 for (Path p: entries) {
                     if (!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))
@@ -119,28 +146,13 @@ public final class NativeSpool implements AutoCloseable {
             }
             withheld=unavailable.size();
             refresh();
-            // Force one uncertainty boundary per owner, before the first submission.
-            // A surviving marker covers an unknown number of pre-rename events.
-            Path marker=dir.resolve("coverage.open");
-            if (Files.notExists(marker,LinkOption.NOFOLLOW_LINKS)) {
-                byte[] record=("v1 "+Instant.now()+" "+settings.master()+" "+settings.authority()+" "
-                        +com.marketdata.observation.Delivery.generationInProcess()+"\n")
-                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-                try (var out=FileChannel.open(marker,CREATE_NEW,WRITE)) {
-                    var buffer=ByteBuffer.wrap(record);
-                    while (buffer.hasRemaining()) out.write(buffer);
-                    out.force(true);
-                }
-            } else {
-                if (!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS))
-                    throw new IOException("Invalid native coverage marker");
-                gap=true;
-            }
-        } catch (IOException | RuntimeException failure) {
-            channel.close();
+            coverage=new CoverageEpoch(dir,settings,lease);
+            gap |= coverage.inherited();
+            writer=settings.flush().records()==1?null:new NativeGroupWriter(this,settings.flush());
+        } catch (IOException | RuntimeException | Error failure) {
+            try { lease.close(); } catch (IOException releaseFailure) { failure.addSuppressed(releaseFailure); }
             throw failure;
         }
-        writer=settings.flush().records()==1?null:new NativeGroupWriter(this,settings.flush());
     }
 
     private void claim(String member,String owner) throws IOException {
@@ -205,7 +217,7 @@ public final class NativeSpool implements AutoCloseable {
     }
 
     synchronized boolean[] seal(List<Frame> input) throws IOException {
-        if (closed || (stopping && (writer==null || !writer.isWriter())) || input.isEmpty() || input.size()>settings.flush().records())
+        if (!lease.valid() || closed || (stopping && (writer==null || !writer.isWriter())) || input.isEmpty() || input.size()>settings.flush().records())
             throw new IOException("Invalid group or closed writer");
         var result=new boolean[input.size()];
         var unique=new TreeMap<String,Frame>();
@@ -237,24 +249,30 @@ public final class NativeSpool implements AutoCloseable {
         // A legacy segment may still own the filename of an isolated invalid leader.
         // ATOMIC_MOVE alone is allowed to replace an existing target on some filesystems.
         if (files.containsKey(key)) throw new IOException("Capture filename still in custody");
+        long encoded=System.nanoTime();
         byte[] body=json.writeValueAsBytes(single?first:new Segment(1,members));
+        serializeNanos.add(System.nanoTime()-encoded);
         int length=Math.addExact(body.length,HEADER);
         if (owners.size()+poisoned>settings.maxPending()-members.size()
                 || length>(single?settings.maxFileBytes():segmentLimit())
                 || bytes>settings.maxBytes()-length
-                || Files.getFileStore(settings.directory()).getUsableSpace()-length<settings.reserveBytes())
+                || Files.getFileStore(directory).getUsableSpace()-length<settings.reserveBytes())
             throw new IOException("Native capacity exhausted");
         long start=System.nanoTime();
         // Never reuse a torn writer's temporary path.
-        var tmp=settings.directory().resolve(key+"."+UUID.randomUUID()+".writing");
+        var tmp=directory.resolve(key+"."+UUID.randomUUID()+".writing");
         var buffer=ByteBuffer.allocate(length).putInt(body.length)
                 .put(digest(body).getBytes(java.nio.charset.StandardCharsets.US_ASCII)).put(body).flip();
         try {
             try (var stream=FileChannel.open(tmp,CREATE_NEW,WRITE)) {
                 while (buffer.hasRemaining()) stream.write(buffer);
+                long forcing=System.nanoTime();
                 stream.force(true);
+                forceNanos.add(System.nanoTime()-forcing);
             }
-            Files.move(tmp,settings.directory().resolve(key),StandardCopyOption.ATOMIC_MOVE);
+            long moving=System.nanoTime();
+            Files.move(tmp,directory.resolve(key),StandardCopyOption.ATOMIC_MOVE);
+            renameNanos.add(System.nanoTime()-moving);
         } catch (IOException failure) {
             // Do not reuse an uncertain admission or bypass quota accounting.
             gap=true;
@@ -286,19 +304,33 @@ public final class NativeSpool implements AutoCloseable {
     }
 
     private Page read(String key) throws IOException {
-        var path=settings.directory().resolve(key);
+        var path=directory.resolve(key);
         boolean group=key.endsWith(".group.ready");
-        long length=Files.size(path);
-        if (length>(group?GROUP_LIMIT:SINGLE_LIMIT))
-            throw new IOException("Unsupported native file size");
-        if (length<HEADER) throw new Corrupt("Bad capture length");
-        byte[] record;
-        try (var input=Files.newInputStream(path)) { record=input.readNBytes((int)length); }
-        if (record.length!=length) throw new IOException("Incomplete native read");
-        if (ByteBuffer.wrap(record).getInt()!=length-HEADER) throw new Corrupt("Torn native capture");
-        byte[] body=Arrays.copyOfRange(record,HEADER,record.length);
+        long io=System.nanoTime();
+        // Size and read the same opened file. Never satisfy replay from an
+        // admission cache. Every selected record still passes the full digest.
+        var header=ByteBuffer.allocate(HEADER);
+        byte[] body;
+        try (var input=FileChannel.open(path,READ,LinkOption.NOFOLLOW_LINKS)) {
+            long length=input.size();
+            if (length>(group?GROUP_LIMIT:SINGLE_LIMIT))
+                throw new IOException("Unsupported native file size");
+            if (length<HEADER) throw new Corrupt("Bad capture length");
+            body=new byte[(int)length-HEADER];
+            var buffers=new ByteBuffer[]{header,ByteBuffer.wrap(body)};
+            for (long left=length;left>0;) {
+                long n=input.read(buffers);
+                if (n<=0) throw new IOException("Incomplete native read");
+                left-=n;
+            }
+            if (input.size()!=length) throw new IOException("Native file changed while reading");
+        }
+        readNanos.add(System.nanoTime()-io);
+        if (header.getInt(0)!=body.length) throw new Corrupt("Torn native capture");
+        long hashing=System.nanoTime();
         String hash=digest(body);
-        if (!hash.equals(new String(record,4,64,java.nio.charset.StandardCharsets.US_ASCII)))
+        hashNanos.add(System.nanoTime()-hashing);
+        if (!hash.equals(new String(header.array(),4,64,java.nio.charset.StandardCharsets.US_ASCII)))
             throw new Corrupt("Capture checksum mismatch");
         try {
             if (!group) {
@@ -342,7 +374,7 @@ public final class NativeSpool implements AutoCloseable {
         if (closed) throw new IOException("Native owner closed");
         // A recovered file can predate an existing diagnostic or have a reused
         // cursor name. Retain both under the directory lock and the original quota.
-        var dir=settings.directory();
+        var dir=directory;
         var destination=dir.resolve(key+".bad");
         if (!Files.notExists(destination,LinkOption.NOFOLLOW_LINKS))
             destination=dir.resolve(key+"."+UUID.randomUUID()+".bad");
@@ -353,6 +385,9 @@ public final class NativeSpool implements AutoCloseable {
         files.remove(key);
         creation.remove(key);
         owners.values().removeIf(key::equals);
+        awaitingRetirement.removeIf(k->!owners.containsKey(k));
+        unresolved=awaitingRetirement.size();
+        retirementFault=unresolved!=0;
         poisoned++;
         refresh();
     }
@@ -376,7 +411,7 @@ public final class NativeSpool implements AutoCloseable {
     // Segment membership (including a concurrent writer's flush order) has no ordering authority.
     private synchronized Map<String,Integer> prefix() throws IOException {
         Map<String,Integer> take=new LinkedHashMap<>();
-        if (closed || stopping || owners.isEmpty()) return take;
+        if (!lease.valid() || closed || stopping || owners.isEmpty()) return take;
         int limit=settings.flush().records()==1 ? 1 : Math.min(64,settings.batch());
         long budget=0;
         for (var entry:owners.entrySet()) {
@@ -400,13 +435,13 @@ public final class NativeSpool implements AutoCloseable {
     }
 
     private void retire(String key,Page page,int count) throws IOException {
-        var path=settings.directory().resolve(key);
+        var path=directory.resolve(key);
         var group=page.pending();
         if (count<group.size()) {
             // The file itself is immutable. A crash leaves either the old (retry)
             // or new (confirmed prefix) name. Retain the original byte charge and age.
             String next=page.cursor(page.skipped()+count);
-            var dest=settings.directory().resolve(next);
+            var dest=directory.resolve(next);
             if (Files.exists(dest)) throw new IOException("Overlapping replay cursor");
             Files.move(path,dest,StandardCopyOption.ATOMIC_MOVE);
             files.put(next,files.remove(key));
@@ -429,6 +464,7 @@ public final class NativeSpool implements AutoCloseable {
             long started=System.nanoTime();
             var selected=prefix();
             if (selected.isEmpty()) return 0;
+            prefixNanos.add(System.nanoTime()-started);
             var pages=new HashMap<String,Page>();
             var frames=new ArrayList<Frame>();
             for (var entry:selected.entrySet()) {
@@ -474,22 +510,46 @@ public final class NativeSpool implements AutoCloseable {
             }
             started=System.nanoTime();
             if (replies.size()!=frames.size()) throw new IOException("Incomplete group response");
-            int packets=0;
+            var packets=new HashMap<String,Integer>();
             for (int i=0;i<frames.size();i++) {
                 var reply=replies.get(i);
                 check(frames.get(i),reply,settings);
-                packets+=reply.results().size();
+                int count=reply.results().size();
+                if (count>0) lastReceiptNanos=System.nanoTime();
+                verifiedReceipts.add(count);
+                packets.merge(name(frames.get(i).capture()),count,Integer::sum);
             }
             validationNanos.add(System.nanoTime()-started);
             started=System.nanoTime();
             synchronized(this) {
-                if (closed) return 0;
-                for (var entry:selected.entrySet())
-                    retire(entry.getKey(),pages.get(entry.getKey()),entry.getValue());
-                refresh();
-                acknowledged.add(packets);
+                retirementWait.add(System.nanoTime()-started);
+                if (closed || !lease.valid()) throw new IOException("Native ownership unavailable");
+                try {
+                    for (var entry:selected.entrySet()) {
+                        Page page=pages.get(entry.getKey());
+                        var retiring=page.pending().subList(0,entry.getValue());
+                        retire(entry.getKey(),page,entry.getValue());
+                        // Count only successfully retired coordinates. Repeated
+                        // physical receipts are tracked separately, including retries.
+                        for(Frame f:retiring) {
+                            var id=name(f.capture());
+                            acknowledged.add(packets.remove(id));
+                            awaitingRetirement.remove(id);
+                        }
+                        retiredFrames.add(retiring.size());
+                        if(retiring.size()==page.pending().size()) retiredFiles.increment();
+                    }
+                } catch(IOException | RuntimeException failure) {
+                    awaitingRetirement.addAll(packets.keySet());
+                    throw failure;
+                } finally {
+                    awaitingRetirement.removeIf(k->!owners.containsKey(k));
+                    unresolved=awaitingRetirement.size();
+                    retirementFault=unresolved!=0;
+                    refresh();
+                    retirementNanos.add(System.nanoTime()-started);
+                }
             }
-            retirementNanos.add(System.nanoTime()-started);
             return frames.size();
         }
     }
@@ -537,7 +597,7 @@ public final class NativeSpool implements AutoCloseable {
     public boolean coverageGap() { return gap; }
     void uncertain() { gap=true; }
     public boolean writerAvailable() {
-        return !stopping && !closed && (writer==null || writer.available());
+        return lease.valid() && !stopping && !closed && (writer==null || writer.available());
     }
     public long attempts() { return attempts.sum(); }
     public long acknowledgements() { return acknowledged.sum(); }
@@ -559,10 +619,12 @@ public final class NativeSpool implements AutoCloseable {
                 synchronized (this) {
                     closed=true;
                     try {
-                        if (!gap) Files.delete(settings.directory().resolve("coverage.open"));
+                        if (!gap) {
+                            gap=true;
+                            if (coverage.finish()) gap=false;
+                        }
                     } finally {
-                        try { if(lock.isValid()) lock.release(); }
-                        finally { channel.close(); }
+                        lease.close();
                     }
                 }
             }

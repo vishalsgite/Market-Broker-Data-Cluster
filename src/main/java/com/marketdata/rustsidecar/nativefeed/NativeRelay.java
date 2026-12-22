@@ -25,6 +25,8 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     private final AtomicInteger unconfirmed = new AtomicInteger();
     private volatile boolean closed;
     private volatile long lastAck;
+    private volatile long lastProgress=System.nanoTime();
+    private volatile long lastConfirmation=System.nanoTime();
     private final Object completions=new Object();
     private volatile boolean refused;
     private volatile boolean stalled;
@@ -52,6 +54,12 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.gauge("native.shadow.writer.available",spool,s->s.writerAvailable()?1:0);
         metrics.gauge("native.shadow.coverage.uncertain",spool,s->s.coverageGap()?1:0);
         metrics.gauge("native.shadow.withheld.files",spool,NativeSpool::unavailableFiles);
+        metrics.gauge("native.shadow.owner.local",spool,s->s.holdsLease()?1:0);
+        metrics.gauge("native.shadow.receipts.verified",spool,NativeSpool::verifiedReceipts);
+        metrics.gauge("native.shadow.retired.frames",spool,NativeSpool::retiredFrames);
+        metrics.gauge("native.shadow.retired.files",spool,NativeSpool::retiredFiles);
+        metrics.gauge("native.shadow.retired.packets",spool,NativeSpool::acknowledgements);
+        metrics.gauge("native.shadow.retirement.unresolved",spool,NativeSpool::unresolvedRetirement);
         worker = Thread.ofPlatform().daemon().name("native-shadow-replay").start(this::recover);
     }
 
@@ -62,7 +70,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     public CompletionStage<Boolean> deferDhan(byte[] bytes,String connection) {
         long started=System.nanoTime();
         metrics.counter("native.shadow.frames").increment();
-        unconfirmed.incrementAndGet();
+        if (unconfirmed.incrementAndGet()==1) lastConfirmation=System.nanoTime();
         try {
             if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             var frame=NativeWire.Frame.of(settings,"dhan",connection,bytes,Delivery.accept(),Instant.now(),started);
@@ -89,6 +97,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     }
 
     private void confirm(boolean added,long started) {
+        lastConfirmation=System.nanoTime();
         if (added) java.util.concurrent.locks.LockSupport.unpark(worker);
         metrics.timer("native.shadow.admission").record(System.nanoTime()-started,java.util.concurrent.TimeUnit.NANOSECONDS);
         metrics.counter("native.shadow.spool","result",added?"admitted":"duplicate").increment();
@@ -97,7 +106,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     public boolean admit(byte[] bytes, String connection, String provider, Delivery.Capture id,
                          Instant receipt, long monotonic) {
         metrics.counter("native.shadow.frames").increment();
-        unconfirmed.incrementAndGet();
+        if (unconfirmed.incrementAndGet()==1) lastConfirmation=System.nanoTime();
         try {
             if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             long started=System.nanoTime();
@@ -117,6 +126,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         long delay = settings.retryMillis();
         while (!closed) {
             try {
+                if (spool.pending()==0) lastProgress=System.nanoTime();
                 if (spool.pending() == 0 || !ownership.acceptsLiveWork()) {
                     java.util.concurrent.locks.LockSupport.parkNanos(settings.retryMillis()*1_000_000L);
                     if (Thread.interrupted()) throw new InterruptedException();
@@ -145,6 +155,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
                     });
                     if (count==0) break;
                     i+=count;
+                    lastProgress=System.nanoTime();
                     lastAck=System.currentTimeMillis();
                     stalled=false;
                     delay=settings.retryMillis();
@@ -184,12 +195,23 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         long since=ack==0?-1:Math.max(0,System.currentTimeMillis()-ack);
         boolean recent=since>=0 && since<=(long)settings.ackMillis()+settings.maxRetryMillis();
         boolean caughtUp=memory==0 && spool.pending()==0 && !inFlight;
-        // Conservative settlement signal, never an acquisition interlock. Idle
-        // availability is distinct from proof of an acknowledged publication.
-        boolean ready = synced && owner && worker.isAlive() && writer && caughtUp
-                && !closed && !refused && !stalled && !spool.coverageGap()
-                && spool.quarantineCount()==0 && spool.unavailableFiles()==0;
+        long now=System.nanoTime();
+        long budget=java.util.concurrent.TimeUnit.MILLISECONDS.toNanos((long)settings.ackMillis()+settings.maxRetryMillis());
+        long receipt=spool.lastReceiptNanos();
+        boolean brokerObserved=receipt!=0 && now-receipt<=budget;
+        boolean memoryStall=memory>0 && now-lastConfirmation>budget;
+        boolean replayStall=stalled || (spool.pending()>0 && now-lastProgress>budget);
+        boolean ready = synced && owner && worker.isAlive() && writer && spool.holdsLease()
+                && !closed && !refused && !memoryStall && !replayStall && !spool.retirementFault()
+                && !spool.coverageGap() && spool.quarantineCount()==0 && spool.unavailableFiles()==0;
         return (ready ? Health.up() : Health.down()).withDetail("pending", spool.pending())
+                .withDetail("localOwner",spool.holdsLease()).withDetail("workerAlive",worker.isAlive())
+                .withDetail("configuration","VALIDATED").withDetail("storage",writer?"WRITER_AVAILABLE":"UNAVAILABLE")
+                .withDetail("memoryStalled",memoryStall).withDetail("replayStalled",replayStall)
+                .withDetail("broker",brokerObserved && !replayStall?"RECENT_RECEIPT":"UNKNOWN")
+                .withDetail("unresolvedRetirement",spool.unresolvedRetirement())
+                .withDetail("marketFreshness","UNKNOWN").withDetail("economicEligibility","SHADOW_ONLY")
+                .withDetail("providerAvailability","UNKNOWN")
                 .withDetail("oldestMs",oldest).withDetail("writerAvailable",writer)
                 .withDetail("unconfirmed",memory).withDetail("owner",owner).withDetail("synchronized",synced)
                 .withDetail("lastReconciliationAgeMs",since).withDetail("reconciled",caughtUp)

@@ -58,17 +58,20 @@ public class NativeConfiguration {
         var props = new ContainerProperties(settings.topic());
         props.setAckMode(ContainerProperties.AckMode.BATCH);
         props.setSyncCommits(true);
+        metrics.gauge("native.shadow.sql.last.commit.ms",inbox,NativeInbox::lastCommitMillis);
         props.setMessageListener((BatchMessageListener<String,String>) records -> {
             if (records.isEmpty()) return;
             var record=records.getFirst();
             try {
                 long start=System.nanoTime();
                 var results=inbox.acceptBatch(records);
+                inbox.committed();
                 metrics.timer("native.shadow.sql.commit").record(System.nanoTime()-start,
                         java.util.concurrent.TimeUnit.NANOSECONDS);
                 for (var result:results)
                     metrics.counter("native.shadow.sql", "result", result.name()).increment();
             } catch (RuntimeException failure) {
+                inbox.failed();
                 metrics.counter("native.shadow.sql", "result", "failed").increment();
                 throw new IllegalStateException("Native reconciliation failed at partition "
                         + record.partition() + " offset " + record.offset());
@@ -76,14 +79,38 @@ public class NativeConfiguration {
         });
         var listener = new KafkaMessageListenerContainer<>(consumer, props);
         listener.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+        metrics.gauge("native.shadow.consumer.lag.max",listener,NativeConfiguration::consumerLag);
         return listener;
+    }
+
+    // A fetch-position sample is separate from committed offsets and SQL visibility.
+    static double consumerLag(KafkaMessageListenerContainer<String,String> listener) {
+        if (!listener.isRunning()) return Double.NaN;
+        try {
+            return listener.metrics().values().stream().flatMap(metrics->metrics.values().stream())
+                    .filter(m->"records-lag-max".equals(m.metricName().name()))
+                    .map(org.apache.kafka.common.Metric::metricValue).filter(Number.class::isInstance)
+                    .mapToDouble(v->((Number)v).doubleValue()).filter(v->Double.isFinite(v) && v>=0)
+                    .max().orElse(Double.NaN);
+        } catch(RuntimeException unavailable) { return Double.NaN; }
     }
 
     @Bean org.springframework.boot.actuate.health.HealthIndicator nativeConsumerHealth(
             @org.springframework.beans.factory.annotation.Qualifier("nativeListener")
-            KafkaMessageListenerContainer<String,String> listener) {
-        return () -> (listener.isRunning() && listener.getAssignedPartitions() != null
-                && !listener.getAssignedPartitions().isEmpty() ? org.springframework.boot.actuate.health.Health.up()
-                : org.springframework.boot.actuate.health.Health.down()).build();
+            KafkaMessageListenerContainer<String,String> listener, NativeInbox inbox) {
+        return () -> {
+            var partitions=listener.getAssignedPartitions();
+            boolean assigned=listener.isRunning() && partitions!=null && !partitions.isEmpty();
+            double lag=assigned?consumerLag(listener):Double.NaN;
+            long commit=inbox.lastCommitMillis();
+            boolean failed=inbox.sqlFailure();
+            var health=assigned && !failed ? org.springframework.boot.actuate.health.Health.up()
+                    : org.springframework.boot.actuate.health.Health.down();
+            return health.withDetail("assigned",assigned)
+                    .withDetail("fetchLagMax",Double.isFinite(lag)?lag:"UNKNOWN")
+                    .withDetail("sql",failed?"FAILED":commit==0?"UNKNOWN":"LAST_COMMIT_OK")
+                    .withDetail("lastSqlCommitEpochMillis",commit==0?"UNKNOWN":commit)
+                    .withDetail("offsetReconciliation","UNKNOWN").withDetail("marketFreshness","UNKNOWN").build();
+        };
     }
 }

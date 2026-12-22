@@ -134,3 +134,7 @@ The new optional `marketdata.native-shadow.flush.defer-socket` defaults to false
 ## DHAN-02C-R4
 
 No activation or default change. The shadow settings for maximum frame size, file size and flush count govern new captures. Restore pending storage against [format and quota limits](../verification/VYT-E2E-DHAN-02C-R4/05-CONFIGURATION-CHANGE-RECOVERY.md). An unresolved coverage.open marker needs [offline reconciliation](../verification/VYT-E2E-DHAN-02C-R4/08-COVERAGE-GAP-ACCOUNTING.md). A relay reporting unsettled work can still be actively draining. Check consumer assignment and SQL progress independently before any restart decision.
+
+## DHAN-02C-R4.1
+
+R4.1 adds no activation setting. Use a private local spool per owner and keep all tools away from its lock file while running. An existing empty legacy lock, missing witness or damaged marker requires [offline reconciliation](../verification/VYT-E2E-DHAN-02C-R4.1/06-COVERAGE-MARKER-INTEGRITY.md). Preserve the complete directory. Local UP can include work in progress. Check [consumer assignment, SQL commit and coverage separately](../verification/VYT-E2E-DHAN-02C-R4.1/16-HEALTH-AND-FRESHNESS-CONTRACT.md) before relying on any output.
