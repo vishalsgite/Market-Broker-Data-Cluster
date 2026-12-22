@@ -1,0 +1,13 @@
+Revision,Runtime,Scenario,Rounds,Initial exclusions,Local denials,Subsequent exclusions,Overlaps,Reopens,Verdict
+R4,Windows 11 21.0.9,write,3,3,30,3,0,3,VERIFIED
+R4,Windows 11 21.0.9,memory,3,3,30,3,0,3,VERIFIED
+R4,Windows 11 21.0.9,delay,3,3,30,3,0,3,VERIFIED
+R4,Linux 21.0.13.1,write,3,3,30,0,3,3,FAILED
+R4,Linux 21.0.13.1,memory,3,3,30,0,3,3,FAILED
+R4,Linux 21.0.13.1,delay,3,3,30,0,3,3,FAILED
+R4.1,Windows 11 21.0.9,write,3,3,30,3,0,3,VERIFIED
+R4.1,Windows 11 21.0.9,memory,3,3,30,3,0,3,VERIFIED
+R4.1,Windows 11 21.0.9,delay,3,3,30,3,0,3,VERIFIED
+R4.1,Linux 21.0.13.1,write,3,3,30,3,0,3,VERIFIED
+R4.1,Linux 21.0.13.1,memory,3,3,30,3,0,3,VERIFIED
+R4.1,Linux 21.0.13.1,delay,3,3,30,3,0,3,VERIFIED

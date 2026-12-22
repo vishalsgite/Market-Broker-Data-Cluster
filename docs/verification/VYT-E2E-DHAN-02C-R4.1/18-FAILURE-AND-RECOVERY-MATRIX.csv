@@ -1,0 +1,24 @@
+Scenario,Probe,R4.1 observations,Interpretation
+A Before deferred submit,Boundaries,STOP A 0 0 true,No offer confirmed
+B Two submitted under held seal monitor,Boundaries,MEMORY submitted=2 completed=0 pending=0 / STOP B 0 0 true,Both futures incomplete
+C After dequeue before seal,Boundaries,STOP C 0 0 true,Group at writer
+D Before first write and partial write adapter,Boundaries and PartialWrite,STOP D 0 1 true / TORN partialBytes=511 confirmed=0 recovered=0 diagnostic=1 neighbour=1 gap=true,Partial real bytes retained
+E Before force after write,Boundaries,STOP E 0 1 true,No automatic promotion
+F After force before move,Boundaries,STOP F 0 1 true,No rename
+G After move before indexing,Boundaries,STOP G 2 0 true,Ready rebuilt
+H After indexing before completion,Boundaries,STOP H 2 0 true,Original identities
+I Entering sender,Boundaries,STOP I 2 0 true,Separate CrashProbe exercises real native termination
+J After broker append before custody receives reply,RecoveryProof,CUT J pending=2 physical=2 uncertain=true,Service received acknowledgement. No wire loss claim
+K After receipt validation before retirement,RecoveryProof,CUT K pending=2 physical=4 uncertain=true,Same two identities
+L After SQL commit before offset advance,RecoveryProof,CUT L typed=1 offset=0 physical=6,Final 2 unique and offset 6
+Kafka unreachable and disk reserve,Combined,2 retained 1 refused 0 acknowledged,VERIFIED Refusal with original pending
+Kafka unreachable and queue pressure,Combined,9 new 5 refused 4 deferred plus 2 previous pending,VERIFIED Explicit refusal and uncertain coverage
+SQL unavailable while publication continues,Combined,106 physical 0 offset then 106 offset and evidence 102 typed 4 unmapped,VERIFIED Listener stopped with unchanged offsets
+SQL lock and sidecar reconnect,ProducerLoss,2 physical 0 blocked offset then 2 typed 2 offset,VERIFIED No offset until release
+Sidecar terminated between write and force,ProducerLoss,1 ready after reopen,VERIFIED Original custody discoverable
+Temporary read failure and consumer failure,Combined sequential windows,No corruption on read error then failed SQL poll and offset 0,PARTIALLY VERIFIED Held file restored and consumer retried
+Storage reserve with backlog,RecoveryReviewTest.brokerFailureThenDiskReserveAndShutdownLeaveOriginalFile,Pending replay under original limits,VERIFIED Refused new offer and preserved original
+Unknown original authority,RecoveryReviewTest.authorityIsIndependentOfOperationalLimits,Alternate authority can progress after blocked attempt,VERIFIED Retain and skip unavailable files
+Shutdown during broker outage,Combined and RecoveryReviewTest.delayedReplayRetainsDirectoryOwnershipUntilCompletion,Spring context shutdown and explicit unresolved timeout in earlier run,PARTIALLY VERIFIED Fence and retain owner until release
+Disk failure,StorageFault and PartialWrite,No positive local acknowledgement,VERIFIED Controlled write fault and partial record
+Physical device loss or multiple owners across hosts,R5 dependency,Local locks only,UNVERIFIED No recovery proof

@@ -1,0 +1,16 @@
+run,thread,event,events,thresholdDurationMs
+a1,replay,ExecutionSample,28,0
+a1,replay,JavaMonitorEnter,3,31.5
+a1,replay,NativeMethodSample,26,0
+a1,replay,ThreadPark,523,8620.7
+a1,sql,ExecutionSample,28,0
+a1,writer,ExecutionSample,29,0
+a1,writer,NativeMethodSample,8,0
+a1,writer,ThreadPark,823,18990.0
+b1,replay,ExecutionSample,40,0
+b1,replay,NativeMethodSample,19,0
+b1,replay,ThreadPark,353,4916.7
+b1,sql,ExecutionSample,27,0
+b1,writer,ExecutionSample,35,0
+b1,writer,NativeMethodSample,5,0
+b1,writer,ThreadPark,965,20211.0

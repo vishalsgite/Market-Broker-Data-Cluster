@@ -1,0 +1,13 @@
+# Coverage and recovery
+
+CoverageEpoch records a bounded ASCII v2 interval with a unique execution ID, UTC start, process generation, master, mapping and roster authority digest. The digest scopes possible loss to the configured roster. A specific connection or number of missing messages may be unknowable. Session and connection evidence on durable frames remains original. An execution may span several socket attempts.
+
+The dedicated locked channel first forces an open witness. A new coverage.open is then forced before acquisition. A previous marker, incomplete cleanup, malformed or missing paired evidence, or empty pre-upgrade lock opens in uncertain mode. No previous interval is adopted. One earlier unknown interval extends conservatively through all later owners until reconciliation, including consecutive crashes. Unknown starts are unbounded into the past. Wall clock rollback detected at close prevents a clean finish. UTC bounds are advisory under untrusted clocks.
+
+Only the originating execution with no recorded uncertainty may close its interval. It checks the owner witness, marker metadata and exact bytes, claims the marker by atomic move to coverage.closing, checks again, then removes its own claim and forces the clean witness. A competing public marker survives. A crash between removal and clean force leaves uncertainty. Damage detected at close or next open remains visible on restart. A trusted empty new root starts a new epoch only. Removal of the entire root or both witnesses cannot be detected locally. No process-crash result establishes device power-loss behavior.
+
+## Operator procedure
+
+Fence acquisition and stop every owner. Preserve the complete directory offline with immutable hashes, including both coverage paths, temporary files, native.lock, ready files and diagnostics. Reconcile by original delivery, binding, offsets and authoritative retained history. Record the earliest trustworthy start through the last verified cutoff, known refused offers, accepted durable work, terminal results, unknown counts and any irrecoverable interval separately. A queue offer has no durability promise. Never replace missing observations from candles.
+
+Keep an independent audited gap ledger. Recover pending work under its original authority and verify SQL identities. Once custody is empty and the incident has an explicit disposition, archive the entire retired directory and provision a distinct empty private directory for a new epoch. Never clear an old witness in place. Carry any incomplete history forward as ineligible. There is no automatic cross-directory archive or completeness assertion.

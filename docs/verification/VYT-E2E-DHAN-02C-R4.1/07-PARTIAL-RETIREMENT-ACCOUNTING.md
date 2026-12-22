@@ -1,0 +1,9 @@
+# Accounting at the filesystem boundary
+
+NativeSpool serializes replay. An attempt counts each selected frame sent to the callback. The relay publication counter reports sidecar outcome strings. Verified receipts count packet outcomes after validation of that frame and may include physical retries. Actual broker appends and unique business applications require independent Kafka and SQL reconciliation.
+
+The acknowledgements counter counts checked packets whose frame prefix was actually retired. A retired frame is one successfully advanced coordinate, including zero-packet controls. Retired files count completed storage units including terminal diagnostic moves for damaged groups. A cursor keeps the full byte and age charge until its last member retires. A complete removal releases bytes. Quarantine retains bytes.
+
+After validating the group, each successful delete, cursor move or terminal diagnostic transition immediately advances its own packet and frame accounting. A finally block recomputes pending and oldest on partial failure. Verified coordinates still awaiting mutation are a bounded subset of the pending index. Subsequent success clears them. Process counters and the subset reset on restart. All surviving files replay conservatively because an earlier append may have happened. A new submission of an already retired identity can produce another physical retirement. Only SQL reconciles logical identity.
+
+OwnershipReviewTest.retirementFailure removes the first, middle and final file from under an otherwise valid sender, restores it and compares actual surviving files and bytes. LeaseRecoveryTest exercises cursor failure with a noncontiguous group, interrupted read, diagnostic move failure, and restart between partial retirement and retry. See 05 for the two-file before and after. The R4 recovery proof independently tests Kafka redelivery through committed database projections.

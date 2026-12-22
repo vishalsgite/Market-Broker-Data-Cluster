@@ -1,0 +1,12 @@
+# Same-host ownership
+
+NativeConfiguration creates NativeSpool for an enabled shadow context. Different contexts, overlapping restarts and integration harnesses can construct independent instances. The replay thread can outlive the close timeout. This makes constructor exclusion a production requirement even if ordinary deployments create one context.
+
+[Java 21 FileLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileLock.html) documents the platform-dependent effect of closing another channel on locks held by the same VM. In R4 the competing channel was closed on the overlapping-lock exception. The original FileLock could still report valid while a different process acquired the directory.
+
+1. Resolve the created directory to its real path. Use the filesystem directory key where available and otherwise the canonical path. NativeDirectoryLease atomically registers a read-only StandardMBean under a digest in the shared platform server. Duplicate registration fails before any contender opens the lock file. This also covers separate application class loaders sharing that server.
+2. Open or create one dedicated non-symlink local native.lock channel. Reject multiply linked Unix lock entries. Require an exclusive OS tryLock before scanning storage or reading the witness. Acquisition linearizes at that lock. Roll back the acquiring registration after closing any opened channel on failure. The rejected overlapping constructor never owns a registration.
+3. Only the successful owner starts the writer. Shutdown fences new work, waits for the writer and takes the replay and storage monitors before finalization. A timeout returns an unresolved close. The original registration remains until the dedicated channel closes. A synchronized single-use release checks the original token before unregistering. Late repeated close calls observe the original future.
+4. A failed close can require process exit. Preserve the directory and check pending work and coverage before restarting. Never unlock by deleting native.lock or removing a JMX registration.
+
+Requires cooperating upgraded processes, a shared trusted platform registry in each JVM, stable canonical local directories and lock semantics, no external modification, renaming, hard-linking, privileged JMX interference or inspection of the lock via another channel. Stop all older processes before upgrade. Private embedded JVMs with different registries, network mounts, multiple hosts, physical power failure and fencing across replicas remain unqualified.

@@ -1,0 +1,18 @@
+Run,Arguments,Extra JVM options
+b0,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,
+a0,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,
+a1,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,JFR profile
+b1,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,JFR profile
+profile1,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,
+profile2,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,
+c0,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,
+c1,48 warm/500/5/1 mixed/1030/12/1 hot/1030/12/1,JFR profile
+primary2,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,
+primary3,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,
+primary4,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,
+long,48 warm/500/5/1 mixed/1030/900/1,
+pressure,48 warm/500/5/1 plain/80/1/1 plain/240/2/1 plain/1030/2/1 plain/1030/2/4 hot/1030/60/1 burst/1030/60/1 mixed/1030/60/4,
+opening,48 burst/1030/10/1,
+concentrated,48 warm/500/5/1 dominant/1030/20/1 shift/1030/20/1,
+syncdb,48 warm/500/5/1 mixed/1030/60/1 hot/1030/60/1,-DsyncDb=true
+repeat,48 warm/500/5/1 mixed/1030/900/1,
