@@ -28,7 +28,19 @@ public final class NativeSpool implements AutoCloseable {
     private final NavigableMap<String,String> owners = new TreeMap<>();
     private final Set<String> unavailable = new HashSet<>();
     private final NativeGroupWriter writer;
-    private long bytes;
+    private static final int FRAME_LIMIT = 1 << 20;
+    private static final int SINGLE_LIMIT = 2 << 20;
+    private static final int GROUP_LIMIT = 8 << 20;
+    private final Set<String> isolated = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile long bytes;
+    private volatile int pendingCount;
+    private volatile int withheld;
+    private volatile long oldest;
+    private volatile boolean gap;
+    private volatile boolean stopping;
+    private final java.util.concurrent.CompletableFuture<Void> released = new java.util.concurrent.CompletableFuture<>();
+    private boolean closeStarted;
+
     private record Segment(int version,List<Frame> frames) {}
     private final LongAdder selectionNanos=new LongAdder();
     private final LongAdder validationNanos=new LongAdder();
@@ -46,8 +58,8 @@ public final class NativeSpool implements AutoCloseable {
     public long flushes() { return flushes.sum(); }
     public long flushNanos() { return flushNanos.sum(); }
     public int queued() { return writer==null?0:writer.queued(); }
-    private int poisoned;
-    private boolean closed;
+    private volatile int poisoned;
+    private volatile boolean closed;
     private final LongAdder attempts = new LongAdder();
     private final LongAdder acknowledged = new LongAdder();
 
@@ -69,7 +81,7 @@ public final class NativeSpool implements AutoCloseable {
                         files.put(name,size);
                         creation.put(name,Files.getLastModifiedTime(p,LinkOption.NOFOLLOW_LINKS).toMillis());
                         if (name.endsWith(".group.ready")) {
-                            if (size > segmentLimit()) throw new IOException("Restore original segment limits");
+                            if (size > GROUP_LIMIT) throw new IOException("Restore original segment limits");
                             List<Frame> frames;
                             try { frames=read(name).pending(); }
                             catch (Corrupt corrupt) {
@@ -78,15 +90,51 @@ public final class NativeSpool implements AutoCloseable {
                                     throw new IOException("Existing quarantine exceeds capacity");
                                 continue;
                             }
-                            if (frames.size()>settings.flush().records())
-                                throw new IOException("Restore original group count");
                             for (Frame frame:frames) claim(name(frame.capture()),name);
                         } else claim(name,name);
                     }
-                    else poisoned++; // Torn writes and quarantines still count against capacity.
+                    else {
+                        poisoned++;
+                        if (name.endsWith(".ready.bad") && !name.endsWith(".group.ready.bad"))
+                            isolated.add(name.substring(0,name.length()-4));
+                        if (name.endsWith(".writing")) {
+                            gap=true;
+                            // Both legacy and nonce-suffixed temporaries reserve
+                            // the known leading coordinate until operator review.
+                            int suffix=name.indexOf('.');
+                            String leader=name.substring(0,suffix)+".ready";
+                            isolated.add(leader);
+                        }
+                    }
                     if (owners.size()+poisoned>settings.maxPending() || bytes>settings.maxBytes())
                         throw new IOException("Existing spool exceeds configured capacity");
                 }
+            }
+            // R3 may have left both a ready file and an earlier diagnostic.
+            // Reconcile after the scan, independently of directory order.
+            for (String member:List.copyOf(isolated)) {
+                String file=owners.get(member);
+                if (member.equals(file)) quarantine(file);
+                else if (file!=null) unavailable.add(file);
+            }
+            withheld=unavailable.size();
+            refresh();
+            // Force one uncertainty boundary per owner, before the first submission.
+            // A surviving marker covers an unknown number of pre-rename events.
+            Path marker=dir.resolve("coverage.open");
+            if (Files.notExists(marker,LinkOption.NOFOLLOW_LINKS)) {
+                byte[] record=("v1 "+Instant.now()+" "+settings.master()+" "+settings.authority()+" "
+                        +com.marketdata.observation.Delivery.generationInProcess()+"\n")
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                try (var out=FileChannel.open(marker,CREATE_NEW,WRITE)) {
+                    var buffer=ByteBuffer.wrap(record);
+                    while (buffer.hasRemaining()) out.write(buffer);
+                    out.force(true);
+                }
+            } else {
+                if (!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS))
+                    throw new IOException("Invalid native coverage marker");
+                gap=true;
             }
         } catch (IOException | RuntimeException failure) {
             channel.close();
@@ -113,7 +161,7 @@ public final class NativeSpool implements AutoCloseable {
     // This is a framing check only. Rust and the independent receipt checker own field interpretation.
     private boolean groupable(Frame frame) {
         var bytes=Base64.getDecoder().decode(frame.payload());
-        if (bytes.length==0 || bytes.length>settings.maxFrameBytes()) return false;
+        if (bytes.length==0 || bytes.length>FRAME_LIMIT) return false;
         boolean dhan="DHAN".equals(frame.capture().provider());
         var data=ByteBuffer.wrap(bytes);
         if (!dhan && data.remaining()<2) return false;
@@ -131,29 +179,45 @@ public final class NativeSpool implements AutoCloseable {
     }
 
     java.util.concurrent.CompletionStage<Boolean> defer(Frame frame) throws IOException {
+        requireAdmission(frame);
         if (writer==null || !settings.flush().deferSocket()) throw new IOException("Deferred admission disabled");
         // Invalid wire input is rare. Preserve its separate durable diagnostic route.
         if (!groupable(frame)) return java.util.concurrent.CompletableFuture.completedFuture(admit(frame));
         return writer.submit(frame);
     }
 
-    public boolean admit(Frame frame) throws IOException {
-        if (frame.payload().length()>4L*((settings.maxFrameBytes()+2)/3))
+    private static void limit(Frame frame,int maximum) throws IOException {
+        String value=frame.payload();
+        if (value.length()>4L*((maximum+2)/3)
+                || (value.length()*3L/4>maximum && Base64.getDecoder().decode(value).length>maximum))
             throw new IOException("Capture over limit");
+    }
+    private void requireAdmission(Frame frame) throws IOException {
+        if (!writerAvailable()) throw new IOException("Native writer unavailable");
+        limit(frame,settings.maxFrameBytes());
+        if (!isolated.isEmpty() && isolated.contains(name(frame.capture())))
+            throw new IOException("Capture identity quarantined");
+    }
+    public boolean admit(Frame frame) throws IOException {
+        requireAdmission(frame);
         if (writer!=null && !groupable(frame)) return seal(List.of(frame))[0];
         return writer==null ? seal(List.of(frame))[0] : writer.admit(frame);
     }
 
     synchronized boolean[] seal(List<Frame> input) throws IOException {
-        if (closed || input.isEmpty() || input.size()>settings.flush().records())
+        if (closed || (stopping && (writer==null || !writer.isWriter())) || input.isEmpty() || input.size()>settings.flush().records())
             throw new IOException("Invalid group or closed writer");
         var result=new boolean[input.size()];
         var unique=new TreeMap<String,Frame>();
         for (int i=0;i<input.size();i++) {
             var frame=input.get(i);
-            if (!settings.authority().equals(frame.capture().authority()))
+            limit(frame,settings.maxFrameBytes());
+            if (!bound(frame))
                 throw new IOException("Capture authority mismatch");
             String member=name(frame.capture());
+            // An isolated identity is never a positive duplicate. Refuse both exact
+            // copies and conflicts. Do not allocate a fresh file on every retry.
+            if (isolated.contains(member)) throw new IOException("Capture identity quarantined");
             String existing=owners.get(member);
             if (existing!=null) {
                 if (!read(existing).pending().contains(frame)) throw new IllegalStateException("Conflicting pending frame");
@@ -181,7 +245,8 @@ public final class NativeSpool implements AutoCloseable {
                 || Files.getFileStore(settings.directory()).getUsableSpace()-length<settings.reserveBytes())
             throw new IOException("Native capacity exhausted");
         long start=System.nanoTime();
-        var tmp=settings.directory().resolve(key+".writing");
+        // Never reuse a torn writer's temporary path.
+        var tmp=settings.directory().resolve(key+"."+UUID.randomUUID()+".writing");
         var buffer=ByteBuffer.allocate(length).putInt(body.length)
                 .put(digest(body).getBytes(java.nio.charset.StandardCharsets.US_ASCII)).put(body).flip();
         try {
@@ -192,6 +257,7 @@ public final class NativeSpool implements AutoCloseable {
             Files.move(tmp,settings.directory().resolve(key),StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException failure) {
             // Do not reuse an uncertain admission or bypass quota accounting.
+            gap=true;
             closed=true;
             throw failure;
         }
@@ -199,6 +265,8 @@ public final class NativeSpool implements AutoCloseable {
         files.put(key,(long)length);
         creation.put(key,System.currentTimeMillis());
         for (String member:unique.keySet()) claim(member,key);
+        pendingCount=owners.size();
+        if (oldest==0) oldest=creation.get(key);
         flushNanos.add(System.nanoTime()-start);
         flushes.increment();
         return result;
@@ -221,8 +289,8 @@ public final class NativeSpool implements AutoCloseable {
         var path=settings.directory().resolve(key);
         boolean group=key.endsWith(".group.ready");
         long length=Files.size(path);
-        if (length>(group?segmentLimit():settings.maxFileBytes()))
-            throw new IOException("Restore original spool limits");
+        if (length>(group?GROUP_LIMIT:SINGLE_LIMIT))
+            throw new IOException("Unsupported native file size");
         if (length<HEADER) throw new Corrupt("Bad capture length");
         byte[] record;
         try (var input=Files.newInputStream(path)) { record=input.readNBytes((int)length); }
@@ -235,6 +303,7 @@ public final class NativeSpool implements AutoCloseable {
         try {
             if (!group) {
                 Frame frame=json.readValue(body,Frame.class);
+                limit(frame,FRAME_LIMIT);
                 if (!name(frame.capture()).equals(key)) throw new Corrupt("Capture identity mismatch");
                 return new Page(key,hash,0,List.of(frame),false);
             }
@@ -242,7 +311,7 @@ public final class NativeSpool implements AutoCloseable {
             var frames=segment.frames();
             if (segment.version()!=1) throw new IOException("Unsupported segment version");
             if (frames.size()<2) throw new Corrupt("Invalid native segment");
-            if (frames.size()>settings.flush().records()) throw new IOException("Restore original group count");
+            if (frames.size()>64) throw new IOException("Unsupported native group count");
             String base=groupKey(frames.getFirst());
             String previous="";
             var valid=new ArrayList<Frame>();
@@ -250,10 +319,7 @@ public final class NativeSpool implements AutoCloseable {
                 String member=name(frame.capture());
                 if (member.compareTo(previous)<=0) throw new Corrupt("Invalid member sequence");
                 previous=member;
-                if (frame.payload().length()>4L*((settings.maxFrameBytes()+2)/3))
-                    throw new IOException("Restore original frame limit");
-                if (Base64.getDecoder().decode(frame.payload()).length>settings.maxFrameBytes())
-                    throw new IOException("Restore original frame limit");
+                limit(frame,FRAME_LIMIT);
                 if (groupable(frame)) valid.add(frame);
             }
             if (valid.isEmpty()) throw new Corrupt("No framed members");
@@ -274,13 +340,21 @@ public final class NativeSpool implements AutoCloseable {
 
     private synchronized void quarantine(String key) throws IOException {
         if (closed) throw new IOException("Native owner closed");
-        if (Files.exists(settings.directory().resolve(key+".bad"))) throw new IOException("Existing quarantine");
-        Files.move(settings.directory().resolve(key),settings.directory().resolve(key+".bad"),
-                StandardCopyOption.ATOMIC_MOVE);
+        // A recovered file can predate an existing diagnostic or have a reused
+        // cursor name. Retain both under the directory lock and the original quota.
+        var dir=settings.directory();
+        var destination=dir.resolve(key+".bad");
+        if (!Files.notExists(destination,LinkOption.NOFOLLOW_LINKS))
+            destination=dir.resolve(key+"."+UUID.randomUUID()+".bad");
+        if (!Files.notExists(destination,LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Cannot reserve diagnostic name");
+        Files.move(dir.resolve(key),destination,StandardCopyOption.ATOMIC_MOVE);
+        if (!key.endsWith(".group.ready")) isolated.add(key);
         files.remove(key);
         creation.remove(key);
         owners.values().removeIf(key::equals);
         poisoned++;
+        refresh();
     }
 
     private final Object replay = new Object();
@@ -302,7 +376,7 @@ public final class NativeSpool implements AutoCloseable {
     // Segment membership (including a concurrent writer's flush order) has no ordering authority.
     private synchronized Map<String,Integer> prefix() throws IOException {
         Map<String,Integer> take=new LinkedHashMap<>();
-        if (closed || owners.isEmpty()) return take;
+        if (closed || stopping || owners.isEmpty()) return take;
         int limit=settings.flush().records()==1 ? 1 : Math.min(64,settings.batch());
         long budget=0;
         for (var entry:owners.entrySet()) {
@@ -363,7 +437,7 @@ public final class NativeSpool implements AutoCloseable {
                 try { page=read(key); }
                 catch (Corrupt corrupt) { quarantine(key); throw corrupt; }
                 if (page.pending().stream().anyMatch(f->!bound(f))) {
-                    synchronized (this) { unavailable.add(key); }
+                    synchronized (this) { unavailable.add(key); withheld=unavailable.size(); }
                     throw new IOException("Original capture binding unavailable");
                 }
                 reads.increment();
@@ -412,6 +486,7 @@ public final class NativeSpool implements AutoCloseable {
                 if (closed) return 0;
                 for (var entry:selected.entrySet())
                     retire(entry.getKey(),pages.get(entry.getKey()),entry.getValue());
+                refresh();
                 acknowledged.add(packets);
             }
             retirementNanos.add(System.nanoTime()-started);
@@ -450,18 +525,67 @@ public final class NativeSpool implements AutoCloseable {
         if (src.hasRemaining()) throw new IOException("Trailing unacknowledged evidence");
     }
 
-    public synchronized int pending() { return owners.size(); }
-    public synchronized int quarantineCount() { return poisoned; }
-    public synchronized long bytes() { return bytes; }
+    private void refresh() {
+        pendingCount=owners.size();
+        oldest=creation.isEmpty()?0:Collections.min(creation.values());
+    }
+    // Health probes must not wait behind a disk force.
+    public int pending() { return pendingCount; }
+    public int quarantineCount() { return poisoned; }
+    public long bytes() { return bytes; }
+    public int unavailableFiles() { return withheld; }
+    public boolean coverageGap() { return gap; }
+    void uncertain() { gap=true; }
+    public boolean writerAvailable() {
+        return !stopping && !closed && (writer==null || writer.available());
+    }
     public long attempts() { return attempts.sum(); }
     public long acknowledgements() { return acknowledged.sum(); }
-    public synchronized long ageMillis() {
-        return creation.isEmpty()?0:Math.max(0,Instant.now().toEpochMilli()-Collections.min(creation.values()));
+    public long ageMillis() {
+        long time=oldest;
+        return time==0?0:Math.max(0,System.currentTimeMillis()-time);
     }
-    @Override public synchronized void close() throws IOException {
-        closed=true;
+
+    // Fence submissions immediately. Ownership must outlive both disk and IPC
+    // operations even if the caller's drain budget expires.
+    void fence() {
+        stopping=true;
         if (writer!=null) writer.stop();
-        try { if(lock.isValid()) lock.release(); }
-        finally { channel.close(); }
+    }
+    private void release() {
+        try {
+            if (writer!=null) writer.awaitStop();
+            synchronized (replay) {
+                synchronized (this) {
+                    closed=true;
+                    try {
+                        if (!gap) Files.delete(settings.directory().resolve("coverage.open"));
+                    } finally {
+                        try { if(lock.isValid()) lock.release(); }
+                        finally { channel.close(); }
+                    }
+                }
+            }
+            released.complete(null);
+        } catch (Exception failure) {
+            released.completeExceptionally(failure);
+        }
+    }
+    @Override public void close() throws IOException {
+        fence();
+        synchronized (released) {
+            if (!closeStarted) {
+                closeStarted=true;
+                Thread.ofPlatform().daemon().name("native-owner-release").start(this::release);
+            }
+        }
+        try {
+            released.get(settings.drainMillis(),java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Native close interrupted",interrupted);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failure) {
+            throw new IOException("Native close unresolved",failure);
+        }
     }
 }

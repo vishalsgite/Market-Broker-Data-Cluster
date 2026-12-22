@@ -130,3 +130,7 @@ Optional native-shadow.flush settings control the bounded writer. The default us
 ## DHAN-02C-R3
 
 The new optional `marketdata.native-shadow.flush.defer-socket` defaults to false and requires grouped custody (records greater than one). Applies only to ordinary Dhan shadow forwarding. An enabled listener resumes demand after submission. Memory-only work can be lost before durable confirmation. Never count a queue offer as durable. All prior route restrictions and activation defaults remain. Keep disabled outside disposable tests. See [alerts](../verification/VYT-E2E-DHAN-02C-R3/12-OWNERSHIP-AND-BACKPRESSURE.md) and [recovery](../verification/VYT-E2E-DHAN-02C-R3/06-MALFORMED-GROUP-ISOLATION.md). Never reopen a partially retired spool with an older reader.
+
+## DHAN-02C-R4
+
+No activation or default change. The shadow settings for maximum frame size, file size and flush count govern new captures. Restore pending storage against [format and quota limits](../verification/VYT-E2E-DHAN-02C-R4/05-CONFIGURATION-CHANGE-RECOVERY.md). An unresolved coverage.open marker needs [offline reconciliation](../verification/VYT-E2E-DHAN-02C-R4/08-COVERAGE-GAP-ACCOUNTING.md). A relay reporting unsettled work can still be actively draining. Check consumer assignment and SQL progress independently before any restart decision.

@@ -312,6 +312,7 @@ fn uuid(value: &str) -> bool {
 pub struct Route {
     destination: Option<(String, String, u64)>,
     producer: Option<kafka::producer::Producer>,
+    bootstrap: Option<std::thread::JoinHandle<Option<kafka::producer::Producer>>>,
 }
 impl Route {
     pub fn configured() -> Self {
@@ -327,6 +328,39 @@ impl Route {
         Self {
             destination,
             producer: None,
+            bootstrap: None,
+        }
+    }
+
+    fn connect(hosts: &str, timeout: u64) -> Option<kafka::producer::Producer> {
+        kafka::producer::Producer::from_hosts(hosts.split(',').map(str::to_owned).collect())
+            .with_required_acks(kafka::client::RequiredAcks::All)
+            .with_ack_timeout(Duration::from_millis(timeout))
+            .create()
+            .ok()
+    }
+
+    // Overlap cold metadata discovery with roster and consumer setup. No records
+    // are sent here. Keep at most one speculative connector across IPC reconnects.
+    pub fn prime(&mut self) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static CONNECTING: AtomicBool = AtomicBool::new(false);
+        let Some((hosts, _, timeout)) = self.destination.clone() else {
+            return;
+        };
+        if timeout == 0 || self.bootstrap.is_some() || CONNECTING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.bootstrap = std::thread::Builder::new()
+            .name("shadow-metadata".into())
+            .spawn(move || {
+                let result = Self::connect(&hosts, timeout);
+                CONNECTING.store(false, Ordering::Release);
+                result
+            })
+            .ok();
+        if self.bootstrap.is_none() {
+            CONNECTING.store(false, Ordering::Release);
         }
     }
 
@@ -338,13 +372,11 @@ impl Route {
             return "REFUSED";
         }
         if self.producer.is_none() {
-            let result = kafka::producer::Producer::from_hosts(
-                hosts.split(',').map(str::to_owned).collect(),
-            )
-            .with_required_acks(kafka::client::RequiredAcks::All)
-            .with_ack_timeout(Duration::from_millis(*timeout))
-            .create();
-            let Ok(producer) = result else {
+            let result = match self.bootstrap.take() {
+                Some(task) => task.join().ok().flatten(),
+                None => Self::connect(hosts, *timeout),
+            };
+            let Some(producer) = result else {
                 return "RETRYABLE";
             };
             self.producer = Some(producer);
@@ -537,6 +569,7 @@ mod tests {
         let mut route = Route {
             destination: None,
             producer: None,
+            bootstrap: None,
         };
         let raw = STANDARD.encode([5, 12, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(route.observe(&c, &raw, &mapper), Err("MAPPING_FENCE"));
@@ -572,6 +605,7 @@ mod tests {
         let mut route = Route {
             destination: None,
             producer: None,
+            bootstrap: None,
         };
         let first = Input {
             capture: c,

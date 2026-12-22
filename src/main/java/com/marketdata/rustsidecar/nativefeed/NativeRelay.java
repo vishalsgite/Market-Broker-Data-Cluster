@@ -24,6 +24,8 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     private final Thread worker;
     private final AtomicInteger unconfirmed = new AtomicInteger();
     private volatile boolean closed;
+    private volatile long lastAck;
+    private final Object completions=new Object();
     private volatile boolean refused;
     private volatile boolean stalled;
     private volatile boolean inFlight;
@@ -47,6 +49,9 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.gauge("native.shadow.validation.nanos",spool,NativeSpool::validationNanos);
         metrics.gauge("native.shadow.retirement.nanos",spool,NativeSpool::retirementNanos);
         metrics.gauge("native.shadow.memory.unconfirmed",unconfirmed);
+        metrics.gauge("native.shadow.writer.available",spool,s->s.writerAvailable()?1:0);
+        metrics.gauge("native.shadow.coverage.uncertain",spool,s->s.coverageGap()?1:0);
+        metrics.gauge("native.shadow.withheld.files",spool,NativeSpool::unavailableFiles);
         worker = Thread.ofPlatform().daemon().name("native-shadow-replay").start(this::recover);
     }
 
@@ -61,21 +66,24 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         try {
             if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             var frame=NativeWire.Frame.of(settings,"dhan",connection,bytes,Delivery.accept(),Instant.now(),started);
-            return spool.defer(frame).handle((added,error)->{
+            var submission=spool.defer(frame);
+            metrics.counter("native.shadow.submitted").increment();
+            return submission.handle((added,error)->{
                 try {
                     if (error!=null) return refuse();
                     confirm(added,started);
                     return true;
-                } finally { unconfirmed.decrementAndGet(); }
+                } finally { finished(); }
             });
         } catch (IOException | RuntimeException failure) {
-            unconfirmed.decrementAndGet();
+            finished();
             return CompletableFuture.completedFuture(refuse());
         }
     }
 
     private boolean refuse() {
         refused=true;
+        spool.uncertain();
         metrics.counter("native.shadow.spool","result","refused").increment();
         return false;
     }
@@ -89,6 +97,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     public boolean admit(byte[] bytes, String connection, String provider, Delivery.Capture id,
                          Instant receipt, long monotonic) {
         metrics.counter("native.shadow.frames").increment();
+        unconfirmed.incrementAndGet();
         try {
             if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             long started=System.nanoTime();
@@ -97,7 +106,11 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
             return true;
         } catch (IOException | RuntimeException failure) {
             return refuse();
-        }
+        } finally { finished(); }
+    }
+    private void finished() {
+        if (unconfirmed.decrementAndGet()==0 && closed)
+            synchronized (completions) { completions.notifyAll(); }
     }
 
     private void recover() {
@@ -132,6 +145,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
                     });
                     if (count==0) break;
                     i+=count;
+                    lastAck=System.currentTimeMillis();
                     stalled=false;
                     delay=settings.retryMillis();
                     long elapsed=System.nanoTime()-started;
@@ -162,18 +176,40 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
 
     @Override public Health health() {
         long oldest=spool.ageMillis();
-        boolean ready = manager.isReadyForProductionFrames() && ownership.acceptsLiveWork() && worker.isAlive()
-                && !closed && !refused && !stalled && spool.quarantineCount() == 0
-                && oldest <= (long)settings.ackMillis()+settings.maxRetryMillis();
-        return (ready ? Health.up() : Health.down()).withDetail("pending", spool.pending()).withDetail("oldestMs",oldest)
-                .withDetail("refused", refused).withDetail("quarantine", spool.quarantineCount()).build();
+        int memory=unconfirmed.get();
+        boolean synced=manager.isReadyForProductionFrames();
+        boolean owner=ownership.acceptsLiveWork();
+        boolean writer=spool.writerAvailable() && spool.queued()<settings.flush().queue();
+        long ack=lastAck;
+        long since=ack==0?-1:Math.max(0,System.currentTimeMillis()-ack);
+        boolean recent=since>=0 && since<=(long)settings.ackMillis()+settings.maxRetryMillis();
+        boolean caughtUp=memory==0 && spool.pending()==0 && !inFlight;
+        // Conservative settlement signal, never an acquisition interlock. Idle
+        // availability is distinct from proof of an acknowledged publication.
+        boolean ready = synced && owner && worker.isAlive() && writer && caughtUp
+                && !closed && !refused && !stalled && !spool.coverageGap()
+                && spool.quarantineCount()==0 && spool.unavailableFiles()==0;
+        return (ready ? Health.up() : Health.down()).withDetail("pending", spool.pending())
+                .withDetail("oldestMs",oldest).withDetail("writerAvailable",writer)
+                .withDetail("unconfirmed",memory).withDetail("owner",owner).withDetail("synchronized",synced)
+                .withDetail("lastReconciliationAgeMs",since).withDetail("reconciled",caughtUp)
+                .withDetail("recentReconciliation",recent)
+                .withDetail("coverageUncertain",spool.coverageGap()).withDetail("withheld",spool.unavailableFiles())
+                .withDetail("refused",refused).withDetail("quarantine",spool.quarantineCount()).build();
     }
-
     @Override public void close() throws InterruptedException {
-        closed = true;
-        worker.interrupt();
+        closed=true;
+        spool.fence();
+        long until=System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(settings.drainMillis());
+        java.util.concurrent.locks.LockSupport.unpark(worker);
         worker.join(settings.drainMillis());
-        metrics.counter("native.shadow.shutdown", "result",
-                worker.isAlive() || spool.pending() > 0 || unconfirmed.get()>0 ? "pending" : "drained").increment();
+        synchronized (completions) {
+            long remaining;
+            while (unconfirmed.get()!=0 && (remaining=until-System.nanoTime())>0)
+                java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(completions,remaining);
+        }
+        if (unconfirmed.get()!=0) spool.uncertain();
+        metrics.counter("native.shadow.shutdown","result",
+                worker.isAlive() || spool.pending()>0 || unconfirmed.get()>0 ? "pending" : "drained").increment();
     }
 }

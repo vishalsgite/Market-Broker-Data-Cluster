@@ -120,3 +120,7 @@ A complete message receives one Java capture. The optional [v3 path](../verifica
 ## DHAN-02C-R3
 
 The optional Dhan shadow listener can return demand while custody is still pending. Socket ownership is checked at dispatch. Only a completed force, rename and index install grant local durable admission. Replay selects an ordered snapshot of pending members. Interrupted partial retirement can resend original observations. The consumer reconciles exact evidence. See [replay order](../verification/VYT-E2E-DHAN-02C-R3/05-REPLAY-ORDERING-CONTRACT.md) and [mixed control handling](../verification/VYT-E2E-DHAN-02C-R3/07-DHAN-CONTROL-EVIDENCE.md).
+
+## DHAN-02C-R4
+
+[Custody](../verification/VYT-E2E-DHAN-02C-R4/06-CUSTODY-STATE-CONTRACT.md) now records an owner interval before accepting work. A surviving marker indicates possible missing coverage. The writer drains queued submissions under its original owner. Shutdown leaves the lock held through outstanding operations. Replay checks the original binding and the storage format ceilings independently of new acquisition limits.

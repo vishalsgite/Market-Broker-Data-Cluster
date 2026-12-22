@@ -12,7 +12,7 @@ final class NativeGroupWriter {
     private final ArrayBlockingQueue<Request> queue;
     private final NativeSpool spool;
     private final Thread thread;
-    private boolean closing;
+    private volatile boolean closing;
 
     NativeGroupWriter(NativeSpool spool, NativeSettings.Flush limits) {
         this.spool=spool;
@@ -40,9 +40,12 @@ final class NativeGroupWriter {
         }
     }
 
+    boolean isWriter() { return Thread.currentThread()==thread; }
+    boolean available() { return !closing && thread.isAlive(); }
+    void awaitStop() throws InterruptedException { thread.join(); }
     synchronized void stop() {
+        if (closing) return;
         closing=true;
-        refuseQueued();
         // Do not interrupt force or close the channel of an in-flight writer.
         queue.offer(new Request(null,new CompletableFuture<>()));
     }
@@ -57,12 +60,13 @@ final class NativeGroupWriter {
         var group=new ArrayList<Request>(limits.records());
         try {
             while (true) {
+                if (closing && queue.isEmpty()) return;
                 var first=queue.take();
                 if (first.frame==null) return;
                 group.add(first);
                 long until=System.nanoTime()+limits.waitMicros()*1000L;
                 boolean end=false;
-                while(group.size()<limits.records()) {
+                while(group.size()<limits.records() && !(closing && queue.isEmpty())) {
                     var next=queue.poll(Math.max(0,until-System.nanoTime()),TimeUnit.NANOSECONDS);
                     if(next==null) break;
                     if(next.frame==null) { end=true; break; }

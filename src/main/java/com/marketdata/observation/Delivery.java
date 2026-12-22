@@ -23,6 +23,9 @@ public record Delivery(String provider, UUID generation, long frame, int packet,
         }
     }
 
+    /** Diagnostic scope only. Reading this must not allocate a delivery coordinate. */
+    public static UUID generationInProcess() { return INCARNATION; }
+
     public static Capture accept() {
         return new Capture(INCARNATION, SEQUENCE.incrementAndGet());
     }

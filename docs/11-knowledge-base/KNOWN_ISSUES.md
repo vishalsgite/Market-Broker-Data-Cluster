@@ -156,3 +156,7 @@ KI-77 remains failed. The grouped release path improved the short screen but rep
 ## DHAN-02C-R3
 
 R3-01 through R3-05 track cross-segment overtaking, malformed neighbours, mixed controls, workload aliasing and socket capacity. R3-06 and R3-07 cover bounded response parsing and filename preservation. The offline fixes do not close KI-76 or operational KI-77. Pending acknowledgements, transient I/O or loss of the original roster can still exhaust local capacity. Preserve original bytes, restore access and reconcile against committed records. See [R3 status](../verification/VYT-E2E-DHAN-02C-R3/20-REQUIREMENT-TRACEABILITY.csv).
+
+## DHAN-02C-R4
+
+R4-01 and R4-02 correct repeated singleton quarantine blocking and inconsistent recovery under tuned limits. R4-03 through R4-07 track uncertainty before durable admission, startup tails, readiness, shutdown and combined failures. KI-76 still requires independent source coverage and distributed fencing. KI-77 has single-owner evidence only. See the [residual gates](../verification/VYT-E2E-DHAN-02C-R4/16-REMAINING-GAPS.md).

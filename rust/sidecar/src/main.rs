@@ -380,6 +380,7 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
                 }
                 eprintln!("sidecar: handshake OK");
                 handshaken = true;
+                route.prime();
                 let _ = send(
                     &writer,
                     &SidecarMessage::HandshakeAck {

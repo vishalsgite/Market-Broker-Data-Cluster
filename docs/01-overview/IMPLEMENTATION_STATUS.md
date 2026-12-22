@@ -237,3 +237,7 @@ Offline shadow custody supports sealed groups and per-frame acknowledgement chec
 ## DHAN-02C-R3
 
 The disabled shadow route now checks pending order across sealed files, isolates malformed envelopes and supports optional bounded pending socket submissions. See [R3 measurements and remaining gates](../verification/VYT-E2E-DHAN-02C-R3/01-EXECUTIVE-VERDICT.md). No change to live authority, instrument selection or downstream activation.
+
+## DHAN-02C-R4
+
+The [R4 review package](../verification/VYT-E2E-DHAN-02C-R4/01-EXECUTIVE-VERDICT.md) records local quarantine, format-bounded replay, crash detection and startup qualification. This preserves the disabled, isolated shadow boundary. KI-76 and operational KI-77 remain open.
