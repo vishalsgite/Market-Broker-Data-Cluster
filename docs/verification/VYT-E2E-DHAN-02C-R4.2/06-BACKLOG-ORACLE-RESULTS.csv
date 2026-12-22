@@ -1,0 +1,12 @@
+Suite,Case,Occurrence,Seconds,Status,Baseline
+com.marketdata.rustsidecar.nativefeed.CutoffTest,delayedQueryCannotCreditHistoricalCutoffs,1,0.013,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[1],1,0.0,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[2],1,0.001,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[3],1,0.004,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[4],1,0.002,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[5],1,0.001,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[6],1,0.001,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[7],1,0.019,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,directCountingOracle(int)[8],1,0.07,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,firstBurstRequiresActualCoordinates,1,0.001,PASS,new
+com.marketdata.rustsidecar.nativefeed.CutoffTest,sameWindowCanNeverProveStability,1,0.002,PASS,new

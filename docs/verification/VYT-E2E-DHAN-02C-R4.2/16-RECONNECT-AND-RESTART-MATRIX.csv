@@ -1,0 +1,17 @@
+scenario,exercise,evidence,verdict,boundary
+A,Cold process and empty spool,open1 through open5,FAILED,Identity checks in TimedPath passed but p99 exceeded 250 ms
+B,New application JVM with separately running broker and DB,Same JVM provisions the broker before first offer,UNVERIFIED,No dedicated pre-existing external process trial
+C,New socket after warm traffic,run1 through run3,VERIFIED,Twelve synthetic balanced intervals with fresh socket
+D,Sidecar interruption,interruptions OVERLAP,PARTIALLY VERIFIED,Loss and recovery separate from timed opening
+E,Consumer joins group,startup and committed recovery,PARTIALLY VERIFIED,No timed rebalance during the opening sequence
+F,Delayed database,DBOFFLINE DBRESTORE and ShadowPreparationTest,PARTIALLY VERIFIED,106 recovered SQL observations with retained offsets while blocked
+G,Missing mapping,OFFLINE and observed authority checks,PARTIALLY VERIFIED,Rejection tested separately from concurrent cold load
+H,Transport startup,startup and lifecycle tests,PARTIALLY VERIFIED,Bounded readiness observation without controlled slow transport timing
+I,Retained spool,STOP G H I and ORDER,VERIFIED,Original files recovered and selected in scope order
+J,Reconnect,OVERLAP and socket replacement assertions,PARTIALLY VERIFIED,Continuous high-rate mid-stream socket cut not qualified
+K,Consumer blocked during publication,DBOFFLINE and BACKLOG,VERIFIED,Offsets stayed behind persistence and redelivery reconciled
+L,Synchronous database opening,syncOpen1 through syncOpen3,FAILED,All three p99 failures retained
+M,First burst after preparation,open1 through open5,FAILED,First business traffic with historical scheduling lead
+N,Concentrated first traffic,startHot,PARTIALLY VERIFIED,Numerical outcome in capacity.csv
+O,Four sockets at opening,startFour,PARTIALLY VERIFIED,Numerical outcome in capacity.csv
+P,Unavailable schema then restored,ShadowPreparationTest,VERIFIED,Probe remains read only and health recovers locally

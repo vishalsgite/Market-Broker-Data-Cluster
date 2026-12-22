@@ -1,0 +1,18 @@
+process,args,durable
+open1,48 burst/1030/10/1,0
+open2,48 burst/1030/10/1,0
+open3,48 burst/1030/10/1,0
+open4,48 burst/1030/10/1,0
+open5,48 burst/1030/10/1,0
+syncOpen1,48 burst/1030/10/1,1
+syncOpen2,48 burst/1030/10/1,1
+syncOpen3,48 burst/1030/10/1,1
+run1,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,0
+run2,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,0
+run3,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,0
+long,48 warm/500/5/1 mixed/1030/900/1,0
+syncLong,48 warm/500/5/1 mixed/1030/900/1,1
+syncStress,48 warm/500/5/1 hot/1030/60/1 burst/1030/60/1,1
+stress,48 warm/500/5/1 hot/1030/60/1 burst/1030/60/1 mixed/1030/60/4 dominant/1030/20/1 shift/1030/20/1,0
+startHot,48 dominant/1030/10/1,0
+startFour,48 burst/1030/10/4,0

@@ -1,0 +1,4 @@
+run,OS,version,cpu,logical,freeKiB,diskFree,filesystem,batteryStatus,charge,planHash,cpuPercent,MHz,ACPI,localStart
+before1,Microsoft Windows 11 Home Single Language,10.0.26300,13th Gen Intel(R) Core(TM) i7-1355U,12,2546816,143968059392,NTFS,2,45,32b75a304200,13,1326,,2026-12-22T22:50:48.0373462+05:30
+before2,Microsoft Windows 11 Home Single Language,10.0.26300,13th Gen Intel(R) Core(TM) i7-1355U,12,2404880,143961174016,NTFS,2,45,32b75a304200,13,1366,,2026-12-22T22:51:23.2021907+05:30
+before3,Microsoft Windows 11 Home Single Language,10.0.26300,13th Gen Intel(R) Core(TM) i7-1355U,12,2396188,143967096832,NTFS,2,46,32b75a304200,11,1346,,2026-12-22T22:51:56.0892914+05:30
