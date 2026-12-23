@@ -91,7 +91,14 @@ public final class NativeSpool implements AutoCloseable {
     private final LongAdder attempts = new LongAdder();
     private final LongAdder acknowledged = new LongAdder();
 
+    private final Runnable authorizeGroup;
+
     public NativeSpool(NativeSettings settings) throws IOException {
+        this(settings, () -> {});
+    }
+
+    NativeSpool(NativeSettings settings, Runnable authorizeGroup) throws IOException {
+        this.authorizeGroup = java.util.Objects.requireNonNull(authorizeGroup);
         this.settings = settings;
         directory=Files.createDirectories(settings.directory()).toRealPath();
         Path dir=directory;
@@ -263,6 +270,9 @@ public final class NativeSpool implements AutoCloseable {
                 || bytes>settings.maxBytes()-length
                 || Files.getFileStore(directory).getUsableSpace()-length<settings.reserveBytes())
             throw new IOException("Native capacity exhausted");
+        // This exact immutable group is authorized once. Delayed writes may complete
+        // under that decision. A waiting memory offer has no such authority.
+        authorizeGroup.run();
         long start=System.nanoTime();
         // Never reuse a torn writer's temporary path.
         var tmp=directory.resolve(key+"."+UUID.randomUUID()+".writing");

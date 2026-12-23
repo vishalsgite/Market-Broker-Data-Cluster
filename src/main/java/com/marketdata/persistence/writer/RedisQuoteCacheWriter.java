@@ -89,6 +89,10 @@ public class RedisQuoteCacheWriter {
             return 1
             """).getBytes(StandardCharsets.UTF_8);
 
+    // Required in the Spring application. Standalone repository fixtures have no live context.
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.connectivity.ownership.LiveGatewayOwnership gateway;
+
     private final RedisTemplate<String, Object> redisTemplate;
     private final Executor virtualThreadExecutor;
     private final MarketDataMetricsFacade metricsFacade;
@@ -110,6 +114,7 @@ public class RedisQuoteCacheWriter {
     }
 
     public void updateQuoteCache(QuoteSnapshot snapshot) {
+        if (gateway != null && !gateway.acceptsLiveWork()) return;
         long token = snapshot.instrumentToken();
         if (snapshot.evidence() != null && snapshot.evidence().delivery() != null) {
             if (snapshot.evidence().exchangeFloor() != null
@@ -222,6 +227,7 @@ public class RedisQuoteCacheWriter {
                     ? new byte[][]{tsKeyBytes, dataKeyBytes, stringSerializer.serialize(alias + TS_SUFFIX),
                             stringSerializer.serialize(alias), tsArgBytes, dataBytes, ttlArgBytes}
                     : new byte[][]{tsKeyBytes, dataKeyBytes, tsArgBytes, dataBytes, ttlArgBytes};
+            if (gateway != null) gateway.checkBatch();
             Long result = redisTemplate.execute((RedisCallback<Long>) connection ->
                     connection.scriptingCommands().eval(CAS_SCRIPT, ReturnType.INTEGER, dual ? 4 : 2, args));
 

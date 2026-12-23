@@ -185,17 +185,12 @@ For rolling back or replacing a gateway:
 2. Confirm the broker session, Kafka/DB publication and spool boundary. Reconcile
    any unacknowledged sends or retained spool entries. Record any unknown market
    coverage gap with the existing recovery procedure.
-3. Read the existing claim and clear only the recorded UUID after external
-   fencing. Do this against the shared database as an operator with controlled
-   delete privileges. A zero-row delete means the claim changed. Stop and
-   reconcile before starting a replacement.
-
-   ```sql
-   SELECT owner_id, claimed_at FROM live_gateway_ownership WHERE singleton;
-   DELETE FROM live_gateway_ownership
-    WHERE singleton AND owner_id = CAST('<recorded-owner-uuid>' AS uuid)
-    RETURNING owner_id;
-   ```
+3. Read owner_id, generation and claimed_at from live_gateway_ownership.
+   Verify the BSS condition in step 4 before recording clearance. Use the
+   [operator statement](../../src/main/resources/db/operator/fence-gateway.sql)
+   under controlled privileges with the exact owner, generation and a unique
+   external fencing receipt. Commit only on one affected row. Stop on any
+   mismatch. A direct delete leaves the execution unresolved and blocks startup.
 
 4. Verify the old process's BSS socket claim was released. If it remains after
    external fencing and proven socket closure, compare the exact BSS instance UUID
@@ -226,3 +221,7 @@ On refusal, failed consumer health or quarantine, fence admissions and preserve 
 ## DHAN-02C-R4.2
 
 Check local ownership and coverage, mapping, writer and retirement progress, consumer assignment, read probe, last SQL result and offset lag separately. A failed or unknown database probe calls for schema and datasource checks before trusting a recovered path. Read access alone establishes neither write availability nor market freshness. See the [readiness contract](../verification/VYT-E2E-DHAN-02C-R4.2/17-HEALTH-AND-READINESS-CONTRACT.md).
+
+## DHAN-02C-R5A
+
+Follow the [R5A runbook](../verification/VYT-E2E-DHAN-02C-R5A/22-OPERATOR-RUNBOOK.md). A stop or missed observation never authorizes promotion. Keep local spool witnesses and unresolved predecessor ledger rows. Block on a missing active row paired with an open execution or on uncertain external closure.

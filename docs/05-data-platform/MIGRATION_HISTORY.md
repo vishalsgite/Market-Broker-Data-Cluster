@@ -164,3 +164,7 @@ Fence writers through V50 to V52. Before rollout verify registry, read view and 
 ## V53 native packet evidence
 
 V53 adds a separate PostgreSQL table keyed by packet delivery ID with a unique first Kafka coordinate and nanosecond journal cutoff. It leaves V50?V52 and existing rows intact. [Custody and commit rules](../verification/VYT-E2E-DHAN-02C/10-CUSTODY-STATE-MACHINE.md).
+
+## DHAN-02C-R5A
+
+V54 adds gateway_generation and gateway_execution. Generation zero preserves any V45 incumbent. Old inserts omit a required generation. Coordinate upgrade with every old binary stopped and externally fenced. Do not roll back binaries against an upgraded schema. A stale restore requires independent high-water reconciliation before startup.

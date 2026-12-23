@@ -26,7 +26,8 @@ class LiveGatewayOwnershipPostgresTest {
     void realizesOneDurableOwnerAndRequiresFencedCompareAndDeleteForAReplacement() throws Exception {
         try (var postgres = EmbeddedPostgres.builder().start()) {
             var dataSource = postgres.getPostgresDatabase();
-            new ResourceDatabasePopulator(new ClassPathResource("db/migration/V45__live_gateway_ownership.sql"))
+            new ResourceDatabasePopulator(new ClassPathResource("db/migration/V45__live_gateway_ownership.sql"),
+                    new ClassPathResource("db/migration/V54__gateway_generation.sql"))
                     .execute(dataSource);
             var jdbc = new JdbcTemplate(dataSource);
             var historical = guard(jdbc, Role.HISTORICAL, false);
@@ -56,7 +57,7 @@ class LiveGatewayOwnershipPostgresTest {
             assertThat(jdbc.update("DELETE FROM live_gateway_ownership WHERE singleton AND owner_id = ?", UUID.randomUUID()))
                     .isZero();
             // In deployment the operator performs this CAS only after external process fencing.
-            assertThat(jdbc.update("DELETE FROM live_gateway_ownership WHERE singleton AND owner_id = ?", claim)).isOne();
+            assertThat(GatewayGenerationTest.fence(jdbc, claim, owner.generation())).isOne();
             var replacement = guard(jdbc, Role.GATEWAY, false);
             replacement.initialize();
             assertThat(replacement.acceptsLiveWork()).isTrue();

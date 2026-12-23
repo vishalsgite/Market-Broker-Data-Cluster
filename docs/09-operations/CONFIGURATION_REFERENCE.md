@@ -6,7 +6,7 @@ Use the [base application YAML](../../src/main/resources/application.yml), [NIFT
 
 | Key | Base behavior and NIFTY-first override |
 | --- | --- |
-| `marketdata.live.role` / `MBDC_LIVE_ROLE` | Defaults to `GATEWAY`. Exactly one claims the database singleton. `HISTORICAL` has no live broker ownership; separately configured live feeds must be off. |
+| `marketdata.live.role` / `MBDC_LIVE_ROLE` | Defaults to `GATEWAY`. Exactly one claims the database singleton. `HISTORICAL` and `STANDBY` have no live broker ownership. Separately configured live feeds must be off. |
 | `marketdata.subscription.selection.mode` | `LEGACY` by default. `SHADOW` audits adaptive candidates without giving them subscription authority. `ADAPTIVE` dispatches the selected set and is required by the restricted profile. |
 | `marketdata.subscription.selection.universe.*` | Base underlyings NIFTY/BANKNIFTY, both spot aliases and India VIX benchmarks. `nifty-first` changes the list to NIFTY and NIFTY 50/India VIX benchmarks, with futures on. It sets `restrict-live=true` and `deployment-policy=SINGLE_UNDERLYING` and reads `manifest` from `MBDC_LIVE_SCOPE_MANIFEST`. The Compose mount takes `MBDC_LIVE_SCOPE_MANIFEST_PATH`. |
 | `marketdata.subscription.selection.expiry.*` | Base enables nearest, next and monthly candidates, bounded by three option and two futures expiries. The restricted profile uses nearest and next, two each, with monthly selection off. The manifest pins exact UTC expiry; the selection policy uses Asia/Kolkata session dates. |
@@ -142,3 +142,7 @@ R4.1 adds no activation setting. Use a private local spool per owner and keep al
 ## DHAN-02C-R4.2
 
 Native preparation uses the existing acknowledgement budget for its read-only SQL transaction, rounded up to whole seconds. Datasource acquisition has a separate timeout. The benchmark enables synchronous PostgreSQL options only on a disposable server. No shadow or live setting was enabled by default.
+
+## DHAN-02C-R5A
+
+The database claim never expires. Configure marketdata.live.authority-check-ms (default 5000), marketdata.live.authority-budget-ms (30000) and marketdata.live.coordination-timeout-seconds (3). Positive values are required for a gateway. The local budget must exceed the check interval plus the transaction timeout. Bound datasource connection acquisition separately. On expiry admission closes until a successful registration check. This cannot confer takeover rights. STANDBY requires alternate live inputs and the sidecar disabled and never promotes itself. Restart explicitly as GATEWAY only after fenced replacement.

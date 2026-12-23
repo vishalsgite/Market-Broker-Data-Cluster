@@ -132,3 +132,7 @@ The [R4.1 directory owner](../verification/VYT-E2E-DHAN-02C-R4.1/04-LOCAL-OWNERS
 ## DHAN-02C-R4.2
 
 Shadow startup resolves serialization resources, verifies the evidence and journal schema through a read-only transaction and registers fixed meters before ordinary delivery. The [path and measurement boundaries](../verification/VYT-E2E-DHAN-02C-R4.2/04-END-TO-END-CRITICAL-PATH.md) distinguish listener return from independent SQL visibility and final offset reconciliation.
+
+## DHAN-02C-R5A
+
+The live role registers before gateway admission. A database counter and execution row survive active-row deletion. The committed tick and native inbox transactions pin the exact owner and generation. The native sender checks each batch before IPC. This cannot fence a producer already executing. Read the [mutation matrix](../verification/VYT-E2E-DHAN-02C-R5A/05-OWNERSHIP-MUTATION-MATRIX.csv) before replacement.

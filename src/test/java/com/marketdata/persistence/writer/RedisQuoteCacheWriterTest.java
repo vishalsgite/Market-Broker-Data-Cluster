@@ -83,6 +83,20 @@ class RedisQuoteCacheWriterTest {
     }
 
     @Test
+    void delayedRedisWorkRechecksTheGatewayBeforeDispatch() {
+        var pending = new java.util.ArrayDeque<Runnable>();
+        var owner = mock(com.marketdata.connectivity.ownership.LiveGatewayOwnership.class);
+        var delayed = new RedisQuoteCacheWriter(redisTemplate, pending::add, metricsFacade);
+        org.springframework.test.util.ReflectionTestUtils.setField(delayed, "gateway", owner);
+        when(owner.acceptsLiveWork()).thenReturn(true);
+        delayed.updateQuoteCache(snapshot(1001, Instant.parse("2026-01-01T10:00:00Z")));
+        org.mockito.Mockito.doThrow(new IllegalStateException("replaced")).when(owner).checkBatch();
+        pending.remove().run();
+        verify(owner).checkBatch();
+        verify(redisTemplate, never()).execute(any(RedisCallback.class));
+    }
+
+    @Test
     void firstUpdateIsAcceptedAndWrittenThroughToRedis() {
         QuoteSnapshot s1 = snapshot(1001, Instant.parse("2026-01-01T10:00:00Z"));
 

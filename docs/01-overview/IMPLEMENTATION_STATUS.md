@@ -249,3 +249,7 @@ The [R4 review package](../verification/VYT-E2E-DHAN-02C-R4/01-EXECUTIVE-VERDICT
 ## DHAN-02C-R4.2
 
 [R4.2](../verification/VYT-E2E-DHAN-02C-R4.2/01-EXECUTIVE-VERDICT.md) failed cold and sustained latency qualification. Corrected counts, fresh database probes and shadow regressions are available for review. Full operational qualification remains blocked.
+
+## DHAN-02C-R5A
+
+[R5A](../verification/VYT-E2E-DHAN-02C-R5A/01-EXECUTIVE-VERDICT.md) adds a PostgreSQL generation and manual handover ledger. Earlier latency failures remain open. Automatic takeover, unfenced broker overlap and production activation remain blocked.

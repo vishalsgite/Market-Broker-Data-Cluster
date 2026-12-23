@@ -37,6 +37,10 @@ public class AsyncTimescaleBatchWriter implements MarketDataPersistenceWriter {
     private static final String STAGE_DB_BATCH_WRITE = "persistence_batch_write";
     private static final String DEFAULT_EMERGENCY_SPOOL_DIR = "./var/spool/ticks-emergency";
 
+    // Required in the Spring application. Standalone repository fixtures have no live context.
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.connectivity.ownership.LiveGatewayOwnership gateway;
+
     private final TickBatchBuffer tickBatchBuffer;
     private final TimescaleTickRepository tickRepository;
     private final MarketDataMetricsFacade metricsFacade;
@@ -210,7 +214,8 @@ public class AsyncTimescaleBatchWriter implements MarketDataPersistenceWriter {
         }
         long startNanos = System.nanoTime();
         try {
-            int inserted = tickRepository.batchInsertTicks(batch);
+            int inserted = gateway == null ? tickRepository.batchInsertTicks(batch)
+                    : gateway.persist(() -> tickRepository.batchInsertTicks(batch));
             long elapsedNanos = System.nanoTime() - startNanos;
             if (metricsFacade != null) {
                 metricsFacade.recordStageLatency(STAGE_DB_BATCH_WRITE, elapsedNanos);

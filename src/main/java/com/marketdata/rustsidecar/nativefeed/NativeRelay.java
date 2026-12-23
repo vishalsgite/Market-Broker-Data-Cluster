@@ -38,6 +38,8 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         this.spool = spool;
         this.manager = manager;
         this.ownership = ownership;
+        ownership.observeCustody(() -> new LiveGatewayOwnership.Custody(
+                spool.pending(), unconfirmed.get(), spool.quarantineCount(), spool.coverageGap()));
         this.metrics = metrics;
         metrics.gauge("native.shadow.replay.inflight",this,relay->relay.inFlight?1:0);
         metrics.gauge("native.shadow.pending", spool, NativeSpool::pending);
@@ -145,6 +147,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
                     int count=spool.stepGroup(frames -> {
                         inFlight=true;
                         try {
+                            ownership.checkBatch();
                             long sent=System.nanoTime();
                             var replies=manager.observeGroup(frames);
                             metrics.timer("native.shadow.ipc").record(System.nanoTime()-sent,

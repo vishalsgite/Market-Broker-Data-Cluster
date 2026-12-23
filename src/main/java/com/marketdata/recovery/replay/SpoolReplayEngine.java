@@ -34,6 +34,10 @@ public class SpoolReplayEngine {
     private static final Logger log = LoggerFactory.getLogger(SpoolReplayEngine.class);
     private static final String DEFAULT_EMERGENCY_SPOOL_DIR = "./var/spool/ticks-emergency";
 
+    // Required in the Spring application. Standalone repository fixtures have no live context.
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.connectivity.ownership.LiveGatewayOwnership gateway;
+
     private final Path kafkaSpoolDirectory;
     private final Path dbSpoolDirectory;
     private final Path emergencyDbSpoolDirectory;
@@ -86,6 +90,7 @@ public class SpoolReplayEngine {
     }
 
     public synchronized SpoolReplayResult replayAllSpooledFiles(boolean deleteAfterReplay) {
+        if (gateway != null) gateway.checkBatch();
         long totalReplayed = 0;
         long totalFailed = 0;
         int totalFiles = 0;
@@ -150,6 +155,7 @@ public class SpoolReplayEngine {
                 }
 
                 if (failedLines.isEmpty() && deleteAfterReplay) {
+                    if (gateway != null) gateway.checkBatch();
                     Files.deleteIfExists(file);
                     log.info("Successfully replayed and deleted Kafka spool file: {}", file.getFileName());
                 } else if (!failedLines.isEmpty() && !file.getFileName().toString().endsWith(".pending.spool")) {
@@ -162,6 +168,11 @@ public class SpoolReplayEngine {
         }
 
         return new SpoolReplayResult(filesCount, replayed, failed, Instant.now());
+    }
+
+    private void insertOwned(List<TickEntity> rows) {
+        if (gateway == null) tickRepository.batchInsertTicks(rows);
+        else gateway.persist(() -> tickRepository.batchInsertTicks(rows));
     }
 
     private SpoolReplayResult replayDatabaseDirectory(Path directory, boolean deleteAfterReplay) {
@@ -195,7 +206,7 @@ public class SpoolReplayEngine {
                         currentBatchRawLines.add(line);
 
                         if (currentBatch.size() >= 1000) {
-                            tickRepository.batchInsertTicks(currentBatch);
+                            insertOwned(currentBatch);
                             replayed += currentBatch.size();
                             currentBatch.clear();
                             currentBatchRawLines.clear();
@@ -215,7 +226,7 @@ public class SpoolReplayEngine {
 
                 if (!dbAborted && !currentBatch.isEmpty()) {
                     try {
-                        tickRepository.batchInsertTicks(currentBatch);
+                        insertOwned(currentBatch);
                         replayed += currentBatch.size();
                         currentBatch.clear();
                         currentBatchRawLines.clear();
@@ -227,6 +238,7 @@ public class SpoolReplayEngine {
                 }
 
                 if (remainingLines.isEmpty() && deleteAfterReplay) {
+                    if (gateway != null) gateway.checkBatch();
                     Files.deleteIfExists(file);
                     log.info("Successfully replayed and deleted DB spool file: {}", file.getFileName());
                 } else if (!remainingLines.isEmpty()) {
@@ -245,6 +257,7 @@ public class SpoolReplayEngine {
         try {
             Path tempFile = targetFile.resolveSibling(targetFile.getFileName().toString() + ".tmp");
             Files.write(tempFile, remainingLines, StandardCharsets.UTF_8);
+            if (gateway != null) gateway.checkBatch();
             Files.move(tempFile, targetFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception e) {
             log.error("Failed updating remaining lines for spool file {}", targetFile, e);
@@ -286,6 +299,7 @@ public class SpoolReplayEngine {
                 : root;
         ProducerRecord<String, Object> record = new ProducerRecord<>(targetTopic, partitionKey, replayValue);
         KafkaTraceHeaders.add(record.headers(), metadata.path("traceId").asText(null));
+        if (gateway != null) gateway.checkBatch();
         var acknowledgement = durableKafkaTemplate.send(record).get();
         if (identified && (acknowledgement == null || acknowledgement.getRecordMetadata() == null
                 || acknowledgement.getRecordMetadata().offset() < 0))

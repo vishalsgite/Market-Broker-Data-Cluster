@@ -79,6 +79,7 @@ public class CommittedCandleReconstruction {
 
     boolean rebuildNext() {
         return Boolean.TRUE.equals(transaction.execute(status -> {
+            ownership.lockCurrentOwner();
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
             var key = store.claim(now).orElse(null);
             if (key == null) return false;

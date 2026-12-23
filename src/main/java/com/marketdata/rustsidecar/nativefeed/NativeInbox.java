@@ -26,7 +26,21 @@ public final class NativeInbox {
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
             .disable(com.fasterxml.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT);
 
-    public NativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings, Clock clock) {
+    private final Runnable fence;
+
+    // Standalone evidence replay fixtures have no live application context.
+    NativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings, Clock clock) {
+        this(jdbc, journal, settings, clock, () -> {});
+    }
+
+    NativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings, Clock clock,
+                com.marketdata.connectivity.ownership.LiveGatewayOwnership owner) {
+        this(jdbc, journal, settings, clock, owner::lockCurrentOwner);
+    }
+
+    private NativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings, Clock clock,
+                        Runnable fence) {
+        this.fence = fence;
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(jdbc.getDataSource())));
         this.journal = journal;
@@ -78,6 +92,7 @@ public final class NativeInbox {
         if (records.size()>256) throw new IllegalArgumentException("Native poll exceeds SQL limit");
         var packets=records.stream().map(this::validated).toList();
         return tx.execute(status -> {
+            fence.run();
             var known=new ArrayList<java.time.Instant>();
             var params=new ArrayList<Object>();
             for (int i=0;i<records.size();i++) {
@@ -154,6 +169,7 @@ public final class NativeInbox {
     public Result accept(ConsumerRecord<String,String> record) {
         var packet=validated(record);
         return tx.execute(status -> {
+            fence.run();
             var known = clock.instant();
             int inserted = jdbc.update("""
                     INSERT INTO native_market_evidence

@@ -168,3 +168,7 @@ R4-01 and R4-02 correct repeated singleton quarantine blocking and inconsistent 
 ## DHAN-02C-R4.2
 
 KI-77 remains open. The [R4.2 counterexamples](../verification/VYT-E2E-DHAN-02C-R4.2/03-INDEPENDENT-COUNTEREXAMPLES.md) show that R4.1 burst counts used the nominal rate and short trials compared a window with itself. Use exclusive scheduled coordinates, timestamped SQL results and disjoint windows. R4.2 opening and sustained failures remain visible in the corrected measurements.
+
+## DHAN-02C-R5A
+
+KI-76 remains open. R4.2 could continue returning cached admission after a raw claim deletion. V54 independently blocks that replacement. Distributed external effects, inaccessible predecessor bytes and restores beyond the database trust boundary still require externally verified fencing. See the [R5A limits](../verification/VYT-E2E-DHAN-02C-R5A/25-REMAINING-GAPS.md).

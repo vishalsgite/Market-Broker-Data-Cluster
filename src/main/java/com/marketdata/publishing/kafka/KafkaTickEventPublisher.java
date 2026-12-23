@@ -26,6 +26,10 @@ public class KafkaTickEventPublisher implements KafkaEventPublisher<NormalizedTi
 
     private static final Logger log = LoggerFactory.getLogger(KafkaTickEventPublisher.class);
 
+    // Required in the Spring application. Standalone repository fixtures have no live context.
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.connectivity.ownership.LiveGatewayOwnership gateway;
+
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final String targetTopic;
     private final PublisherCircuitBreaker circuitBreaker;
@@ -58,6 +62,9 @@ public class KafkaTickEventPublisher implements KafkaEventPublisher<NormalizedTi
 
     @Override
     public CompletableFuture<PublishReceipt> publish(MarketEventEnvelope<NormalizedTick> envelope) {
+        if (gateway != null && !gateway.acceptsLiveWork()) {
+            return fallback(envelope, new IllegalStateException("Gateway unavailable"), false);
+        }
         if (!circuitBreaker.allowExecution()) {
             metrics.recordDroppedDueToCircuitBreaker();
             return fallback(envelope, new CircuitBreakerOpenException("Tick publisher OPEN"), false);

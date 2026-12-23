@@ -34,6 +34,27 @@ import org.mockito.ArgumentCaptor;
 class KafkaTickEventPublisherTest {
 
     @Test
+    void stalePublisherRetainsTheOriginalWithoutCallingKafka() {
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
+        var dlq = mock(PublishingDlqHandler.class);
+        var publisher = new KafkaTickEventPublisher(kafka,
+                new KafkaTopicProperties("marketdata.ticks.normalized", "1m", "dlq", "events"),
+                new PublisherCircuitBreaker(3, 1000, Clock.systemUTC()), mock(PublishingMetricsRecorder.class), dlq);
+        org.springframework.test.util.ReflectionTestUtils.setField(publisher, "gateway",
+                mock(com.marketdata.connectivity.ownership.LiveGatewayOwnership.class));
+        var tick = NormalizedTick.withoutDepth(12345L, Instant.parse("2026-11-08T10:00:00Z"), BigDecimal.TEN,
+                1, 10L, BigDecimal.TEN, null, null, null, null, TimestampSource.MISSING);
+        var original = new MarketEventEnvelope<>(
+                EventMetadata.create(EventType.TICK_NORMALIZED, 12345L, "1234567890", "fixture"),tick);
+        var failure = org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                () -> publisher.publish(original).join());
+        assertTrue(failure.getCause() instanceof KafkaTickEventPublisher.Spooled stored && !stored.unknownAck());
+        verify(dlq).routeToFallback(org.mockito.ArgumentMatchers.same(original), any(Throwable.class));
+        org.mockito.Mockito.verifyNoInteractions(kafka);
+    }
+
+    @Test
     void publishesNormalizedEnvelopeToConfiguredTopicPartitionedByInstrumentToken() {
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, Object> kafkaTemplate = mock(KafkaTemplate.class);

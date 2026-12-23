@@ -35,8 +35,9 @@ public class NativeConfiguration {
         return settings;
     }
 
-    @Bean NativeSpool nativeSpool(NativeSettings settings) throws IOException {
-        return new NativeSpool(settings);
+    @Bean NativeSpool nativeSpool(NativeSettings settings, LiveGatewayOwnership owner) throws IOException {
+        owner.checkBatch();
+        return new NativeSpool(settings, owner::checkBatch);
     }
 
     @Bean NativeRelay nativeRelay(NativeSettings settings, NativeSpool spool, RustSidecarLifecycleManager manager,
@@ -44,8 +45,9 @@ public class NativeConfiguration {
         return new NativeRelay(settings, spool, manager, ownership, metrics);
     }
 
-    @Bean NativeInbox nativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings) {
-        return new NativeInbox(jdbc, journal, settings, Clock.systemUTC());
+    @Bean NativeInbox nativeInbox(JdbcTemplate jdbc, ObservationJournal journal, NativeSettings settings,
+                                   LiveGatewayOwnership owner) {
+        return new NativeInbox(jdbc, journal, settings, Clock.systemUTC(), owner);
     }
 
     @Bean KafkaMessageListenerContainer<String,String> nativeListener(NativeSettings settings,
