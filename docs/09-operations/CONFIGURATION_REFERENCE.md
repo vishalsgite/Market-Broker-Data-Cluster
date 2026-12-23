@@ -1,5 +1,11 @@
 # Configuration Reference
 
+## Optional R5A-R1 diagnostics
+
+The JFR event `mbdc.Path` is disabled by default. Select it explicitly in a size-limited recording. Its default duration threshold is 20 ms with stack traces off. JFR settings can override the threshold. The stage comes from a fixed enumeration. The coordinate is local to the operation. Never use it as a metric label, market timestamp, durable admission or completion signal. Nested intervals overlap. Queue time on collection describes the leading observation.
+
+The sidecar environment variable `MBDC_TIMING_GROUPS` is optional. Leave it absent to disable timing. When supplied, a positive integer from 1 through 65535 bounds the process-wide diagnostic budget across control connections. Invalid input exits with status 2. Group timing goes to standard error and includes local coordinates and durations. Diagnostic output can block on a slow sink. Keep high-detail tracing, zero thresholds and the JDBC interception fixture confined to isolated tests. See [measurement boundaries](../verification/VYT-E2E-DHAN-02C-R5A-R1/04-CRITICAL-PATH-ANALYSIS.md). No option here changes acquisition permission.
+
 ## Deployment, subscription and flow controls
 
 Use the [base application YAML](../../src/main/resources/application.yml), [NIFTY override](../../src/main/resources/application-nifty-first.yml) and [configuration binding](../../src/main/java/com/marketdata/config/application/ApplicationProperties.java) for current keys. The [Compose overlay](../../docker-compose.nifty-first.yml) mounts the operator-supplied manifest. These are settings, not capacity guarantees.

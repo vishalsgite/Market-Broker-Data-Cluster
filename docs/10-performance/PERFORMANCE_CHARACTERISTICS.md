@@ -2,6 +2,12 @@
 
 ## Qualification boundary
 
+### R5A-R1 repeatability
+
+[Controlled comparisons](../verification/VYT-E2E-DHAN-02C-R5A-R1/12-CONTROLLED-HOST-COMPARISON.md) and [mandatory decisions](../verification/VYT-E2E-DHAN-02C-R5A-R1/mandatory.csv) cover scheduled to independently observed SQL latency on a single synthetic Windows host. Two exported durable 1,030/s runs reached p99 85.254 and 71.558 ms. The former recorded 1,242 observations over 250 ms. A third durable attempt refused 236 of 927,000 offers and failed before timing export. Five of ten cold openings failed the 250 ms gate. Warm mixed 1,000/s and hot 1,030/s each failed once in three trials. Repeated four-socket p99 stayed below 68 ms.
+
+The result is FAILED for mandatory repeatability. [Preferred targets](../verification/VYT-E2E-DHAN-02C-R5A-R1/preferred.csv) are separate engineering objectives. No production sizing, service-level promise or broker throughput guarantee follows from these runs.
+
 The [December 16 F.4/F.4R measurements](../01-overview/NIFTY_F4_F4R_QUALIFICATION.md#comparison-and-performance) record 35.19 accepted Kafka observations/s on average and a 160/s one-second peak in a 66.43-minute partial window. Paired MBDC receipt to read-committed observation p99 was 0.174 s across 132,571 pairs. The public evidence includes source-side histogram coverage and active lag. The interrupted window does not establish sustained deployment capacity or close recovery gates.
 
 The restricted NIFTY deployment is not production-capacity-qualified. Distinguish broker packets, normalized Kafka records, durable publication, persistence and QFAE eligible cut coverage. Existing benchmarks are scoped by revision, fixture, tier and observation window. A developer configuration, queue size, provider connection cap or a successful drain does not establish sustained capacity. [QFAE offer, drain and recovery evidence](https://github.com/vishal-gite/market-analytics-service/blob/main/docs/architecture/PERFORMANCE_ARCHITECTURE.md#102b2b3-nifty-first-target)

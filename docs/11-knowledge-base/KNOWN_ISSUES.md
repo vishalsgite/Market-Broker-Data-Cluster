@@ -143,6 +143,10 @@ KI-70 and KI-71 above describe the legacy path. IPC v3 retains the signed word a
 
 ### KI-77 Native shadow capacity and continuity
 
+**R5A-R1 update.** [Failed durable observation window](../verification/VYT-E2E-DHAN-02C-R5A-R1/07-REPLAY-STALL-ANALYSIS.md). A measured 732.597 ms interval around channel close on the single group writer preceded an inferred 236 refusals. The 32 held and 512 queued observations account for where the gap starts. The OS-level cause is unresolved. A later 900 s trial with no misses cannot resolve earlier missing coverage. Preserve the original spool, refusal counters, retained coverage witnesses and the exact authority before supervised reconciliation. Do not declare continuity from zero pending. This is a KI-76 coverage risk and a KI-77 repeatability failure.
+
+The [Redis revocation control](../verification/VYT-E2E-DHAN-02C-R5A-R1/revocation.csv) also observed 48 L1 updates with 24 downstream rejections. Keep the R5A external authority gate. Consult [remaining gaps](../verification/VYT-E2E-DHAN-02C-R5A-R1/22-REMAINING-GAPS.md) before interpreting cache or continuity health.
+
 The isolated sync-per-frame route accumulates deadline misses under load. A pinned mapping change can stop pending recovery. The new group lacks the live consumer?s topic-epoch and retention fences. Keep disabled pending paced backlog, handover and retention-loss qualification. Do not relax sync or acknowledgement checks.
 
 ## DHAN-02C-R1

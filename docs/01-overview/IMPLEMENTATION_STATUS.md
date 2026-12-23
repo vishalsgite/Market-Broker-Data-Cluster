@@ -2,6 +2,12 @@
 
 ## Current release boundary
 
+### R5A-R1 synthetic shadow qualification
+
+[Execution verdict](../verification/VYT-E2E-DHAN-02C-R5A-R1/01-EXECUTIVE-VERDICT.md) and [requirement decisions](../verification/VYT-E2E-DHAN-02C-R5A-R1/21-REQUIREMENT-TRACEABILITY.csv). Regression retained 1,444 previous occurrences and added six. Prepared native codecs, compact request framing and verified replay reads preserve the existing evidence format and registration checks. Mandatory repeatability failed. Five cold trials, one mixed trial and one hot trial failed the timing gate. A separate durable run refused 236 observations before durable admission. Preserve coverage uncertainty even after the accepted work drains.
+
+External effect fencing, broker authority and production activation remain blocked. The NIFTY release boundary, historical role, disabled BANKNIFTY profile and native shadow restrictions are unchanged.
+
 **02A.2b, local Java changes.** The normalized envelope carries optional wire evidence including day fields, layout and raw index change. Receipt time precedes lane processing. Apply V49 before running a writer. See [observation verification](../08-testing/IMPLEMENTATION_02A.md). Live fidelity, Rust parity and downstream adoption remain open.
 
 **Run 1 R2, local implementation.** Shared venue-qualified comparison keys guard duplicate listings and contracts. Resolver snapshots freeze nested lists and refuse stale installation. See [R2 checks](../08-testing/IMPLEMENTATION_02A.md#run-1-r2-identity-and-snapshot-verification). Historical archive and full mapping recovery qualification remain outstanding. The release hold remains in effect.
