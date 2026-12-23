@@ -1,0 +1,7 @@
+# Open gates
+
+Distributed ownership is **PARTIALLY VERIFIED**. A green SQL pin does not stop a broker, already dispatched Redis script, legacy Kafka producer, independent Dhan listener, in-flight sidecar or externally running predecessor. The manual procedure requires evidence that these actors are fenced. No automatic live replacement, commercial capacity claim or production activation is authorized.
+
+The scope is one database, one non-expiring gateway registration and operators with trusted credentials. There is no independent-host or database-failover experiment. Mixed-version startup during migration, restore beyond the external ledger, stale remote commands and full broker account continuity remain open. The synthetic overlap fixture exercises already accepted data. v3 cannot identify all unauthorized new emissions by an unfenced obsolete process. Do not rely on transaction ownership alone to repair this gap.
+
+Private custody snapshots are sampled and incomplete. A successor cannot open inaccessible predecessor bytes. An acknowledgment is not an end-to-end availability guarantee. Long-term execution history retention, archive completeness, Kafka topic identity and retention continuity are unresolved. See report 16 for unsupported cases and report 19 for changed host conditions. R4.2 startup and sustained failures stand, including any favorable R5A comparisons. Redis guard cost, service-wide live throughput, standby behavior with a real BSS and full-market coverage remain unqualified.

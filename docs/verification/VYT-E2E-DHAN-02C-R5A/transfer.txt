@@ -1,0 +1,2 @@
+TRANSFER offered=1200 old=400 withheld=77 retained=800 successorNs=39386900
+TRANSFER sql=1200 typed=1200 offset=1200 orderErrors=0 pending=0

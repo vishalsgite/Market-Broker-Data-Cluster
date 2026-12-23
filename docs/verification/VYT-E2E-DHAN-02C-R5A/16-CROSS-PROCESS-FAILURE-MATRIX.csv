@@ -1,0 +1,41 @@
+id,fault,evidence,result,scope
+1,Simultaneous acquisition,ROTATE and RACE,VERIFIED,Independent connections and two Linux contenders
+2,Ten candidates,ROTATE generations 1 through 5,VERIFIED,Ten threads with separate database transactions
+3,Independent JVMs,ContainerContender and independentJvmDeath,VERIFIED,One physical host
+4,JVM termination,independentJvmDeath,VERIFIED,Parent observes real private file after termination
+5,Graceful handover,ROTATE,PARTIALLY VERIFIED,Controller stop and manual fence without real peer
+6,Owner crash,independentJvmDeath,VERIFIED,Claim remains occupied after forced termination
+7,Pause beyond local budget,expiredLocalBudget,PARTIALLY VERIFIED,Monotonic clock advanced by fixture. No timed lease
+8,Network interruption,PARTITION,VERIFIED,Linux container network removed and restored
+9,Observation outage,CommitOutcome and PARTITION,VERIFIED,No transfer by timeout
+10,Database unavailable at release,CommitOutcome,VERIFIED,Unsuccessful release retained claim
+11,Lost check response,CommitOutcome,VERIFIED,Commit completed but admission suspended
+12,Lost acquisition response,CommitOutcome,VERIFIED,Another initializer remained blocked
+13,Old confirmation,pausedCaller and stale-blocked,VERIFIED,Stale token cannot reacquire
+14,Old release,pausedCaller and HANDOVER,VERIFIED,Wrong generation removed zero rows
+15,Stale SQL,GatewayCustodyTest and SUCCESSOR,VERIFIED,Old poll and SQL effect blocked
+16,Stale callback,KiteGenerationRecoveryTest and queuedFrames,PARTIALLY VERIFIED,Local checks and post-queue decision
+17,Old Kafka send,HANDOVER,PARTIALLY VERIFIED,Two legitimate late packets physically emitted
+18,Old Redis callback,delayedRedisWork and Redis restart,PARTIALLY VERIFIED,Mock at dispatch. In-flight server effect unproven
+19,Late socket closure,KiteTransportRecoveryTest,PARTIALLY VERIFIED,Controlled transport only
+20,Unconfirmed allocation,KiteTransportRecoveryTest,PARTIALLY VERIFIED,No BSS deployment
+21,Credential rotation,KiteGenerationRecoveryTest,PARTIALLY VERIFIED,Controlled generation change
+22,Mapping change,observed LIFECYCLE and authority,PARTIALLY VERIFIED,Independent of real broker
+23,Sidecar crash,observed LIFECYCLE and OVERLAP,VERIFIED,Local executable
+24,Orphan sidecar,late operation in HANDOVER,UNVERIFIED,No autonomous orphan prevention proof
+25,Owner restart with work,GatewayCustodyTest and STOP,VERIFIED,Durable files remain available
+26,Different storage,GatewayCustodyTest.recover,VERIFIED,Empty disk and original separately inspected
+27,Temporary private disk outage,HANDOVER,PARTIALLY VERIFIED,Restore by explicitly reopening old directory
+28,Permanent loss,unresolvedPredecessors,UNVERIFIED,Ledger cannot supply missing data
+29,Interrupted recovery,CUT J K L and HANDOVER,VERIFIED,Separate lost receipt and SQL redelivery
+30,Consecutive owner deaths,ROTATE and local witness tests,PARTIALLY VERIFIED,No repeated remote host termination
+31,Repeated rotation,17 stress,VERIFIED,100 handovers per series
+32,Historical coexistence,passiveRoles and Spring historical startup,PARTIALLY VERIFIED,No full simultaneous historical backfill
+33,Late acknowledgement,CUT K and HANDOVER,PARTIALLY VERIFIED,Local interruption and late emission
+34,Invalid settings,expiredLocalBudget and passiveRoles,VERIFIED,Invalid budget and prohibited passive inputs
+35,Contending replacements,ROTATE,VERIFIED,Five synchronized rounds of ten per series
+36,Failed successor startup,CommitOutcome,PARTIALLY VERIFIED,Committed registration and failed client
+37,Old owner resume,SUCCESSOR,VERIFIED,Old SQL write rejected after transfer
+38,Loss under traffic,HANDOVER and paced.csv,PARTIALLY VERIFIED,Paced source and stored handover with synthetic retention
+39,Unresolved V45 incumbent,upgradePreserves,VERIFIED,Disposable PostgreSQL migration
+40,Unresolved predecessor after clean stop,pausedCaller,VERIFIED,Earlier pending snapshot and gap remain

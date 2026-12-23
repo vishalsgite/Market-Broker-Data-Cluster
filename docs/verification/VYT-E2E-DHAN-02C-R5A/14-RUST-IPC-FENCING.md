@@ -1,0 +1,5 @@
+# Rust publication
+
+The Java owner checks registration on each immutable group before writing and immediately before dispatch from NativeRelay. Existing sidecar lifecycle correlation, mapping, original frame, semantic receipt and delivery checks remain unchanged. The release executable and real IPC were used for Handover and TimedPath. Lifecycle tests start and restart the compiled sidecar. No Rust source or v3 schema changed.
+
+Handover paused an authorized batch after its check. A test receipt changed owners while its old sidecar remained operational. Two packets reached the broker and their response was lost to the caller. Reopening original storage and resending under the new owner generated two physical duplicates. Handover uses sequential sidecar processes and an overlapping Java ownership transition. This does not prove orphan termination, concurrent sidecar fencing or two-host broker isolation. Terminate the old process tree and disable its egress as necessary. Legacy sidecar ingress remains externally fenced.

@@ -1,0 +1,9 @@
+# BSS and consumers
+
+The BSS SessionService and SessionStore use separate locked session and allocation rows. Kite validation, rotation and logout bind the stored generation. claimSockets is idempotent for the same consumer and instance and rejects another claimant. releaseSockets requires the recorded instance. MBDC HttpBrokerSessionClient and the Kite manager retain generation and transport checks. Stalled closure continues to occupy a slot. BSS cannot infer a gateway host or producer has been fenced. No Dhan allocation authority was inferred from Kite.
+
+A standby must leave alternate providers and sidecar off. Do not replace on BSS unavailability, credential rotation, pending close, missing allocation evidence or a stale local heartbeat. Pause any replacement until external process and network fencing, verified peer closure and an exact BSS instance comparison. Never repurpose a gateway UUID as a BSS instance. If session revocation or transport uncertainty intervenes, keep the reservation and reconcile again.
+
+KiteGenerationRecoveryTest, KiteTransportRecoveryTest and HttpBrokerSessionClientTest verify local controlled session scenarios. No live login or coordinated two-service takeover ran. A future BSS contract would need a durable binding of consumer, session, allocation and gateway generation, explicit closure receipts and idempotent takeover fencing at allocation and use. QFAE and Sentinel receive unchanged wire shapes. Six decoder checks do not imply either understands ownership health. No downstream writes.
+
+Read-only source pins for the assessment are [BSS](https://github.com/vishalsgite/broker-session-service/tree/0e650e4fbe1fa72a6f28433f3ee3e44f31c89f40), [QFAE](https://github.com/vishalsgite/Quantitative-Financial-Analytics-Engine/tree/7031f001a1f75923cbd139f1b599b1cdd34fff54) and [Sentinel](https://github.com/vishalsgite/nifty50-sentinel/tree/525390de12d909c1f88e024b095fd174f7618986).

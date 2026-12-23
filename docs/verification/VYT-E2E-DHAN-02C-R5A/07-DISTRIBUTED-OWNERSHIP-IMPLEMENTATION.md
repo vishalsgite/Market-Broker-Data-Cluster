@@ -1,0 +1,7 @@
+# Implementation
+
+LiveGatewayOwnership creates a unique owner UUID, locks the counter row, checks both possible incumbent records and verifies the high water against retained executions. It adds exactly one execution and active row, forcing synchronous commit on that transaction. Atomic rollback covers allocation and both inserts. The winner can start work only after commit. An ambiguous client response leaves the process blocked. A new process must inspect durable state. No retry can allocate through an open claim.
+
+The guard combines an exact database pin, elapsed-time local admission and an explicit operator barrier. Pinning locks the registration and high-water row for share. The operator statement takes the high-water lock for update and changes only one matching open execution before removing its matching pointer. The counter never resets. Explicit historical and standby roles return before acquiring any claim. A failed standby promotion must leave passive mode and go through normal startup.
+
+Live tick persistence, direct fallback tick replay, committed candle reconstruction and the configured native inbox use transaction pins. The native writer checks a completed immutable candidate group before writing. Authorization at that boundary permits already decided work to finish. It is never a durable acknowledgement. New replay requires another checked batch before IPC. Guarded private storage is still single owner. Existing frame, receipt, journal, timestamp, rename and force checks remain active.

@@ -1,0 +1,11 @@
+exercise,event,observation
+previous,BASE,cachedA=true activeB=true sqlRejected=true
+containers,RACE,applicants=2 active=1 rejected=1
+containers,PARTITION,suspended=1 resumedSame=1
+containers,SUCCESSOR,generation=2 staleWrites=0 currentWrites=1
+lost,AMBIGUOUS,claimCommitted=1 activeClient=0 secondBlocked=1
+lost,AMBIGUOUS,snapshotCommitted=1 suspended=1 failedChecks=3 releaseDenied=1 recoveredGeneration=2
+handover,TAKEOVER,412920400
+handover,HANDOVER,scheduled=102 old=2 withheld=10 recovered=10 new=90 physical=104 offset=104 sql=102 typed=102 duplicates=2 pending=0 unresolved=1 elapsedNs=13196881500
+handoverFinal,TAKEOVER,565038300
+handoverFinal,HANDOVER,scheduled=102 old=2 withheld=10 recovered=10 new=90 physical=104 offset=104 sql=102 typed=102 duplicates=2 pending=0 unresolved=1 elapsedNs=12788859300

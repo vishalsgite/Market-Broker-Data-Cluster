@@ -1,0 +1,13 @@
+# Cross-generation recovery
+
+The database can report a predecessor without its filesystem. Each generation opens an obligation even if it never reports a snapshot. Counts are sampled, nullable and may lag. Unknown is never zero. A lost process may have had more submissions, broker sends, SQL transactions or local files than its last sample. The successor sees unresolved predecessors. It must preserve the original storage or declare it unavailable.
+
+The independent JVM case leaves one actual file in A, publishes the pending snapshot and dies. B sees an empty private spool. After external restoration it opens A's directory with local exclusion, observes the inherited gap, compares the original frame and fails a simulated uncertain send without retirement. The separate compiled handover probe then exercises full recovery. It uses the original two packets after an ambiguous late IPC response. The SQL consumer verifies duplicate identity under the replacement transaction. Ten synthetic obligations withheld during transfer were retained by the test source. This cannot recover unobserved provider ticks.
+
+Do not move a directory while its owner, deferred writer or finalizer can mutate it. Establish exclusive access to the complete original directory including markers and diagnostics. Use the original binding, session and topic contract. Keep pending files when those dependencies cannot be proven. Later receipt of an acknowledged packet cannot be treated as a new live capture. Recover only through the admitted replacement. Discovery, transport and verification of inaccessible disks require an operator.
+
+## Continuously offered custody test
+
+PacedTransfer schedules 1,200 original Kite fixtures at 240/s over five seconds. The first owner accepts 400, then stops new admissions. During handover 77 offers reach the retained test source before replacement admission opens. The successor accepts all 800 remaining obligations, including those 77. The claim takes 39.3869 ms after clearance. No offer is dropped. The 1,200 scheduled coordinates and actual offers appear in paced.csv. Confirmation is recorded after the real disk future. The source retains queued frames in order, including complete identities and receipt clocks.
+
+The fixture restores private storage after the offer phase. The release sidecar, Kafka and the production listener apply 1,200 raw and 1,200 typed records at final offset 1,200. SQL checks frame against offset for every record. No pending or ordering error remains. This is a custody and recovery exercise. Publication after the offer phase is deliberately outside the latency workload. The supplier is a bounded synthetic oracle. No broker replay guarantee follows.

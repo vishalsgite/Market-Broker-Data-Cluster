@@ -1,0 +1,7 @@
+# Upgrade and rollback
+
+V54 is additive relative to V45 through V53. No historical migration is edited. PostgreSQL serializes the ALTER and Flyway applies the migration transactionally. Stop all old gateways and supervisors before upgrading. Back up the database and spool through the operator procedure. Preserve an existing active or unavailable incumbent as generation zero. Empty registration starts the first new owner at generation one. The old insert lacks a mandatory generation and is rejected. An already running old binary can still hold sockets and must be fenced separately.
+
+GatewayGenerationTest verifies occupied and empty upgrades, old inserts, counter regression, raw deletion, release, restart, acquisition contention and rollback. The genuine Spring historical startup runs the migration chain on isolated TimescaleDB. These runs do not qualify a real production restore, simultaneous migration by mixed binaries, or engine failure during DDL. Stop on interrupted schema history. Verify Flyway state, counter, ledger, constraints and active row before restarting. Avoid manual repairs that make a claim disappear.
+
+No binary downgrade to V45 clients is supported on the upgraded database. Coordinate recovery with supervisors disabled. A consistent older backup could roll back the whole counter and its evidence. Reject automatic restart after restore, leader change or split-brain until external generation and termination evidence have been checked. No production migration was run.
