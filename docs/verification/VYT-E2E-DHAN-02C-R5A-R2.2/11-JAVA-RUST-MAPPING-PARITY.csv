@@ -1,0 +1,12 @@
+boundary,control,evidence,expected and observed,verdict
+Production lookup table,same cardinality different UUID,Rust acknowledgement_checks_installed_identities_not_cardinality,wrong identity fails readback,PASS
+Repeated key in delta,Kite token 50001 A then B,Rust acknowledgement_checks_installed_identities_not_cardinality,B remains and same Dhan number can be independently revoked,PASS
+Snapshot then delta,actual isolated debug sidecar,MappingIncarnationTest.realSnapshotDeltaAndSupervisorReplacement,1 to 2 with A and B canonical keys verified,PASS
+Stale base,force old base after valid install,MappingIncarnationTest.realSnapshotDeltaAndSupervisorReplacement,delta rejected,PASS
+Sidecar unavailable,destroy child then change source to 3,MappingIncarnationTest.realSnapshotDeltaAndSupervisorReplacement,new process starts withheld then reconciles to 3 without further event,PASS
+Wrong count and version,controlled manager,MappingIncarnationTest.missingPartialWrongAndReplacedAcknowledgementsCannotAuthorize,no readiness,PASS
+Lost or unverified reply,absent ACK or negative identity readback,MappingIncarnationTest.missingPartialWrongAndReplacedAcknowledgementsCannotAuthorize,no readiness,PASS
+Delayed and reversed response opportunity,hold connection 1 while connection 2 requests refresh,MappingIncarnationTest.missingPartialWrongAndReplacedAcknowledgementsCannotAuthorize,serialized dispatch and only incarnation 2 confirms,PASS
+Database mirror,actual Java service and Rust binary,MappingIncarnationTest.committedRosterAndRollbackReachActualSidecar,three entries through A B A with distinct decisions and matching installed version,PASS
+Large native roster,30001 Java roster,Separate Java and native tests,No 30001-entry IPC claim,UNVERIFIED
+Live provider parity,provider-specific and release deployment,No broker access,disabled,BLOCKED

@@ -1,5 +1,21 @@
 # Runbooks
 
+## R5A-R2.2 pending activation
+
+Use a coordinated writer stop for V56 and deploy the matching Java and Rust binaries. Review the [upgrade procedure](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/15-DATABASE-MIGRATION-VERIFICATION.md). No live path is approved by this test.
+
+Inspect the latest decisions in a read-only administrative session.
+
+```sql
+SELECT activation, version_id, requested_at, mapped_at, applied_at, retired_at,
+       entries, failures, last_failure
+FROM kite_master_activation ORDER BY activation DESC LIMIT 10;
+```
+
+A missing `applied_at` means the current decision is pending. Preserve the source rows, any prior receipts, custody and failure evidence. Check the active master, duplicate authority, failed registration, snapshot count, canonical conflicts, contract terms and reference assignments. Allow bounded retry. When attempts are exhausted, correct the proven dependency under operator control and perform a validated restart or explicit authorized refresh. A rollback is a new activation. Old notifications and token aliases cannot authorize recovery.
+
+If the database is unavailable, treat identity as unknown. If the native version or acknowledgement fails, keep shadow forwarding ineligible and inspect the configured roster before retry. Never backdate availability, mark a run complete manually, drop a historical mapping or use a current token to repair an unqualified vintage.
+
 ## R5A-R2.1 uncertain prior fields
 
 Inspect publicationState for the affected token and the four quote health counters. After a failed history update keep views unavailable until an eligible independent baseline commits. Investigate pool and Redis failures, gateway generation, V55 selection and both aliases. Retain the source tick log. Neither a cached price nor a cold application process proves historical completeness. [Failure matrix](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/09-FAILURE-AND-RECOVERY.csv).

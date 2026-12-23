@@ -1,5 +1,13 @@
 # Known Issues
 
+## R5A-R2.2 review
+
+* **KI-69**. V56 tracks the incumbent activation and the fully applied roster separately. [Deterministic comparisons](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/07-ACTIVATION-AND-ROLLBACK.csv) include stale workers, rollback and restart. Full external roster convergence across deployment hosts remains unqualified.
+* **KI-81**. Rewritten snapshot batches could undercount successful inserts. The JDBC repository now measures the row-count change under the run lock. The [driver probe](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/results.txt) preserves the eight-row counterexample. Prior partial snapshots require independent reconciliation.
+* **KI-82**. A successful transport handshake could outlive mapping readiness. The managed sidecar now needs a verified acknowledgement from its own process incarnation and the committed roster. [Remaining gaps](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/18-REMAINING-GAPS.md) include deployed sizes and provider-specific evidence.
+
+* **KI-83**. On rollback after token reuse the first R2.2 candidate could admit an older economic observation for a previously seen contract if its Redis alias disappeared. [Reproduction](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/before/rebind.txt) and the post-fix control exercise a transactionally pinned canonical clock. The bounds are finite and do not reconstruct prior data.
+
 ## R5A-R2.1 review
 
 * **KI-80**. A later LTP could publish before a prior FULL and weaken the economic floor. [Ordered submission](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/05-ORDERING-ARCHITECTURE.md) fixes the reproduced path. Pending projections and failure records remain in memory. Never equate a process restart with complete tick recovery.

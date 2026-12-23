@@ -1,0 +1,4 @@
+stage,module,exit,build
+native,c26cfd2fe4753ebace88bc22c667d3ca62eb335154aabf472bb151c8b71a4ac9,cargo-0,Finished `test` profile [unoptimized + debuginfo] target(s) in 7.21s
+release,c26cfd2fe4753ebace88bc22c667d3ca62eb335154aabf472bb151c8b71a4ac9,cargo-0,Finished `release` profile [optimized] target(s) in 6.56s
+debug,c26cfd2fe4753ebace88bc22c667d3ca62eb335154aabf472bb151c8b71a4ac9,cargo-0,Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s

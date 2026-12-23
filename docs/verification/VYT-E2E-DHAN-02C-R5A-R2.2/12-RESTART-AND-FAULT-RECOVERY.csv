@@ -1,0 +1,10 @@
+case,fault,boundary,disposition,assertion,verdict
+F,abrupt child process exit 72,after second registration,old committed members remain in SQL and new activation stays ineligible until startup,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+H,missed listener notification,committed activation before startup event,startup uses retained master,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+G1 G2 G3,registration throws,first middle last,rollback pending then explicit scheduled reconciliation succeeds,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Budget,three failed attempts,separate resolver contexts,health DOWN and fourth scheduled call does no work then fresh event repairs,MasterOverlapTest.anotherProcessAndRetryCeilingAreObservable,PASS
+Wide,hold registration 501 then supersede,1024 instruments,no partial SQL memberships then 1024 exact after reopen,MasterOverlapTest.interruptedWideRosterReconcilesAfterFirstSnapshotBatch,PASS
+Upgrade,two active legacy claims,populated PostgreSQL,migration rejected then explicit fixture correction and restart,MasterOverlapTest.populatedUpgradeAndConflictingIncumbents,PASS
+Alias,activation competing with actual Lua execution,Redis and PostgreSQL,row lock delays activation until publication finishes,QuoteActivationTest.activationAndRedisPublicationAreOrdered,PASS
+Custody,existing R2 saturation and crash assertions,isolated local fixture,781 each with crash uncertainty still visible in separate control,results.txt,PASS
+Archive,original missing receipt coordinates,historical process,236 unresolved,R2 register and R1 failed evidence,BLOCKED

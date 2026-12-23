@@ -1,0 +1,14 @@
+case,input,result,evidence,verdict
+Same economic attributes,Two provider bindings with explicit identical NFO attributes and equivalent strike decimals,One canonical UUID with separate provider keys,MasterOverlapTest.equivalentProviderContractAndConflictingSpecifications,PASS
+Real format difference,Synthetic Dhan NSE_FNO identity vs Kite NFO-OPT with same numerical ID,Native UUID cb5c041e-c9e0-3d13-9a53-fc768cb4889b differs from Kite,DhanInstrumentMappingSyncServiceTest.syntheticSegmentsAndMatchingDoNotUseSymbolSimilarity,PASS
+Same numeric security,50001 in NSE_EQ and NSE_FNO,4295017297 and 8589984593,DhanInstrumentMappingSyncServiceTest.syntheticSegmentsAndMatchingDoNotUseSymbolSimilarity,PASS
+Lot conflict,Same canonical candidate with lot 65 against 70,reject and retain 70,MasterOverlapTest.equivalentProviderContractAndConflictingSpecifications,PASS
+Tick conflict,Same canonical candidate with tick 0.10 against 0.05,reject and retain 0.05,MasterOverlapTest.equivalentProviderContractAndConflictingSpecifications,PASS
+Normalized spelling and strike scale,Fixed seed 522 with 160 venue and expiry cases,160 independent expected keys and no collision,MasterOverlapTest.independentNormalizedContractKeys,PASS
+Same symbol different venue or segment,Constant symbol and independent venues,different identities,CanonicalInstrumentIdGeneratorTest and independentNormalizedContractKeys,PASS
+CE and PE same strike and expiry,Identical other dimensions,different UUID,CanonicalInstrumentIdGeneratorTest.ceAndPeWithIdenticalStrikeAndExpiryProduceDifferentCanonicalIds,PASS
+Same strike different expiry,Distinct contract date,different UUID,CanonicalInstrumentIdGeneratorTest.differentExpiriesForTheSameStrikeAndUnderlyingProduceDifferentCanonicalIds,PASS
+Futures and options,Kite zero and Dhan sentinel versus actual strike and side,correct absence on future,StreamingCsvInstrumentParserTest and DhanScripMasterParserTest,PASS
+Indices,NIFTY 50 and INDIA VIX plus bank index as synthetic reference,Separate canonical and reference rows,MarketDataServiceApplicationTests.qualifyAsynchronousRoster,PASS
+Weekly versus monthly,Different dates in parser and synthetic contract keys,Date distinguishes contracts. No separate product-cycle authority for coincident dates,DhanScripMasterParserTest and independentNormalizedContractKeys,PARTIAL
+Provider reference conflict,Unreviewed equivalences or conflicting native terms,No automatic crosswalk or authority promotion,Configured mappings remain separate,BLOCKED

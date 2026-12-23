@@ -1,0 +1,4 @@
+scope,first,last,eligible,mapped,outside,unsupported,equivalent,invalid,ambiguous,failed,pending,recovered,missing,wrong,verdict
+INDEX,1,3,3,3,0,0,0,0,0,0,0,0,0,0,PASS
+EQUITY,4,30000,29997,29997,0,0,0,0,0,0,0,0,0,0,PASS
+OPTION,30001,30001,1,1,0,0,0,0,0,0,0,0,0,0,PASS

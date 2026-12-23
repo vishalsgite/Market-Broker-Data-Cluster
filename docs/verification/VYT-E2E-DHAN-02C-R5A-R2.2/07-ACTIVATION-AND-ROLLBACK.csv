@@ -1,0 +1,11 @@
+case,target,expected,actual,lot,missing,extra,completeSizeRuns,matched,coordination,verdict
+A,2,5e457226-712e-3144-a547-9cc53467c314,5e457226-712e-3144-a547-9cc53467c314,2,0,0,1,true,paused A while B requested,PASS
+B,2,5e457226-712e-3144-a547-9cc53467c314,5e457226-712e-3144-a547-9cc53467c314,2,0,0,2,true,B installs before delayed A body,PASS
+C,4,9ee123f1-5b9c-3769-882f-1fa01746b4af,9ee123f1-5b9c-3769-882f-1fa01746b4af,4,0,0,3,true,A held through D,PASS
+D,1,67711a02-a470-32a7-a6af-0abea6e1f2e7,67711a02-a470-32a7-a6af-0abea6e1f2e7,1,0,0,6,true,first rollback to A,PASS
+E,1,67711a02-a470-32a7-a6af-0abea6e1f2e7,67711a02-a470-32a7-a6af-0abea6e1f2e7,1,0,0,6,true,old B delivered after A reinstated,PASS
+G1,5,c90c3b92-813f-3a33-9eec-cc92e3ce854b,c90c3b92-813f-3a33-9eec-cc92e3ce854b,5,0,0,7,true,fault before first,PASS
+G2,6,97876378-80ab-377f-85f1-0ce3e555aac2,97876378-80ab-377f-85f1-0ce3e555aac2,6,0,0,8,true,fault before second,PASS
+G3,7,c92c58f0-c8e0-332d-9764-a355cbaae5a9,c92c58f0-c8e0-332d-9764-a355cbaae5a9,7,0,0,9,true,fault before last,PASS
+H,8,8cad6bfa-3e1e-3d69-8cac-92d87f317551,8cad6bfa-3e1e-3d69-8cac-92d87f317551,8,0,0,10,true,startup with notification lost,PASS
+F,9,a1b984a6-c65c-336c-b453-3cfeea7b8a95,a1b984a6-c65c-336c-b453-3cfeea7b8a95,9,0,0,11,true,child exit during second registration,PASS

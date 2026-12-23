@@ -1,0 +1,14 @@
+# Where identity enters and where it is checked
+
+| Boundary | Authority and disposition |
+|---|---|
+| Kite provider and CSV | RawQuotePacket carries token and economic values. The wire does not specify a master vintage, canonical UUID, expiry, lot or strike. StreamingCsvInstrumentParser and InstrumentMasterServiceImpl validate reference rows. The instrument table carries exchange token, venue, segment, symbol and native type. Derivative rows supply underlying, expiry, strike and side. Index references are nontradable where configured. |
+| Activation | JdbcInstrumentRepository switches ACTIVE under its master lock. InMemoryInstrumentResolver prepares then installs a view. The Spring event is emitted after local installation, with a separate startup path. A status change and successful installation of canonical state are different events. |
+| Canonical key | CanonicalInstrumentAttributes.identityKey and CanonicalInstrumentIdGenerator use normalized exchange, segment, class, underlying, expiry, decimal strike, option side and symbol. Provider and provider ID qualify the binding. Tick size and lot are versioned terms, outside the UUID key. |
+| History | Provider mappings have effective intervals. V56 adds the specific activation and its evidence run. Provider snapshots and contract terms preserve observed inputs. An older capture cannot acquire a new identity just because the token is the same. |
+| Capture and receipt | Delivery names the provider, source process generation, frame, packet and component. The receipt selects an activation. Exchange time remains economic time. Knowledge requires recorded application evidence. Local frame positions have no exchange-sequence meaning. |
+| Derived effects | DefaultTickNormalizationMapper uses reference data for scale. CanonicalInstrumentIdResolver qualifies tick and bucket lookups. LiveGatewayOwnership supplies a different gateway generation. A cache receipt also names its activation. Redis is usable only through the managed read checks. |
+| Dhan | DhanScripMasterParser builds a segment-qualified key with native security ID and converts tick paise. DhanInstrumentMappingResolver is a separate configured historical path that rejects missing or conflicting inputs. ProviderInstrumentMappingSyncScheduler supplies optional refresh opportunities. No provider download took place. |
+| Rust | The Java control plane sends the committed registry. Rust holds a replaceable lookup table. The native shadow roster still requires explicit pinned settings. Neither IPC success nor a health check promotes market data. |
+
+The one-day session, receipt and price timestamps answer different questions. No source sequence, fine-grained provider publication time, exact SQL commit clock or gateway authority is inferred from a UUID. Native terms that are not provided remain unqualified.

@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### R5A-R2.2 activation and identity
+
+[Mapping evidence](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/01-EXECUTIVE-VERDICT.md) covers the durable activation sequence, bounded reconciliation, historical decisions, V56 quote eligibility and the native mapping acknowledgement. A resolver cache load alone cannot authorize canonical publication. Keep live acquisition disabled. Cross-host, archive and provider qualification remain open.
+
 ### R5A-R2.1 ordered quote publication
 
 [Reproduction and results](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/01-EXECUTIVE-VERDICT.md). The controlled validator and direct paths preserve frame 2 history for a later LTP across all six attempted schedules. Shared ownership pins and destination checks remain mandatory. Pending cache state is process-local. Independent host continuity and live activation remain blocked.

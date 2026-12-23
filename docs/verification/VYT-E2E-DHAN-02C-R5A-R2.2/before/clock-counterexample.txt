@@ -1,0 +1,25 @@
+--- a/src/main/java/com/marketdata/persistence/writer/RedisQuoteCacheWriter.java
++++ b/src/main/java/com/marketdata/persistence/writer/RedisQuoteCacheWriter.java
+@@ -311,20 +310,0 @@
+-    private static java.math.BigDecimal epochNanos(Instant time) {
+-        return time==null?null:java.math.BigDecimal.valueOf(time.getEpochSecond()).movePointRight(9)
+-                .add(java.math.BigDecimal.valueOf(time.getNano()));
+-    }
+-
+-    // Claim the canonical clock inside the same transaction as the V55 receipt.
+-    // A later command failure rolls both back. This carries no price or prior data.
+-    private boolean advanceClock(JdbcTemplate jdbc,QuoteSnapshot quote) {
+-        return jdbc.update("""
+-                INSERT INTO kite_quote_clock AS prior(canonical_instrument_id,receipt_ns,exchange_floor_ns,valid_until)
+-                VALUES(?,?,?,clock_timestamp()+? * interval '1 second')
+-                ON CONFLICT (canonical_instrument_id) DO UPDATE SET receipt_ns=excluded.receipt_ns,
+-                    exchange_floor_ns=excluded.exchange_floor_ns,valid_until=excluded.valid_until
+-                WHERE prior.valid_until<=clock_timestamp() OR
+-                     (excluded.receipt_ns>=prior.receipt_ns AND (prior.exchange_floor_ns IS NULL OR
+-                       excluded.exchange_floor_ns>=prior.exchange_floor_ns))
+-                """,java.util.UUID.fromString(quote.canonicalInstrumentId()),epochNanos(quote.lastUpdated()),
+-                epochNanos(quote.evidence().exchangeFloor()),QUOTE_TTL.toSeconds())==1;
+-    }
+-
+@@ -360 +339,0 @@
+-        if (activation!=null && !advanceClock(jdbc,selected)) return null;

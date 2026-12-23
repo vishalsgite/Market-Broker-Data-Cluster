@@ -1,5 +1,14 @@
 # Configuration Reference
 
+## R5A-R2.2 mapping recovery
+
+| Setting | Default | Behavior |
+|---|---|---|
+| `marketdata.mapping.reconcile-ms` | 30000 | Positive fixed delay in milliseconds between checks of the local resolver, pending Kite activation and Rust mirror. |
+| `marketdata.mapping.max-attempts` | 3 | Positive failure ceiling for scheduled Kite installation retries. A new explicit event may retry an existing decision. |
+
+Keep the broker, gateway and native enablement switches unchanged. The local resolver can be populated before canonical readiness. A native pin must match the committed master, mapping version and canonical identities. Use the [operating procedure](RUNBOOKS.md#r5a-r22-pending-activation).
+
 ## R5A-R2.1 quote dispatch
 
 `marketdata.quote.max-outstanding` is a positive count, default 4096. This is the per-owner budget across active and queued cache work. The same limit separately bounds blocked token records. A key receives a single FIFO drain. A full budget can withhold a derived quote while tick custody proceeds independently. Monitor quotePending, quoteUncertain, quoteFailures and quoteStopped on gateway health. [Ordering and recovery](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/05-ORDERING-ARCHITECTURE.md).

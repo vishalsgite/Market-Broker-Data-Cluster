@@ -1,0 +1,11 @@
+number,scenario,actual evidence,assertion,verdict
+1,Stable master FULL FULL LTP,103 with absent current fields and prior 1000 200 OHLC 101 106 92 100 floor 10:00:02 IST,QuoteActivationTest and 12 QuoteOrderingTest schedule traces,PASS
+2,Queued old write,old write released after activation and no longer eligible,QuoteActivationTest,PASS
+3,Reused token,B LTP has no A prior and both B aliases agree,QuoteActivationTest,PASS
+4,Change during Redis publication,database switch waits for lock then old authority becomes ineligible,QuoteActivationTest,PASS
+5,Mapping unavailable,no current result while pending,QuoteActivationTest and MasterOverlapTest,PASS
+6,Historical A quote replay during B,A identity preserved in historical lookup and withheld as B current,MasterOverlapTest and QuoteActivationTest,PASS
+7,ABA and delayed old B,old capture cannot publish after rollback and stale event cannot reinstall B,QuoteActivationTest and MasterOverlapTest,PASS
+8,Owner replacement while mapping pending,old gateway fenced and no current quote until successor publication,QuoteActivationTest,PASS
+9,Reopen application components,new database context and Redis connection resolve B and first new quote has no inherited fields,QuoteActivationTest,PASS
+10,Canonical clock after Redis eviction and rollback,99.00 previously visible at 10:00:01 now withheld and a newer valid A succeeds,QuoteActivationTest and before/rebind.txt,PASS

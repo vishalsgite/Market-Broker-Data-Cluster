@@ -1,0 +1,14 @@
+scenario,token,captureDecision,expected,observed,assertion,verdict
+Capture A replayed during B,50001,A,NIFTY 25000 CE 2027-01-05,67711a02-a470-32a7-a6af-0abea6e1f2e7 and CE,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Capture B,50001,B,NIFTY 25500 PE 2027-01-12,5e457226-712e-3144-a547-9cc53467c314 and PE,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Capture A requested against B,50001,A,unknown,empty,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+No recorded original master,50001,unknown,unknown,empty,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Cut one nanosecond before application,50001,B,unknown,empty,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Cut exactly on application,50001,B,qualified,present,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Observation after knowledge cut,50001,A reactivated,unknown,empty,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Bucket split by switch,50001,A to B,no single binding,empty,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Missing pending activation,50001,B pending,no point lookup,empty,MasterOverlapTest.equivalentProviderContractAndConflictingSpecifications,PASS
+Old raw reference rows after supersession,roster 3,C skipped,three instruments and one derivative,three instruments and one derivative,MasterOverlapTest.activationOrderRollbackFailureAndRestart,PASS
+Before V56 bootstrap,50001,older unqualified interval,unknown,empty,MasterOverlapTest.populatedUpgradeAndConflictingIncumbents,PASS
+Expired or ambiguous configured historical mapping,synthetic,Dhan historical adapter,preserve legacy restrictions,existing checks retained,DhanHistoricalClientTest and Dhan integration notes,PARTIAL
+Historical archive completeness,all,unknown,independent vintage proof,no new archive proof,G24,BLOCKED
