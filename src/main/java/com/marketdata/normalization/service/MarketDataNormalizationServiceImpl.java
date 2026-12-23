@@ -101,17 +101,34 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         }
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.instrument.kite.KiteMappingAuthority mapping;
+
+    private boolean qualified(Instrument observed) {
+        if (mapping==null) return true;
+        if (observed==null) return false;
+        try {
+            return mapping.live(observed.instrumentToken(),false)
+                    .filter(b->b.master().equals(observed.versionId()) && b.venue().equals(observed.exchange())
+                            && b.segment().equals(observed.segment())).isPresent();
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            return false;
+        }
+    }
+
     private NormalizationResult normalizeAndRouteWithTrace(RawQuotePacket rawPacket, String traceId) {
         long startNanos = System.nanoTime();
         EnrichedNormalizedEvent enrichedEvent;
 
         try {
-            // 1. Sub-microsecond In-Memory Instrument Metadata Lookup
-            Instrument instrument = instrumentResolver.resolveByToken(rawPacket.instrumentToken()).orElse(null);
-
-            // 2. Execute Price, Unit, Depth, and Timestamp Normalization
-            // Compatibility inputs without a captured envelope retain the legacy clock.
+            // Select the master that covered receipt before applying its price scale.
             Instant ingressTimestamp = rawPacket.origin() == null ? nanoClock.instant() : rawPacket.origin().receivedAt();
+            var cached=instrumentResolver.resolveByToken(rawPacket.instrumentToken());
+            // A freshly downloaded decimal and the persisted NUMERIC value may
+            // differ only in scale. Use the exact resolver object for its version.
+            Instrument instrument=mapping==null ? cached.orElse(null)
+                    : mapping.atReceipt(rawPacket.instrumentToken(),ingressTimestamp)
+                            .map(row->cached.filter(i->i.versionId().equals(row.versionId())).orElse(row)).orElse(null);
             enrichedEvent = normalizationMapper.mapToNormalizedEvent(rawPacket, instrument, ingressTimestamp);
 
         } catch (Exception e) {
@@ -141,9 +158,10 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         Instrument resolvedInstrument = enrichedEvent.context().instrument();
         QualityCheckResult qualityResult;
         try {
+            boolean eligible=qualified(resolvedInstrument);
             qualityResult = instrumentResolver.withCurrentInstrument(tick.instrumentToken(),
                     current -> qualityValidator.validate(tick, PIPELINE_SOURCE_KITE_WS,
-                            Objects.equals(resolvedInstrument, current.orElse(null)) ? resolvedInstrument : null));
+                            eligible && Objects.equals(resolvedInstrument, current.orElse(null)) ? resolvedInstrument : null));
         } catch (RuntimeException failure) {
             if (ticket != null) ticket.cancelAdmission();
             throw failure;

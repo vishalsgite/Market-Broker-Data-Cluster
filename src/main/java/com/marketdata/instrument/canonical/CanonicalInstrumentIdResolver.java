@@ -14,29 +14,44 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Read-optimized, in-memory (provider, providerInstrumentId) -> canonicalInstrumentId
- * cache for the Java publish hot path (Phase 3 mandate: Kafka partitioning must use
- * the canonical instrument id, never a temporary provider token, and lookups must
- * never make a per-tick DB/REST call).
- *
- * <p>Mirrors the existing Rust {@code InMemoryInstrumentMapper} pattern and the
- * established {@link RuntimeException} never-escape discipline of
- * {@code com.marketdata.rustsidecar.mapping.RustMappingSyncService}: the cache is
- * populated with an initial full snapshot at startup ({@link #loadInitialSnapshot()})
- * and kept current via {@link MappingChangedEvent} without ever issuing a blocking
- * repository call from a publisher thread.
- *
- * <p>A cache miss (unmapped provider token, not-yet-synced new instrument, or startup
- * race before {@link #loadInitialSnapshot()} completes) resolves to {@link Optional#empty()}.
- * Per the Phase 3 decision, callers fall back to token-based partitioning on a miss
- * rather than quarantining -- see {@code PartitionKeyResolver}.
+ * Managed Kite lookups consult durable activation evidence. The legacy event
+ * cache remains applicable to other providers. An unresolved identity keeps
+ * raw custody and cannot qualify a canonical observation.
  */
 @Component
 public class CanonicalInstrumentIdResolver {
 
     private static final Logger log = LoggerFactory.getLogger(CanonicalInstrumentIdResolver.class);
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.instrument.kite.KiteMappingAuthority authority;
     private final CanonicalInstrumentMappingService mappingService;
+
+    public static Optional<String> captured(CanonicalInstrumentIdResolver resolver, ProviderName provider,
+                                            com.marketdata.common.models.NormalizedTick tick) {
+        if (resolver.authority==null || provider!=ProviderName.KITE)
+            return resolver.resolve(provider,tick.instrumentToken());
+        var wire=tick.wireObservation();
+        if (wire==null || wire.delivery()==null || !provider.name().equals(wire.delivery().provider()))
+            return Optional.empty();
+        return qualified(()->resolver.authority.historical(tick.instrumentToken(),wire.masterVersion(),
+                tick.systemIngressTimestamp(),Instant.now()).map(b->b.canonical().toString()));
+    }
+
+    public static Optional<String> interval(CanonicalInstrumentIdResolver resolver, ProviderName provider,
+                                            long token,Instant start,Instant end) {
+        if (resolver.authority==null || provider!=ProviderName.KITE) return resolver.resolve(provider,token);
+        return qualified(()->resolver.authority.interval(token,start,end));
+    }
+
+    private static Optional<String> qualified(java.util.function.Supplier<Optional<String>> lookup) {
+        try {
+            return lookup.get();
+        } catch (org.springframework.dao.DataAccessException offline) {
+            log.warn("Kite canonical identity unavailable ({})",offline.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
     private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
     private final AtomicLong loadedSnapshotVersion = new AtomicLong(-1);
 
@@ -91,15 +106,25 @@ public class CanonicalInstrumentIdResolver {
     }
 
     public Optional<String> resolve(ProviderName provider, String providerInstrumentId) {
+        if (authority!=null && provider==ProviderName.KITE) {
+            try {
+                long token=Long.parseLong(providerInstrumentId);
+                if (!Long.toString(token).equals(providerInstrumentId)) return Optional.empty();
+                return qualified(()->authority.live(token,false).map(b->b.canonical().toString()));
+            } catch (NumberFormatException invalid) {
+                return Optional.empty();
+            }
+        }
         return Optional.ofNullable(cache.get(key(provider, providerInstrumentId)));
     }
 
     /** Number of currently-resolvable entries held in the cache (test/diagnostic use). */
     public int size() {
-        return cache.size();
+        return cache.size() + (authority==null ? 0 : authority.current().filter(a->a.ready()).map(a->a.entries()).orElse(0));
     }
 
     private void applyEntry(ProviderName provider, String providerInstrumentId, String canonicalInstrumentId, MappingEntryStatus status) {
+        if (authority!=null && provider==ProviderName.KITE) return;
         String k = key(provider, providerInstrumentId);
         if (status == MappingEntryStatus.ACTIVE && canonicalInstrumentId != null) {
             cache.put(k, canonicalInstrumentId);

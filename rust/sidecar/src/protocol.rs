@@ -125,10 +125,10 @@ pub enum SidecarMessage {
     /// Full snapshot applied successfully; the sidecar's mapper is now at
     /// `snapshot_version` with `accepted_entries` active mappings. `request_id`
     /// echoes the triggering `MappingSnapshot.request_id` verbatim.
-    MappingSnapshotAck { request_id: String, snapshot_version: u64, accepted_entries: usize },
+    MappingSnapshotAck { request_id: String, snapshot_version: u64, accepted_entries: usize, verified: bool },
     /// Incremental delta applied successfully; the sidecar's mapper is now at
     /// `new_version`. `request_id` echoes the triggering `MappingDelta.request_id`.
-    MappingDeltaAck { request_id: String, new_version: u64, accepted_entries: usize },
+    MappingDeltaAck { request_id: String, new_version: u64, accepted_entries: usize, verified: bool },
     /// Delta rejected because the sidecar's actual current version did not match
     /// the delta's declared `base_version`. Java must respond by pushing a full
     /// `MappingSnapshot` built from `current_version` onward. `request_id` echoes

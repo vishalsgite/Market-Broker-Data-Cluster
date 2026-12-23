@@ -120,6 +120,7 @@ class HistoricalArchiveOutboxPostgresTest {
                 .baselineDescription("Pre-V19 schema not needed except the stubs above (now including archive_manifests)")
                 .baselineOnMigrate(true)
                 .load();
+        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
         flyway.baseline();
         flyway.migrate();
     }

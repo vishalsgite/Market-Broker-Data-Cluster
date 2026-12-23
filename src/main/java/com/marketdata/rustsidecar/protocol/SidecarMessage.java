@@ -83,14 +83,16 @@ public sealed interface SidecarMessage {
     record MappingSnapshotAck(
             @JsonProperty("request_id") String requestId,
             @JsonProperty("snapshot_version") long snapshotVersion,
-            @JsonProperty("accepted_entries") int acceptedEntries
+            @JsonProperty("accepted_entries") int acceptedEntries,
+            @JsonProperty("verified") boolean verified
     ) implements SidecarMessage {}
 
     /** Incremental delta applied; the sidecar's mapper is now at {@code newVersion}. */
     record MappingDeltaAck(
             @JsonProperty("request_id") String requestId,
             @JsonProperty("new_version") long newVersion,
-            @JsonProperty("accepted_entries") int acceptedEntries
+            @JsonProperty("accepted_entries") int acceptedEntries,
+            @JsonProperty("verified") boolean verified
     ) implements SidecarMessage {}
 
     /**

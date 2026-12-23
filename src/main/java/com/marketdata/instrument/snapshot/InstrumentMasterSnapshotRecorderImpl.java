@@ -63,6 +63,8 @@ public class InstrumentMasterSnapshotRecorderImpl implements InstrumentMasterSna
         private final ProviderName provider;
         private final LocalDate snapshotDate;
         private final UUID runId;
+
+        @Override public UUID runId() { return runId; }
         private final List<InstrumentMasterSnapshotRepository.PendingEntry> buffer = new ArrayList<>(FLUSH_BATCH_SIZE);
         private final AtomicInteger totalPersisted = new AtomicInteger(0);
         private final AtomicBoolean terminal = new AtomicBoolean(false);

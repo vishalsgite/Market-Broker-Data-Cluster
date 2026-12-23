@@ -139,7 +139,8 @@ public class CandleCorrectionOutboxDispatcher {
                 return;
             }
             String canonicalId = entry.canonicalId() == null
-                    ? canonicalIdResolver.resolve(liveProvider.current(), record.instrumentToken()).orElse(null)
+                    ? CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), record.instrumentToken(),
+                            record.correctedCandle().bucketStartTime(), record.correctedCandle().bucketEndTime()).orElse(null)
                     : entry.canonicalId().toString();
             EventMetadata metadata = "COMMITTED_TICK_RECONSTRUCTION".equals(record.reason())
                     ? stableMetadata(entry, EventType.CANDLE_CORRECTED, record.instrumentToken(), record.appliedAt(), traceId)

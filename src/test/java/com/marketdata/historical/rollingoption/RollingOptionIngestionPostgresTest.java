@@ -107,6 +107,7 @@ class RollingOptionIngestionPostgresTest {
                 .baselineDescription("Pre-V40 schema not needed -- V40 is self-contained")
                 .baselineOnMigrate(true)
                 .load();
+        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
         flyway.baseline();
         flyway.migrate();
     }

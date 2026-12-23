@@ -28,7 +28,6 @@ import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -45,9 +44,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * instrument-master module itself considers its active instrument set to have changed.
  *
  * <p>No instrument identity is fabricated here: all canonical ids are derived by
- * {@link CanonicalInstrumentMappingService#registerMapping}. Structurally invalid rows
- * (e.g. index rows with a zero lot size) are persisted by that service as {@code INVALID}
- * for audit and never resolve -- identical behavior to the Dhan/Angel One sync services.
+ * {@link CanonicalInstrumentMappingService#registerMapping}.
+ * The installed authority selects the database activation on each wakeup.
+ * Any invalid or failed registration makes the entire install ineligible.
+ * The direct list adapter exists for standalone contexts without a master database.
  *
  * <p>A token present in both the {@code instruments} and {@code derivatives} lists (every
  * {@link DerivativeContract} row's underlying {@link Instrument} row is also carried in
@@ -67,7 +67,6 @@ public class KiteInstrumentMappingSyncService {
     private final InstrumentMasterSnapshotRecorder snapshotRecorder;
     private final InstrumentContractSpecHistoryRecorder contractSpecRecorder;
     private final ReferenceIndexCatalogSeeder referenceIndexCatalogSeeder;
-    private final AtomicBoolean syncInProgress = new AtomicBoolean(false);
 
     public KiteInstrumentMappingSyncService(CanonicalInstrumentMappingService mappingService) {
         this(mappingService, NoOpInstrumentMasterSnapshotRecorder.INSTANCE);
@@ -117,31 +116,72 @@ public class KiteInstrumentMappingSyncService {
         this.referenceIndexCatalogSeeder = referenceIndexCatalogSeeder;
     }
 
-    @EventListener
-    public void onInstrumentMasterSynced(InstrumentMasterSyncedEvent event) {
-        Thread.ofVirtual().name("kite-instrument-mapping-sync").start(() -> {
-            try {
-                sync(event.instruments(), event.derivatives());
-            } catch (RuntimeException e) {
-                log.error("Kite instrument mapping sync failed for version {}", event.versionId(), e);
-            }
-        });
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private KiteMappingAuthority authority;
+    @org.springframework.beans.factory.annotation.Value("${marketdata.mapping.max-attempts:3}")
+    private int maxAttempts=3;
+    private boolean running;
+    private InstrumentMasterSyncedEvent pending;
+
+    @jakarta.annotation.PostConstruct
+    void validate() {
+        if (maxAttempts<1) throw new IllegalArgumentException("Positive mapping attempt budget required");
     }
 
-    /** Registers mappings for the given instrument set. Returns null if a sync is already running. */
-    public SyncSummary sync(List<Instrument> instruments, List<DerivativeContract> derivatives) {
-        if (!syncInProgress.compareAndSet(false, true)) {
-            log.warn("Kite instrument mapping sync already in progress; ignoring request");
-            return null;
-        }
+    @EventListener
+    public synchronized void onInstrumentMasterSynced(InstrumentMasterSyncedEvent event) {
+        // The managed worker uses only the latest durable activation, never the
+        // callback's order or UUID. Keep one wake-up, including during shutdown races.
+        pending=event;
+        if (running) return;
+        running=true;
         try {
-            return syncFrom(instruments, derivatives);
-        } finally {
-            syncInProgress.set(false);
+            Thread.ofVirtual().name("kite-instrument-mapping-sync").start(this::drain);
+        } catch (RuntimeException | Error failure) {
+            running=false;
+            throw failure;
         }
+    }
+
+    public synchronized boolean busy() { return running; }
+
+    private void drain() {
+        for (;;) {
+            InstrumentMasterSyncedEvent request;
+            synchronized (this) {
+                request=pending;
+                if (request==null) {
+                    running=false;
+                    return;
+                }
+                pending=null;
+            }
+            try {
+                sync(request.instruments(),request.derivatives());
+            } catch (RuntimeException failure) {
+                log.warn("Kite roster installation withheld ({})", failure.getClass().getSimpleName());
+            }
+        }
+    }
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString="${marketdata.mapping.reconcile-ms:30000}")
+    public void reconcilePending() {
+        if (authority==null || busy()) return;
+        authority.current().filter(a->!a.ready() && a.failures()<maxAttempts).ifPresent(a->
+                onInstrumentMasterSynced(new InstrumentMasterSyncedEvent(a.master(),List.of(),List.of())));
+    }
+
+    public SyncSummary sync(List<Instrument> instruments, List<DerivativeContract> derivatives) {
+        if (authority!=null) return authority.reconcile(this);
+        return syncFrom(instruments,derivatives);
     }
 
     SyncSummary syncFrom(List<Instrument> instruments, List<DerivativeContract> derivatives) {
+        return registerRoster(instruments,derivatives).summary();
+    }
+
+    record Batch(SyncSummary summary, java.util.UUID run) {}
+    Batch registerRoster(List<Instrument> instruments, List<DerivativeContract> derivatives) {
         AtomicInteger registered = new AtomicInteger();
         AtomicInteger invalid = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
@@ -181,7 +221,7 @@ public class KiteInstrumentMappingSyncService {
 
         SyncSummary summary = new SyncSummary(instruments.size(), derivatives.size(), registered.get(), invalid.get(), failed.get());
         log.info("Kite instrument mapping sync complete: {}", summary);
-        return summary;
+        return new Batch(summary,snapshotSession.runId());
     }
 
     private InstrumentMasterSnapshotRecorder.SnapshotRecordingSession beginSnapshotSafely(ProviderName provider) {

@@ -71,6 +71,28 @@ public class RustSidecarLifecycleManager {
      * events until required mapping synchronization succeeds").
      */
     private final AtomicBoolean mappingSynced = new AtomicBoolean(false);
+    private final Object mappingLock = new Object();
+    private volatile long incarnation;
+    private volatile long appliedVersion;
+    private volatile long appliedActivation;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.instrument.kite.KiteMappingAuthority authority;
+
+    public long incarnation() { return incarnation; }
+
+    public void invalidateMapping() { mappingSynced.set(false); }
+
+    public com.marketdata.rustsidecar.nativefeed.NativeSettings pinnedRoster() { return shadow; }
+
+    public boolean confirmMapping(long process,long activation,long version) {
+        synchronized (mappingLock) {
+            if (process!=incarnation || state.get()!=State.HEALTHY || client.get()==null) return false;
+            appliedVersion=version;
+            appliedActivation=activation;
+            mappingSynced.set(true);
+            return true;
+        }
+    }
 
     public RustSidecarLifecycleManager(RustSidecarProperties properties, ApplicationEventPublisher eventPublisher) {
         this.properties = properties;
@@ -188,7 +210,15 @@ public class RustSidecarLifecycleManager {
      * or stale in-memory mapping table.
      */
     public boolean isReadyForProductionFrames() {
-        return state.get() == State.HEALTHY && mappingSynced.get();
+        long process=incarnation;
+        if (state.get()!=State.HEALTHY || !mappingSynced.get()) return false;
+        try {
+            if (authority!=null && (authority.syncVersion()!=appliedVersion
+                    || authority.current().filter(a->a.ready() && a.id()==appliedActivation).isEmpty())) return false;
+            return process==incarnation && mappingSynced.get() && state.get()==State.HEALTHY;
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            return false;
+        }
     }
 
     /**
@@ -196,6 +226,7 @@ public class RustSidecarLifecycleManager {
      * been pushed to and acknowledged by the current sidecar process instance.
      */
     public void markMappingSynced() {
+        if (authority!=null) throw new IllegalStateException("Managed sidecar requires verified acknowledgement");
         mappingSynced.set(true);
     }
 
@@ -406,7 +437,11 @@ public class RustSidecarLifecycleManager {
         try (RustSidecarClient c = RustSidecarClient.connect(
                 properties.bindHost(), properties.bindPort(), properties.connectTimeout(), mapper,
                 this::onMessage, this::onAmbientHeartbeat)) {
-            client.set(c);
+            synchronized (mappingLock) {
+                incarnation++;
+                mappingSynced.set(false);
+                client.set(c);
+            }
             SidecarMessage ack = c.sendHandshakeAndAwait(
                     new ControlMessage.Handshake(ControlMessage.PROTOCOL_VERSION, "market-data-service-java-control-plane"),
                     properties.connectTimeout());
@@ -452,7 +487,10 @@ public class RustSidecarLifecycleManager {
                 throw new IOException("rust sidecar heartbeat timed out after " + properties.heartbeatTimeout());
             }
         } finally {
-            client.set(null);
+            synchronized (mappingLock) {
+                mappingSynced.set(false);
+                client.set(null);
+            }
             if (p.isAlive() && !shuttingDown) {
                 p.destroyForcibly();
             }

@@ -1,7 +1,6 @@
 package com.marketdata;
 
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
-import com.marketdata.instrument.kite.KiteInstrumentMappingSyncService;
 import com.marketdata.instrument.model.OptionType;
 import com.marketdata.instrument.provider.InstrumentProvider;
 import com.marketdata.instrument.repository.InstrumentRepository;
@@ -12,7 +11,6 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -60,10 +58,6 @@ class MarketDataServiceApplicationTests {
             DockerImageName.parse("timescale/timescaledb-ha:pg16").asCompatibleSubstituteFor("postgres"));
     private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 
-    // Keep the asynchronous roster fan-out outside this startup test.
-    @MockBean
-    private KiteInstrumentMappingSyncService mappingListener;
-
     @DynamicPropertySource
     static void configureIsolatedDependencies(DynamicPropertyRegistry registry) throws IOException {
         DATABASE.start();
@@ -106,7 +100,8 @@ class MarketDataServiceApplicationTests {
                             + "expiry,strike,tick_size,lot_size,instrument_type,segment,exchange\n"
                             + "1,1,NIFTY 50,NIFTY 50,0,,0,0,0,EQ,INDICES,NSE\n"
                             + "2,2,NIFTY BANK,NIFTY BANK,0,,0,0,0,EQ,INDICES,NSE\n");
-                    for (int i = 3; i <= 30000; i++) {
+                    csv.append("3,3,INDIA VIX,INDIA VIX,0,,0,0,0,EQ,INDICES,NSE\n");
+                    for (int i = 4; i <= 30000; i++) {
                         csv.append(i).append(',').append(i).append(",EQ").append(i)
                                 .append(",SYN,0,,0,0.05,1,EQ,NSE,NSE\n");
                     }
@@ -193,5 +188,108 @@ class MarketDataServiceApplicationTests {
                 Integer.class, versions.getFirst().tickId())).isEqualTo(1);
         assertThat(sql.queryForObject("SELECT count(*) FROM market_tick_observations WHERE tick_id=?",
                 Integer.class, versions.getFirst().tickId())).isEqualTo(2);
+    }
+
+    @Test
+    void rewrittenInsertCountsAreNotReceiptCounts(@Autowired JdbcTemplate sql) {
+        sql.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            try (var statement=connection.createStatement()) {
+                statement.execute("CREATE TEMP TABLE rewrite_fixture (n bigint PRIMARY KEY)");
+                try (var add=connection.prepareStatement("INSERT INTO rewrite_fixture(n) VALUES (?) ON CONFLICT(n) DO NOTHING")) {
+                    for (int n=0;n<8;n++) {add.setLong(1,n);add.addBatch();}
+                    var counts=add.executeBatch();
+                    try (var r=statement.executeQuery("SELECT count(*) FROM rewrite_fixture")) {
+                        assertThat(r.next()).isTrue();
+                        assertThat(r.getInt(1)).isEqualTo(8);
+                        System.out.printf("R22 BATCH %d,%d,%d%n",counts.length,
+                                java.util.Arrays.stream(counts).filter(x->x>0).count(),r.getInt(1));
+                    }
+                } finally {statement.execute("DROP TABLE pg_temp.rewrite_fixture");}
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void qualifyAsynchronousRoster(@Autowired com.marketdata.instrument.kite.KiteMappingAuthority authority,
+                                   @Autowired JdbcTemplate sql, @Autowired InstrumentResolver resolver,
+                                   @Autowired com.marketdata.instrument.canonical.CanonicalInstrumentIdResolver ids,
+                                   @Autowired com.marketdata.persistence.writer.RedisQuoteCacheWriter cache) throws Exception {
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofMinutes(25)).until(() ->
+                authority.current().filter(a -> a.ready() || a.failures() != 0).isPresent());
+        var active = authority.current().orElseThrow();
+        assertThat(active.failures()).isZero();
+        assertThat(active.ready()).isTrue();
+        assertThat(active.master()).isEqualTo(resolver.getActiveMasterVersion());
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        var position = new java.util.concurrent.atomic.AtomicInteger();
+        sql.query("""
+                SELECT x.instrument_token,x.exchange_token,x.version_id,c.canonical_instrument_id,c.exchange,
+                       c.segment,c.instrument_class,c.underlying,c.trading_symbol,c.expiry_date,c.strike_price,
+                       c.option_type,c.lot_size,c.tick_size
+                FROM kite_activation_binding b JOIN kite_master_activation a USING(activation)
+                JOIN exchange_instruments x ON x.version_id=a.version_id AND x.instrument_token=b.instrument_token
+                JOIN canonical_instruments c ON c.canonical_instrument_id=b.canonical_instrument_id
+                JOIN provider_instrument_mappings m ON m.provider='KITE' AND m.effective_to IS NULL
+                  AND m.mapping_version=b.mapping_version AND m.provider_instrument_id=b.instrument_token::text
+                  AND m.canonical_instrument_id=c.canonical_instrument_id AND m.mapping_status='ACTIVE'
+                  AND m.exchange=c.exchange AND m.segment=c.segment AND m.validation_status='VALID'
+                JOIN provider_instrument_master_snapshots p ON p.run_id=a.run_id AND p.provider=m.provider
+                  AND p.provider_instrument_id=m.provider_instrument_id AND p.trading_symbol=c.trading_symbol
+                  AND p.underlying=c.underlying AND p.instrument_class=c.instrument_class
+                  AND p.expiry_date IS NOT DISTINCT FROM c.expiry_date AND p.option_type IS NOT DISTINCT FROM c.option_type
+                  AND p.strike_price IS NOT DISTINCT FROM c.strike_price AND p.exchange=c.exchange AND p.segment=c.segment
+                JOIN instrument_contract_spec_versions s ON s.provider=m.provider AND s.provider_instrument_id=m.provider_instrument_id
+                  AND s.canonical_instrument_id=c.canonical_instrument_id AND s.effective_to IS NULL
+                  AND s.lot_size=c.lot_size AND s.tick_size=c.tick_size AND s.lot_size=p.lot_size AND s.tick_size=p.tick_size
+                WHERE a.activation=? ORDER BY b.instrument_token
+                """, (org.springframework.jdbc.core.RowCallbackHandler) r -> {
+            int i=position.incrementAndGet();
+            String symbol=switch(i) {
+                case 1 -> "NIFTY 50";
+                case 2 -> "NIFTY BANK";
+                case 3 -> "INDIA VIX";
+                case 30001 -> "SYNCE";
+                default -> "EQ"+i;
+            };
+            String expected = i<=3 ? "NSE|INDICES|INDEX|"+symbol+"||||"+symbol
+                    : i==30001 ? "NFO|NFO-OPT|OPTION|SYN|2026-12-29|125.123456|CE|SYNCE"
+                    : "NSE|NSE|EQUITY|SYN||||"+symbol;
+            String actual = String.join("|",r.getString(5),r.getString(6),r.getString(7),r.getString(8),
+                    java.util.Objects.toString(r.getDate(10),""),java.util.Objects.toString(r.getBigDecimal(11),""),
+                    java.util.Objects.toString(r.getString(12),""),r.getString(9));
+            assertThat(actual).as("token %s",i).isEqualTo(expected);
+            assertThat(r.getInt(1)).isEqualTo(i);
+            assertThat(r.getInt(2)).isEqualTo(i);
+            assertThat(r.getObject(3)).isEqualTo(active.master());
+            UUID id=r.getObject(4,UUID.class);
+            assertThat(id).isEqualTo(UUID.nameUUIDFromBytes(expected.getBytes(StandardCharsets.UTF_8)));
+            assertThat(r.getInt(13)).isEqualTo(i<=3?0:1);
+            assertThat(r.getBigDecimal(14)).isEqualByComparingTo(i<=3?"0":"0.05");
+            if (i<=3) assertThat(sql.queryForObject("SELECT canonical_instrument_id FROM reference_index_catalog WHERE reference_code=?",
+                    UUID.class,symbol.replace(' ','_'))).isEqualTo(id);
+            digest.update((i+"|"+id+"\n").getBytes(StandardCharsets.UTF_8));
+        },active.id());
+        assertThat(position.get()).isEqualTo(30001);
+        var kite=com.marketdata.instrument.canonical.ProviderName.KITE;
+        var identity=UUID.nameUUIDFromBytes("NFO|NFO-OPT|OPTION|SYN|2026-12-29|125.123456|CE|SYNCE"
+                .getBytes(StandardCharsets.UTF_8)).toString();
+        assertThat(ids.resolve(kite,30001)).contains(identity);
+        assertThat(ids.resolve(kite,30002)).isEmpty();
+        assertThat(org.springframework.test.util.ReflectionTestUtils.getField(cache,"mapping")).isSameAs(authority);
+        var time=sql.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class).toInstant();
+        var wire=new com.marketdata.common.models.WireObservation("KITE_V3",active.master(),0,null,
+                new com.marketdata.observation.Delivery("KITE",new UUID(1,1),1,0,0));
+        var captured=new com.marketdata.common.models.NormalizedTick(30001,time,java.math.BigDecimal.TEN,
+                null,null,null,null,null,null,null,com.marketdata.normalization.model.TimestampSource.MISSING,
+                null,null,null,null,wire);
+        assertThat(com.marketdata.instrument.canonical.CanonicalInstrumentIdResolver.captured(ids,kite,captured))
+                .contains(identity);
+        assertThat(authority.atReceipt(30001,time).orElseThrow().versionId()).isEqualTo(active.master());
+        assertThat(authority.interval(30001,time,time.plusNanos(1000))).contains(identity);
+        assertThat(authority.interval(30001,java.time.Instant.EPOCH,time)).isEmpty();
+        assertThat(sql.queryForObject("SELECT count(*) FROM provider_instrument_mappings WHERE provider='KITE' AND effective_to IS NULL",
+                Integer.class)).isEqualTo(30001);
+        System.out.printf("R22 ROSTER %d,%s%n",position.get(),java.util.HexFormat.of().formatHex(digest.digest()));
     }
 }

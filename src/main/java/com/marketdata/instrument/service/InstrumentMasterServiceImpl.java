@@ -150,6 +150,21 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
         }
     }
 
+    /** Another process can activate a roster without a local Spring event. */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString="${marketdata.mapping.reconcile-ms:30000}")
+    public synchronized void reconcileLocalRoster() {
+        var active=repository.getActiveMasterVersion().orElse(null);
+        if (active==null || active.versionId().equals(resolver.getActiveMasterVersion())) return;
+        var version=active.versionId();
+        var rows=repository.loadInstrumentsByVersion(version);
+        var contracts=repository.loadDerivativesByVersion(version);
+        validateVersion(version,new ParsedMasterResult(rows,contracts,active.totalRecords()));
+        var install=resolver.prepareReload(rows,contracts);
+        if (repository.getActiveMasterVersion().filter(v->v.versionId().equals(version)).isEmpty()) return;
+        install.run();
+        notifyMasterSync(new InstrumentMasterSyncedEvent(version,rows,contracts));
+    }
+
     @EventListener(ContextRefreshedEvent.class)
     synchronized void publishStartupMaster() {
         // Annotation-based mapping listeners are registered after singleton initialization.

@@ -67,7 +67,7 @@ public class KafkaDlqQuarantineHandler implements QuarantineHandler {
     @Override
     public void handleQuarantine(NormalizedTick tick, List<QualityViolationRecord> violations, String pipelineSource) {
         ProviderName provider = liveProvider.current();
-        String canonicalId = canonicalIdResolver.resolve(provider, tick.instrumentToken()).orElse(null);
+        String canonicalId = CanonicalInstrumentIdResolver.captured(canonicalIdResolver, provider, tick).orElse(null);
         QuarantineEnvelope envelope = QuarantineEnvelope.create(
                 UUID.randomUUID(),
                 tick.instrumentToken(),

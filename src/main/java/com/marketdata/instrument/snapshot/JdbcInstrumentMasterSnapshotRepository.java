@@ -121,13 +121,15 @@ public class JdbcInstrumentMasterSnapshotRepository implements InstrumentMasterS
             batch.add(p);
         }
 
-        int[] results = jdbcTemplate.batchUpdate(sql, batch.toArray(new MapSqlParameterSource[0]));
-        int persisted = 0;
-        for (int r : results) {
-            // ON CONFLICT DO NOTHING yields 0 for a collapsed duplicate row, 1 otherwise.
-            if (r > 0) persisted++;
-        }
-        return persisted;
+        // Rewritten PostgreSQL batches can report SUCCESS_NO_INFO even with
+        // ON CONFLICT. Serialize appenders per run and measure real membership.
+        var parameters=new MapSqlParameterSource("run",runId);
+        jdbcTemplate.queryForObject("SELECT run_id FROM instrument_master_snapshot_runs WHERE run_id=:run FOR UPDATE",
+                parameters,UUID.class);
+        String count="SELECT count(*) FROM provider_instrument_master_snapshots WHERE run_id=:run";
+        int before=jdbcTemplate.queryForObject(count,parameters,Integer.class);
+        jdbcTemplate.batchUpdate(sql,batch.toArray(new MapSqlParameterSource[0]));
+        return jdbcTemplate.queryForObject(count,parameters,Integer.class)-before;
     }
 
     @Override

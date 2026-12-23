@@ -46,7 +46,13 @@ public class ReferenceIndexCatalogSeederImpl implements ReferenceIndexCatalogSee
         try {
             repository.registerIfAbsent(canonicalInstrumentId, referenceCode, category,
                     "Auto-registered from configured benchmark universe: " + tradingSymbol);
+            if (com.marketdata.instrument.kite.KiteMappingAuthority.installing()
+                    && repository.findByReferenceCode(referenceCode)
+                            .filter(row->row.canonicalInstrumentId().equals(canonicalInstrumentId)
+                                    && row.referenceCategory()==category).isEmpty())
+                throw new IllegalStateException("Reference index assignment conflict");
         } catch (RuntimeException e) {
+            if (com.marketdata.instrument.kite.KiteMappingAuthority.installing()) throw e;
             log.warn("Failed to seed reference index catalog entry for {} ({}): {}",
                     referenceCode, canonicalInstrumentId, e.getMessage(), e);
         }

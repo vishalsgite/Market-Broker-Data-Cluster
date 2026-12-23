@@ -114,8 +114,9 @@ public class StalePartitionReprocessingScheduler {
     }
 
     private void reprocessOne(StaleCandlePartition partition) {
-        Optional<String> canonicalInstrumentId = canonicalInstrumentIdResolver.resolve(
-                liveMarketDataProvider.current(), partition.instrumentToken());
+        var start=partition.tradingDate().atStartOfDay(com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID);
+        Optional<String> canonicalInstrumentId = CanonicalInstrumentIdResolver.interval(canonicalInstrumentIdResolver,
+                liveMarketDataProvider.current(),partition.instrumentToken(),start.toInstant(),start.plusDays(1).toInstant());
         if (canonicalInstrumentId.isEmpty()) {
             log.warn("Cannot resolve canonical instrument id for stale partition instrumentToken={}; "
                     + "leaving PENDING_REPROCESS for a later sweep (explicit unresolved-mapping classification, "

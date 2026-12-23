@@ -51,7 +51,7 @@ public class PersistenceEventListener {
         var wire = event.tick().wireObservation();
         boolean authorized = wire == null || wire.delivery() == null || owner.name().equals(wire.delivery().provider());
         String canonicalId = authorized
-                ? canonicalIdResolver.resolve(owner, event.tick().instrumentToken()).orElse(null) : null;
+                ? CanonicalInstrumentIdResolver.captured(canonicalIdResolver, owner, event.tick()).orElse(null) : null;
 
         // 1. Update L1 + L2 Redis Quote Snapshot Cache
         QuoteSnapshot snapshot = mapper.toQuoteSnapshot(event).withCanonicalInstrumentId(canonicalId);

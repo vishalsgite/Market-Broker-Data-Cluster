@@ -26,6 +26,7 @@ public interface InstrumentMasterSnapshotRecorder {
      * try/catch around snapshot recording calls.
      */
     interface SnapshotRecordingSession {
+        default java.util.UUID runId() { return null; }
 
         /** Records one successfully-parsed instrument. Never throws. */
         void record(String providerInstrumentId, CanonicalInstrumentAttributes attributes);

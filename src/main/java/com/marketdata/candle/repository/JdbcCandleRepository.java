@@ -234,7 +234,8 @@ public class JdbcCandleRepository implements CandleRepository {
             // scope), matching the existing assumption made there. A cache miss leaves
             // the column NULL on this write -- COALESCE above means it never regresses a
             // previously-resolved value back to NULL on a subsequent transient miss.
-            UUID canonicalId = canonicalIdResolver.resolve(liveProvider.current(), c.instrumentToken())
+            UUID canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), c.instrumentToken(),
+                            c.bucketStartTime(), c.bucketEndTime())
                     .map(UUID::fromString)
                     .orElse(null);
             MapSqlParameterSource params = new MapSqlParameterSource()

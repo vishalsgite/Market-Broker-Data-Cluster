@@ -118,6 +118,7 @@ class ArchiveManifestRepositoryPostgresTest {
                 .baselineDescription("Pre-V19 schema stubbed manually (archive_manifests from V6 above)")
                 .baselineOnMigrate(true)
                 .load();
+        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
         flyway.baseline();
         flyway.migrate();
     }

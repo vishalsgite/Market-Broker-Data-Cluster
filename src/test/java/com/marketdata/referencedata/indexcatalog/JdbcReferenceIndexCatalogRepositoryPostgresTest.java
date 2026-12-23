@@ -74,6 +74,7 @@ class JdbcReferenceIndexCatalogRepositoryPostgresTest {
                 .baselineDescription("Pre-V41 schema stubbed (canonical_instruments, archive_manifests; see above)")
                 .baselineOnMigrate(true)
                 .load();
+        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
         flyway.baseline();
         flyway.migrate();
     }

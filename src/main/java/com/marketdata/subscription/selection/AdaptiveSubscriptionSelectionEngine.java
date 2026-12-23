@@ -19,6 +19,8 @@ import java.util.stream.Collectors;
 @Component
 public class AdaptiveSubscriptionSelectionEngine {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.instrument.kite.KiteMappingAuthority authority;
     private final InstrumentResolver resolver;
     private final InstrumentUniverseDiscovery discovery;
     private final CandidateInstrumentProvider candidates;
@@ -102,6 +104,8 @@ public class AdaptiveSubscriptionSelectionEngine {
         UUID runId = UUID.randomUUID();
         MarketContext context = contextProvider.snapshot();
         UUID masterVersion = resolver.getActiveMasterVersion();
+        if (authority!=null && !authority.ready(masterVersion))
+            throw new IllegalStateException("Subscription selection requires a qualified master");
         Map<String, SubscriptionTarget> allCandidates = new TreeMap<>();
         Map<String, SubscriptionTarget> rejectedCandidates = new TreeMap<>();
         Map<String, String> candidateReasons = new HashMap<>();

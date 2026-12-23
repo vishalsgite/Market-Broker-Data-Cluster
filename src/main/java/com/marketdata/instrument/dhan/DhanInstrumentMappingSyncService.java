@@ -22,7 +22,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.http.HttpClient;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -48,7 +47,6 @@ public class DhanInstrumentMappingSyncService {
     private final ApplicationProperties properties;
     private final InstrumentProvider instrumentProvider;
     private final InstrumentMasterSnapshotRecorder snapshotRecorder;
-    private final AtomicBoolean syncInProgress = new AtomicBoolean(false);
 
     // Same startup-crash fix as DhanWebSocketConnectionManager: two constructors with
     // neither annotated causes Spring to fall back to no-arg instantiation. Mirrors the
@@ -101,22 +99,17 @@ public class DhanInstrumentMappingSyncService {
         });
     }
 
-    /** Downloads the scrip master and registers mappings. Returns null if a sync is already running. */
-    public SyncSummary sync() {
-        if (!syncInProgress.compareAndSet(false, true)) {
-            log.warn("Dhan scrip master mapping sync already in progress; ignoring request");
-            return null;
-        }
+    /** Each enabled refresh obtains fresh input after the preceding local download finishes. */
+    public synchronized SyncSummary sync() {
         try (InputStream in = instrumentProvider.downloadInstrumentsStream()) {
             return syncFrom(in);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed closing Dhan scrip master stream", e);
-        } finally {
-            syncInProgress.set(false);
+
         }
     }
 
-    public SyncSummary syncFrom(InputStream scripMaster) {
+    public synchronized SyncSummary syncFrom(InputStream scripMaster) {
         AtomicInteger registered = new AtomicInteger();
         AtomicInteger invalid = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();

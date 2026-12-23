@@ -182,6 +182,7 @@ class DatasetProcessingFoundationPostgresTest {
                         + "(including archive_manifests); see DatasetProcessingFoundationPostgresTest javadoc")
                 .baselineOnMigrate(true)
                 .load();
+        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
         flyway.baseline();
         // Genuinely executes the real V19__research_datasets.sql .. V23__stale_candle_partitions.sql
         // files from src/main/resources/db/migration — not hand-copied DDL.

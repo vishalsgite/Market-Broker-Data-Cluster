@@ -118,7 +118,7 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
     private MarketEventEnvelope<NormalizedTick> envelope(NormalizedTick tick, String traceId, String sourceInstance,
                                                         com.marketdata.instrument.canonical.ProviderName provider) {
         String resolvedTraceId = resolveTraceId(traceId);
-        String canonicalId = canonicalIdResolver.resolve(provider, tick.instrumentToken()).orElse(null);
+        String canonicalId = CanonicalInstrumentIdResolver.captured(canonicalIdResolver, provider, tick).orElse(null);
         EventMetadata metadata = EventMetadata.create(
                 EventType.TICK_NORMALIZED,
                 tick.instrumentToken(),
@@ -141,7 +141,8 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
 
         EventType eventType = resolveCandleEventType(candle.timeFrame());
         String resolvedTraceId = resolveTraceId(traceId);
-        String canonicalId = canonicalIdResolver.resolve(liveProvider.current(), candle.instrumentToken()).orElse(null);
+        String canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), candle.instrumentToken(),
+                            candle.bucketStartTime(), candle.bucketEndTime()).orElse(null);
 
         EventMetadata metadata = EventMetadata.create(
                 eventType,

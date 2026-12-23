@@ -137,6 +137,7 @@ class CandleCorrectionOutboxPostgresTest {
                 .baselineDescription("Pre-V19 schema stubbed (historical_backfill_jobs, market_candles_1m, dataset_manifest_publications, canonical_instruments, archive_manifests; see above)")
                 .baselineOnMigrate(true)
                 .load();
+        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
         flyway.baseline();
         flyway.migrate();
     }

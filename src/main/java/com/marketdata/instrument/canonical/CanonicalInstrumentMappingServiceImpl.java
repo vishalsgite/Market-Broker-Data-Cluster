@@ -31,6 +31,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumentMappingService {
 
+    // Standalone pre-V56 contexts have no activation service. The full
+    // application requires the authority bean and installs the V56 schema.
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private org.springframework.jdbc.core.JdbcTemplate db;
     private final CanonicalInstrumentRepository canonicalInstrumentRepository;
     private final ProviderInstrumentMappingRepository mappingRepository;
     private final ApplicationEventPublisher eventPublisher;
@@ -76,6 +80,13 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
     @Override
     @Transactional
     public MappingRegistrationResult registerMapping(MappingRegistrationRequest request) {
+        boolean roster=com.marketdata.instrument.kite.KiteMappingAuthority.installing();
+        if (db!=null && !roster) {
+            db.execute("LOCK TABLE provider_instrument_mappings IN SHARE ROW EXCLUSIVE MODE");
+            if (request.provider()==ProviderName.KITE && db.queryForObject(
+                    "SELECT EXISTS(SELECT FROM kite_master_activation WHERE retired_at IS NULL)",Boolean.class))
+                throw new IllegalStateException("Active Kite identities require a roster transaction");
+        }
         synchronized (lockFor(request.provider(), request.providerInstrumentId())) {
             MappingValidationResult validation = validate(request.attributes());
             UUID canonicalId = CanonicalInstrumentIdGenerator.generate(request.attributes());
@@ -89,6 +100,15 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
             // validation failed, and the mapping row itself stores a null canonical id.
             boolean createdCanonical = false;
             if (validation.isValid()) {
+                if (db!=null && db.queryForObject("""
+                        SELECT EXISTS(SELECT FROM canonical_instruments c
+                          WHERE c.canonical_instrument_id=? AND (c.lot_size<>? OR c.tick_size<>?)
+                          AND EXISTS (SELECT FROM provider_instrument_mappings m
+                             WHERE m.canonical_instrument_id=c.canonical_instrument_id AND m.provider<>?
+                               AND m.effective_to IS NULL AND m.validation_status='VALID'))
+                        """,Boolean.class,canonicalId,request.attributes().lotSize(),request.attributes().tickSize(),
+                        request.provider().name()))
+                    throw new IllegalStateException("Conflicting active contract specifications across providers");
                 createdCanonical = canonicalInstrumentRepository.upsertIfAbsent(toCanonicalInstrument(canonicalId, request.attributes(), now));
             }
             CanonicalInstrument canonicalInstrument = validation.isValid()
@@ -139,7 +159,10 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
             long syncVersion = mappingRepository.appendSyncLog(request.provider(), request.providerInstrumentId(), syncCanonicalId, syncStatus);
 
             MappingRegistrationResult result = new MappingRegistrationResult(inserted, canonicalInstrument, createdCanonical, true, syncVersion);
-            eventPublisher.publishEvent(new MappingChangedEvent(syncVersion, result));
+            // A roster transaction exposes one complete snapshot. Per-row callbacks
+            // must not publish a partially installed or rolled-back activation.
+            if (!com.marketdata.instrument.kite.KiteMappingAuthority.installing())
+                eventPublisher.publishEvent(new MappingChangedEvent(syncVersion, result));
             return result;
         }
     }
@@ -157,8 +180,32 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
      * provider-side identity change). Never fabricates an identity: if no historical version's
      * window covers {@code asOf}, this returns empty rather than falling back to the active row.
      */
+    // V56 requires activation evidence. Use mapping history as a second
+    // constraint so that administrative revocation remains authoritative.
+    private List<CoverageInterval> qualified(String id,Instant from,Instant to) {
+        return db.query("""
+                SELECT greatest(a.applied_at,m.effective_from),least(a.retired_at,m.effective_to),
+                       b.canonical_instrument_id
+                FROM kite_master_activation a JOIN kite_activation_binding b USING(activation)
+                JOIN provider_instrument_mappings m ON m.provider='KITE' AND m.provider_instrument_id=?
+                  AND b.instrument_token::text=m.provider_instrument_id
+                  AND b.mapping_version=m.mapping_version AND m.canonical_instrument_id=b.canonical_instrument_id
+                WHERE a.applied_at IS NOT NULL AND a.applied_at<=?
+                  AND (a.retired_at IS NULL OR a.retired_at>?) AND m.mapping_status<>'REVOKED'
+                  AND m.validation_status='VALID' ORDER BY a.activation
+                """,(rs,n)->new CoverageInterval(rs.getTimestamp(1).toInstant(),
+                rs.getTimestamp(2)==null?Instant.MAX:rs.getTimestamp(2).toInstant(),rs.getObject(3,UUID.class)),
+                id,java.sql.Timestamp.from(to.truncatedTo(java.time.temporal.ChronoUnit.MICROS)),
+                java.sql.Timestamp.from(from.truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
+    }
+
     @Override
     public Optional<UUID> resolveCanonicalId(ProviderName provider, String providerInstrumentId, Instant asOf) {
+        if (db!=null && provider==ProviderName.KITE) {
+            var matches=qualified(providerInstrumentId,asOf,asOf).stream()
+                    .filter(i->!asOf.isBefore(i.start()) && asOf.isBefore(i.end())).toList();
+            return matches.size()==1 ? Optional.of(matches.getFirst().canonicalId()) : Optional.empty();
+        }
         List<ProviderInstrumentMapping> history = mappingRepository.findMappingHistory(provider, providerInstrumentId);
         for (ProviderInstrumentMapping mapping : history) {
             if (isResolvableAsOfHistorically(mapping, asOf)) {
@@ -193,6 +240,10 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
     public List<UUID> resolveDistinctCanonicalIdsOverlapping(
             ProviderName provider, String providerInstrumentId, Instant from, Instant to) {
         List<ProviderInstrumentMapping> history = mappingRepository.findMappingHistory(provider, providerInstrumentId);
+        if (db!=null && provider==ProviderName.KITE)
+            return qualified(providerInstrumentId,from,to).stream()
+                    .filter(i->i.start().isBefore(to) && i.end().isAfter(from))
+                    .map(CoverageInterval::canonicalId).distinct().toList();
         java.util.LinkedHashSet<UUID> distinct = new java.util.LinkedHashSet<>();
         for (ProviderInstrumentMapping mapping : history) {
             if (mapping.validationStatus() != ValidationStatus.VALID
@@ -233,7 +284,13 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
         }
         List<ProviderInstrumentMapping> history = mappingRepository.findMappingHistory(provider, providerInstrumentId);
         List<CoverageInterval> clipped = new ArrayList<>();
-        for (ProviderInstrumentMapping mapping : history) {
+        if (db!=null && provider==ProviderName.KITE) {
+            for (var entry:qualified(providerInstrumentId,from,to)) {
+                var start=entry.start().isAfter(from)?entry.start():from;
+                var end=entry.end().isBefore(to)?entry.end():to;
+                if (start.isBefore(end)) clipped.add(new CoverageInterval(start,end,entry.canonicalId()));
+            }
+        } else for (ProviderInstrumentMapping mapping : history) {
             if (mapping.validationStatus() != ValidationStatus.VALID
                     || mapping.canonicalInstrumentId() == null
                     || mapping.mappingStatus() == MappingStatus.REVOKED) {

@@ -123,6 +123,28 @@ impl ProviderContext {
 /// Translates the wire-level `protocol::MappingEntry` (as pushed by Java) into the
 /// data-plane's internal `mapping::MappingUpdate` representation used by
 /// `InMemoryInstrumentMapper::replace_snapshot`/`apply_delta`.
+// Read the actual installed table back through the same lookup as the data plane.
+// A delta can touch one key repeatedly. Only its last update should survive.
+fn verified_install(
+    mapper: &InMemoryInstrumentMapper,
+    version: u64,
+    updates: &[data_plane::mapping::MappingUpdate],
+) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    mapper.current_version() == version && updates.iter().rev().all(|entry| {
+        if !seen.insert((&entry.provider_id, entry.provider_token)) {
+            return true;
+        }
+        let actual = mapper.resolve(&entry.provider_id, entry.provider_token);
+        match entry.status {
+            data_plane::mapping::MappingEntryStatus::Active => {
+                actual.as_ref() == Some(&entry.canonical_instrument_id)
+            }
+            data_plane::mapping::MappingEntryStatus::Revoked => actual.is_none(),
+        }
+    })
+}
+
 fn to_mapping_update(e: protocol::MappingEntry) -> data_plane::mapping::MappingUpdate {
     data_plane::mapping::MappingUpdate {
         provider_id: e.provider,
@@ -401,7 +423,8 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
                 let accepted = state.mapper.len();
                 let _ = send(
                     &writer,
-                    &SidecarMessage::MappingSnapshotAck { request_id, snapshot_version, accepted_entries: accepted.min(count) },
+                    &SidecarMessage::MappingSnapshotAck { request_id, snapshot_version, accepted_entries: accepted.min(count),
+                        verified: accepted == count && verified_install(&state.mapper, snapshot_version, &updates) },
                 );
             }
             ControlMessage::MappingDelta { request_id, base_version, new_version, entries } => {
@@ -414,7 +437,8 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
                     Ok(_) => {
                         let _ = send(
                             &writer,
-                            &SidecarMessage::MappingDeltaAck { request_id, new_version, accepted_entries: entries.len() },
+                            &SidecarMessage::MappingDeltaAck { request_id, new_version, accepted_entries: entries.len(),
+                                verified: verified_install(&state.mapper, new_version, &updates) },
                         );
                     }
                     Err(mismatch) => {
@@ -611,6 +635,31 @@ fn main() {
 mod tests {
     use super::*;
     use kite_decoder::{RawQuotePacket, RawTickType};
+
+    #[test]
+    fn acknowledgement_checks_installed_identities_not_cardinality() {
+        use data_plane::mapping::{MappingEntryStatus, MappingUpdate};
+        let mapper = InMemoryInstrumentMapper::new();
+        let entry = |provider: &str, id: &str| MappingUpdate {
+            provider_id: provider.to_owned(),
+            provider_token: 50001,
+            canonical_instrument_id: id.to_owned(),
+            status: MappingEntryStatus::Active,
+        };
+        let a = entry("kite", "67711a02-a470-32a7-a6af-0abea6e1f2e7");
+        let b = entry("kite", "5e457226-712e-3144-a547-9cc53467c314");
+        let d = entry("dhan", "dhan-independent");
+        mapper.replace_snapshot(1, &[a.clone(), d.clone()]);
+        assert!(!verified_install(&mapper, 1, &[b.clone(), d.clone()]));
+        mapper.apply_delta(1, 2, &[a.clone(), b.clone()]).unwrap();
+        assert!(verified_install(&mapper, 2, &[a.clone(), b, d.clone()]));
+        assert!(!verified_install(&mapper, 2, &[a]));
+        let revoke = MappingUpdate { status: MappingEntryStatus::Revoked, ..d };
+        mapper.apply_delta(2, 3, std::slice::from_ref(&revoke)).unwrap();
+        assert!(verified_install(&mapper, 3, &[revoke]));
+        assert!(mapper.resolve("dhan", 50001).is_none());
+        assert_eq!(mapper.resolve("kite", 50001).as_deref(), Some("5e457226-712e-3144-a547-9cc53467c314"));
+    }
 
     fn sample_packet(token: i64, price: i64) -> RawQuotePacket {
         RawQuotePacket {

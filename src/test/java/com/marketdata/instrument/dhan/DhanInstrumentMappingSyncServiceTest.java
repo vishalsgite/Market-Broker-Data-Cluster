@@ -88,4 +88,52 @@ class DhanInstrumentMappingSyncServiceTest {
 
         verifyNoInteractions(instrumentProvider, mappingService);
     }
+    @Test void refreshDuringDownloadIsNotForgotten() throws Exception {
+        var first=new java.util.concurrent.CountDownLatch(1);
+        var resume=new java.util.concurrent.CountDownLatch(1);
+        var started=new java.util.concurrent.CountDownLatch(1);
+        var count=new java.util.concurrent.atomic.AtomicInteger();
+        when(instrumentProvider.downloadInstrumentsStream()).thenAnswer(i->{
+            int id=count.incrementAndGet();
+            if(id==1) {
+                first.countDown();
+                assertTrue(resume.await(8,java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return new ByteArrayInputStream(DhanScripMasterParserTest.csv("NSE,E,"+id+",EQUITY,0,SYN,1.0,SYN,,,,5.0000,NA,ES,EQ,SYN")
+                    .getBytes(StandardCharsets.UTF_8));
+        });
+        var valid=result(ValidationStatus.VALID);
+        when(mappingService.registerMapping(any())).thenReturn(valid);
+        var service=new DhanInstrumentMappingSyncService(mappingService,DhanTestProperties.liveEnabled(),instrumentProvider);
+        try(var pool=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var a=pool.submit(service::sync);
+            assertTrue(first.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            var b=pool.submit(()->{started.countDown();return service.sync();});
+            assertTrue(started.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            resume.countDown();
+            assertEquals(1,a.get().registered());
+            assertEquals(1,b.get().registered());
+            assertEquals(2,count.get());
+        }
+    }
+
+    @Test void syntheticSegmentsAndMatchingDoNotUseSymbolSimilarity() {
+        String derivative="NSE,D,50001,OPTIDX,0,NIFTY-SYN-25000-CE,70.0,SYN,2027-01-05 14:30:00,25000.00000,CE,5.0000,W,OP,,";
+        var text=DhanScripMasterParserTest.csv(derivative,"NSE,E,50001,EQUITY,0,SYN,1.0,SYN,,,,5.0000,NA,ES,EQ,SYN");
+        var rows=new java.util.ArrayList<DhanScripMasterParser.Entry>();
+        DhanScripMasterParser.parse(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),rows::add);
+        assertEquals(2,rows.size());
+        assertEquals((2L<<32)|50001,rows.getFirst().key().compositeToken());
+        assertEquals((1L<<32)|50001,rows.getLast().key().compositeToken());
+        var d=rows.getFirst().attributes();
+        assertEquals("NSE_FNO",d.segment());
+        assertEquals("NIFTY",d.underlying());
+        assertEquals(70,d.lotSize());
+        assertEquals(0,d.tickSize().compareTo(new java.math.BigDecimal("0.05")));
+        String key="NSE|NSE_FNO|OPTION|NIFTY|2027-01-05|25000|CE|NIFTY-SYN-25000-CE";
+        var actual=com.marketdata.instrument.canonical.CanonicalInstrumentIdGenerator.generate(d);
+        assertEquals(java.util.UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)),actual);
+        assertNotEquals(com.marketdata.instrument.service.MasterOverlapTest.expected(1),actual);
+        System.out.println("R22 DHAN 50001,"+actual);
+    }
 }

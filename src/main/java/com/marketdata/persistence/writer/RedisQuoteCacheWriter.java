@@ -64,8 +64,8 @@ public class RedisQuoteCacheWriter {
             local existingTsRaw = redis.call('GET', KEYS[i])
             -- A receipt from a different gateway uses a different position domain.
             -- SQL validates continuity and the economic floor before this transition.
-            local rotated = oldRevision and ARGV[4] and ARGV[5]=='1'
-                    and string.sub(oldRevision,1,19) < string.sub(ARGV[4],1,19)
+            local rotated = oldRevision and ARGV[4] and (ARGV[5]=='2' or ARGV[5]=='1'
+                    and string.sub(oldRevision,1,19) < string.sub(ARGV[4],1,19))
             if existingTsRaw and not rotated then
                 local oldTs, oldNs, oldScope, oldPos, oldEvent = parts(existingTsRaw)
                 if not oldTs or oldTs > newTs or (oldTs == newTs and oldNs > newNs) then return 0 end
@@ -104,6 +104,10 @@ public class RedisQuoteCacheWriter {
     @org.springframework.beans.factory.annotation.Autowired
     private com.marketdata.connectivity.ownership.LiveGatewayOwnership gateway;
 
+    // Standalone pre-V56 contexts have no activation service. The full
+    // application requires the authority bean and installs the V56 schema.
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.instrument.kite.KiteMappingAuthority mapping;
     private final RedisTemplate<String, Object> redisTemplate;
     private final Executor virtualThreadExecutor;
     private final MarketDataMetricsFacade metricsFacade;
@@ -220,17 +224,18 @@ public class RedisQuoteCacheWriter {
                 d.frame(), d.packet(), d.component()) + "|" + event(snapshot.evidence());
     }
 
-    private record Head(long generation,long revision,byte[] payload) {
+    private record Head(long generation,long revision,byte[] payload,Long activation) {
         String coordinate() {
             return String.format(java.util.Locale.ROOT,"%019d%019d",generation,revision);
         }
     }
 
-    private static Head head(JdbcTemplate jdbc,long token) {
+    private Head head(JdbcTemplate jdbc,long token) {
         return jdbc.query("""
-                SELECT generation,revision,payload FROM gateway_quote_head
+                SELECT generation,revision,payload,%s FROM gateway_quote_head
                 WHERE instrument_token=? AND valid_until>clock_timestamp()
-                """,rs-> rs.next()?new Head(rs.getLong(1),rs.getLong(2),rs.getBytes(3)):null,token);
+                """.formatted(mapping==null?"NULL::bigint":"kite_activation"),
+                rs-> rs.next()?new Head(rs.getLong(1),rs.getLong(2),rs.getBytes(3),rs.getObject(4,Long.class)):null,token);
     }
 
     private static QuoteSnapshot decode(Head proof,long token) {
@@ -242,6 +247,19 @@ public class RedisQuoteCacheWriter {
         } catch (java.io.IOException invalid) {
             throw new IllegalStateException("Invalid quote receipt",invalid);
         }
+    }
+
+    // The immutable receipt and master select the activation even through ABA.
+    // Pin the live decision until the Redis command and SQL proof finish.
+    private Long activation(QuoteSnapshot q) {
+        var e=q.evidence();
+        if (e==null || e.delivery()==null || !"KITE".equals(e.delivery().provider())) return null;
+        var current=mapping.live(q.instrumentToken(),true).orElse(null);
+        if (current==null || !current.master().equals(e.masterVersion())
+                || !current.canonical().toString().equals(q.canonicalInstrumentId())
+                || !current.venue().equals(e.venue()) || !current.segment().equals(e.segment())) return null;
+        return mapping.historical(q.instrumentToken(),e.masterVersion(),q.lastUpdated(),Instant.now())
+                .filter(current::equals).isPresent()?current.activation():null;
     }
 
     private boolean publish(QuoteSnapshot input) {
@@ -290,9 +308,31 @@ public class RedisQuoteCacheWriter {
                 && (event(b).isEmpty() || (!event(a).isEmpty() && event(a).compareTo(event(b))>=0));
     }
 
+    private static java.math.BigDecimal epochNanos(Instant time) {
+        return time==null?null:java.math.BigDecimal.valueOf(time.getEpochSecond()).movePointRight(9)
+                .add(java.math.BigDecimal.valueOf(time.getNano()));
+    }
+
+    // Claim the canonical clock inside the same transaction as the V55 receipt.
+    // A later command failure rolls both back. This carries no price or prior data.
+    private boolean advanceClock(JdbcTemplate jdbc,QuoteSnapshot quote) {
+        return jdbc.update("""
+                INSERT INTO kite_quote_clock AS prior(canonical_instrument_id,receipt_ns,exchange_floor_ns,valid_until)
+                VALUES(?,?,?,clock_timestamp()+? * interval '1 second')
+                ON CONFLICT (canonical_instrument_id) DO UPDATE SET receipt_ns=excluded.receipt_ns,
+                    exchange_floor_ns=excluded.exchange_floor_ns,valid_until=excluded.valid_until
+                WHERE prior.valid_until<=clock_timestamp() OR
+                     (excluded.receipt_ns>=prior.receipt_ns AND (prior.exchange_floor_ns IS NULL OR
+                       excluded.exchange_floor_ns>=prior.exchange_floor_ns))
+                """,java.util.UUID.fromString(quote.canonicalInstrumentId()),epochNanos(quote.lastUpdated()),
+                epochNanos(quote.evidence().exchangeFloor()),QUOTE_TTL.toSeconds())==1;
+    }
+
     @SuppressWarnings("unchecked")
     private QuoteSnapshot write(JdbcTemplate jdbc,QuoteSnapshot input) {
         long token=input.instrumentToken();
+        Long activation=mapping==null ? null : activation(input);
+        if (mapping!=null && activation==null) return null;
         Head old=null;
         QuoteSnapshot prior;
         if (jdbc==null) prior=l1QuoteCache.get(token);
@@ -304,17 +344,29 @@ public class RedisQuoteCacheWriter {
             prior=old==null?null:decode(old,token);
         }
         boolean rotate=jdbc!=null && (old==null || old.generation()!=gateway.generation());
+        boolean rebind=activation!=null && old!=null && !activation.equals(old.activation());
+        if (rebind) {
+            if (!input.lastUpdated().isAfter(prior.lastUpdated()) || !input.available() || input.prior()!=null)
+                return null;
+            // The same economic contract still has a floor. A reused token
+            // has a different economic identity and must start with no history.
+            if (input.canonicalInstrumentId().equals(prior.canonicalInstrumentId())
+                    && prior.evidence()!=null && event(prior.evidence()).compareTo(event(input.evidence()))>0)
+                return null;
+            prior=null;
+        }
         if (prior!=null && !(rotate?eligibleSuccessor(input,prior):isStrictlyNewer(input,prior))) return null;
         var selected=prior==null || rotate ? input : input.advance(prior);
+        if (activation!=null && !advanceClock(jdbc,selected)) return null;
         byte[] data=((RedisSerializer<Object>)redisTemplate.getValueSerializer()).serialize(selected);
         if (data==null) throw new IllegalStateException("No serialized value");
         Head proof=jdbc==null ? null : new Head(gateway.generation(),
-                jdbc.queryForObject("SELECT nextval('gateway_quote_revision')",Long.class),data);
+                jdbc.queryForObject("SELECT nextval('gateway_quote_revision')",Long.class),data,activation);
         if (proof!=null) {
             if (!decode(proof,token).equals(selected)) throw new IllegalStateException("Lossy quote codec");
             gateway.requireLiveWork();
         }
-        if (!command(selected,data,proof,rotate,false)) {
+        if (!command(selected,data,proof,rebind?"2":rotate?"1":"0",false)) {
             if (jdbc!=null) throw new IllegalStateException("Quote destination did not confirm selection");
             return null;
         }
@@ -327,11 +379,15 @@ public class RedisQuoteCacheWriter {
                     WHERE gateway_quote_head.revision<excluded.revision
                     """,token,proof.generation(),proof.revision(),data,QUOTE_TTL.toSeconds());
             if (inserted!=1) throw new IllegalStateException("Conflicting cache receipt");
+            if (activation!=null && jdbc.update("""
+                    UPDATE gateway_quote_head SET kite_activation=? WHERE instrument_token=? AND revision=?
+                    """,activation,token,proof.revision())!=1)
+                throw new IllegalStateException("Conflicting activation receipt");
         }
         return selected;
     }
 
-    private boolean command(QuoteSnapshot value,byte[] data,Head proof,boolean rotate,boolean read) {
+    private boolean command(QuoteSnapshot value,byte[] data,Head proof,String rotation,boolean read) {
         String key=redisKeyFor(value);
         String alias=REDIS_KEY_PREFIX+REDIS_TOKEN_NAMESPACE+value.instrumentToken();
         var args=new ArrayList<byte[]>();
@@ -347,7 +403,7 @@ public class RedisQuoteCacheWriter {
         if (!read) args.add(stringSerializer.serialize(String.valueOf(QUOTE_TTL.toSeconds())));
         if (proof!=null) {
             args.add(stringSerializer.serialize(proof.coordinate()));
-            if (!read) args.add(stringSerializer.serialize(rotate?"1":"0"));
+            if (!read) args.add(stringSerializer.serialize(rotation));
         }
         try (var interval=PathTiming.start(CACHE_COMMAND)) {
             Long result=redisTemplate.execute((RedisCallback<Long>) connection ->
@@ -363,7 +419,9 @@ public class RedisQuoteCacheWriter {
         Head proof=head(jdbc,token);
         if (proof==null || proof.generation()!=gateway.generation()) return Optional.empty();
         var quote=decode(proof,token);
-        if (!quote.available() || !command(quote,proof.payload(),proof,false,true)) return Optional.empty();
+        if (mapping!=null && (proof.activation()==null || !proof.activation().equals(activation(quote))))
+            return Optional.empty();
+        if (!quote.available() || !command(quote,proof.payload(),proof,null,true)) return Optional.empty();
         return Optional.of(quote);
     }
 
