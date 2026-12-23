@@ -1,0 +1,11 @@
+Field,Expected,Observed,Check,Verdict
+Price and current delivery,103 and frame 3 packet 0 component 0,12 equal,allSchedulesAndBothRoutes,PASS
+Receipt,04:30:03.000000003Z,12 equal,directly compared record,PASS
+Current OI volume daily OHLC,all absent,12 equal,full record,PASS
+OI versus zero,previous explicit zero with receipt,retained,mixedBatchWithIndependentOracleAndFailures,PASS
+Historical volume,200 with independent zero test,matched,mixed oracle and all schedules,PASS
+Daily OHLC,101 106 92 100,12 equal,frame 2,PASS
+Prior OI,1000,12 equal,frame 2,PASS
+Floor,04:30:02Z,12 equal,frame 2,PASS
+Mixed packets and redelivery,50 distinct and 100 repeats or old,revision 50,seed 21401,PASS
+Bound identity,original token and canonical and generation,matched,byte comparison and record equality,PASS

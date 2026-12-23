@@ -1,0 +1,5 @@
+id,tests,inputs,exit,surefire,disposition
+red21a,QuoteOrderingTest,9039b5f78704be46608df72e7fb002250451a7d3f30f067b58686d1c4723be14,maven-1,"Tests run: 1, Failures: 1, Errors: 0, Skipped: 0",Expected pre-fix failure in six comparisons
+focus21a,"QuoteOrderingTest,QuoteAuthorityTest,RedisQuoteCacheWriterTest,MarketDataNormalizationServiceImplTest",6b3730306677c3b472d12de42608e0bb3b656e796c7a8f5339e243cf321faad5,maven-0,"Tests run: 16, Failures: 0, Errors: 0, Skipped: 0",First ordered candidate
+mix21,QuoteOrderingTest,06a06e1fdeb1be59ed1f6619779560e53135638cf2b29682d65093402966b74e,maven-0,"Tests run: 4, Failures: 0, Errors: 0, Skipped: 0",Mixed oracle and outage fixture
+final21,clean verify,3e689666a2449d90b59a7809a5a61668eae6bf06ec15f7f17baa704b392fb4a8,maven-0,"Tests run: 1251, Failures: 0, Errors: 0, Skipped: 0",Clean gated main

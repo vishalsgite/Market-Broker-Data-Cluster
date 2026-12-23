@@ -1,0 +1,11 @@
+Exposure,Outcome,Assertion,Status
+Executor rejection,no dependent head,mixedBatchWithIndependentOracleAndFailures,PASS
+Saturation,earlier two preserved and rejected third latched,capacityRefusalCannotCancelEarlierSubmissions,PASS
+Parallel token,unrelated token completed during held callback,unrelatedTokenProgressAndBoundedConcurrentAdmission,PASS
+Twenty callers,single dispatch and twenty unique jobs,simultaneousCallersCannotOvertakeAClaimedQueue,PASS
+Interruption and shutdown,queue empty and no post-close publication,interruptedTaskAndShutdownCannotBypassPredecessor,PASS
+Redis outage or lost response,withheld through real reader then renewed FULL,mixedBatchWithIndependentOracleAndFailures,PASS
+PostgreSQL abort after Redis,dependent and regressive withheld then 105,mixedBatchWithIndependentOracleAndFailures,PASS
+Alias disagreement TTL outage and Redis restart,withheld through disagreement,commandOutcomeFencingAndPopulatedUpgrade,PASS
+Database commit reply loss for quote write,transaction exception uses same barrier,no separate lost commit injection,UNVERIFIED
+Cold process loss before commit,prior authority not inherited,owner tests without quote crash timing,PARTIAL

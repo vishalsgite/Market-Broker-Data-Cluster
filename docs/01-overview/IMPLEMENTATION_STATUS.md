@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### R5A-R2.1 ordered quote publication
+
+[Reproduction and results](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/01-EXECUTIVE-VERDICT.md). The controlled validator and direct paths preserve frame 2 history for a later LTP across all six attempted schedules. Shared ownership pins and destination checks remain mandatory. Pending cache state is process-local. Independent host continuity and live activation remain blocked.
+
 ### R5A-R2 custody and quote eligibility
 
 [Correctness evidence](../verification/VYT-E2E-DHAN-02C-R5A-R2/01-EXECUTIVE-VERDICT.md) and [remaining limits](../verification/VYT-E2E-DHAN-02C-R5A-R2/19-REMAINING-GAPS.md). Saturated deferred Dhan shadow callbacks withhold demand. Memory acceptance remains unconfirmed until forced custody. Unresolved refusals and transport uncertainty survive a successful drain. Managed quote reads now require a current pinned V55 receipt and matching Redis aliases. Gateways, direct Redis consumers and downstream services cannot assume distributed handover safety. Provider and production activation remain blocked. R1 timing findings are retained and deferred.

@@ -1,5 +1,9 @@
 # Runbooks
 
+## R5A-R2.1 uncertain prior fields
+
+Inspect publicationState for the affected token and the four quote health counters. After a failed history update keep views unavailable until an eligible independent baseline commits. Investigate pool and Redis failures, gateway generation, V55 selection and both aliases. Retain the source tick log. Neither a cached price nor a cold application process proves historical completeness. [Failure matrix](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/09-FAILURE-AND-RECOVERY.csv).
+
 ## R5A-R2 admission and quote incidents
 
 On refusal or transport loss, retain the spool, coverage.open, lease witness, coverage.refusals, execution ledger and original offsets. Follow [gap disposition](../verification/VYT-E2E-DHAN-02C-R5A-R2/06-COVERAGE-GAP-RECOVERY.md). A quiet writer does not reconcile history. Stop acquisition on failed detail persistence and check storage availability under the existing fence. Do not delete markers to restore health.

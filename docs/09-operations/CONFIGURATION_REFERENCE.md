@@ -1,5 +1,9 @@
 # Configuration Reference
 
+## R5A-R2.1 quote dispatch
+
+`marketdata.quote.max-outstanding` is a positive count, default 4096. This is the per-owner budget across active and queued cache work. The same limit separately bounds blocked token records. A key receives a single FIFO drain. A full budget can withhold a derived quote while tick custody proceeds independently. Monitor quotePending, quoteUncertain, quoteFailures and quoteStopped on gateway health. [Ordering and recovery](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/05-ORDERING-ARCHITECTURE.md).
+
 ## R5A-R2 custody
 
 The existing disabled native shadow profile accepts optional `marketdata.native-shadow.flush.admission-wait-millis` as a positive integer. Omitting it uses the configured `ack-millis` budget. It covers fair admission turn and capacity waiting on a grouped writer. It does not replace disk, IPC or shutdown timeouts. Producer permits are bounded by the existing queue setting. The deferred Dhan listener withholds new demand at saturation. No deployment sizing defaults changed.

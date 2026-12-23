@@ -1,0 +1,6 @@
+input,mode,price,oi,volume,open,high,low,close,source,exchangeUTC,receiptUTC,role
+1,184,101,500,100,100,105,93,99,EXCHANGE_WIRE,04:30:01,04:30:01.000000001,superseded
+2,184,102,1000,200,101,106,92,100,EXCHANGE_WIRE,04:30:02,04:30:02.000000002,daily and OI evidence
+3,8,103,null,null,null,null,null,null,MISSING,null,04:30:03.000000003,current retaining frame 2 floor
+4,184,99,2000,400,103,108,90,102,EXCHANGE_WIRE,04:30:01,04:30:04.000000004,regressive excluded
+5,184,105,2500,500,104,109,89,103,EXCHANGE_WIRE,04:30:05,04:30:05.000000005,new winner

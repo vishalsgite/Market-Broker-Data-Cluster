@@ -1,0 +1,8 @@
+Scenario,Outcome,Direct evidence,Status
+Fence after 24 of 48,no revoked L1 or scoped or cold eligibility,revokedBatchNeverLeaksThroughAnyReader,PASS
+Two late commands,successor remains protected,commandOutcomeFencingAndPopulatedUpgrade,PASS
+Different provider source token master canonical venue segment or day,no prior data copied,noPriorFromUnrelatedIdentityOrMissingOi,PASS
+No OI ever received,no OI time or evidence,noPriorFromUnrelatedIdentityOrMissingOi,PASS
+Multiple socket identifiers,same source generation and ordered deliveries,allSchedulesAndBothRoutes,PASS
+Replay with absent master,no new inference,prior R2 limits,PARTIAL
+Independent hosts,no external activation,out of scope,BLOCKED

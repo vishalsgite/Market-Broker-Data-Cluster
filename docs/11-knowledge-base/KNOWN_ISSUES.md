@@ -1,5 +1,9 @@
 # Known Issues
 
+## R5A-R2.1 review
+
+* **KI-80**. A later LTP could publish before a prior FULL and weaken the economic floor. [Ordered submission](../verification/VYT-E2E-DHAN-02C-R5A-R2.1/05-ORDERING-ARCHITECTURE.md) fixes the reproduced path. Pending projections and failure records remain in memory. Never equate a process restart with complete tick recovery.
+
 ## R5A-R2 review
 
 * **KI-78**. R1 had [236 unconfirmed coordinates](../verification/VYT-E2E-DHAN-02C-R5A-R2/03-PRE-FIX-COUNTEREXAMPLES.md) after bounded admission saturated. The R2 controls demonstrate prevention on new input. The original interval remains unresolved and no historical data has been manufactured. A finite wait cannot guarantee source continuity during an indefinite outage.
