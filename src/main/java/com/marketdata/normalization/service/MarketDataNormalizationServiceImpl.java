@@ -71,6 +71,11 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         this.traceIdAllocator = traceIdAllocator;
     }
 
+    // Keep validator acceptance and synchronous event delivery in the same order.
+    // Gates live only while callers exist. Unrelated tokens do not share a gate.
+    private static final class Gate { int callers; }
+    private final java.util.concurrent.ConcurrentMap<Long, Gate> gates = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public NormalizationResult normalizeAndRoute(RawQuotePacket rawPacket) {
         if (rawPacket == null) {
@@ -80,7 +85,17 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         TraceContext traceContext = TraceContext.startNew(traceId);
         MdcLoggingContext.setContext(traceContext, rawPacket.instrumentToken(), null);
         try {
-            return normalizeAndRouteWithTrace(rawPacket, traceId);
+            long token = rawPacket.instrumentToken();
+            var gate = gates.compute(token, (k, previous) -> {
+                Gate current = previous == null ? new Gate() : previous;
+                current.callers++;
+                return current;
+            });
+            try {
+                synchronized (gate) { return normalizeAndRouteWithTrace(rawPacket, traceId); }
+            } finally {
+                gates.compute(token, (k, current) -> --current.callers == 0 ? null : current);
+            }
         } finally {
             MdcLoggingContext.clear();
         }

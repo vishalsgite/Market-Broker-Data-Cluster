@@ -3,6 +3,7 @@ package com.marketdata.persistence.writer;
 import com.marketdata.observability.metrics.PathTiming;
 import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.common.models.QuoteSnapshot;
+import com.marketdata.connectivity.ownership.QuoteOrder;
 import com.marketdata.observability.metrics.MarketDataMetricsFacade;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -123,8 +124,20 @@ public class RedisQuoteCacheWriter {
         this.metricsFacade = metricsFacade;
     }
 
+    // Constructor-only fixtures have no managed gateway. All managed producers and
+    // cold readers share the same order, including after a registration outage.
+    private final QuoteOrder local = new QuoteOrder(4096);
+
+    private QuoteOrder order() {
+        var shared = gateway == null ? null : gateway.quoteOrder();
+        return shared == null ? local : shared;
+    }
+
+    public QuoteOrder.State publicationState(long token) {
+        return order().state(token);
+    }
+
     public void updateQuoteCache(QuoteSnapshot snapshot) {
-        if (gateway != null && !gateway.acceptsLiveWork()) return;
         if (snapshot == null || snapshot.lastUpdated()==null) return;
         var e=snapshot.evidence();
         if (e!=null && e.delivery()!=null) {
@@ -137,11 +150,12 @@ public class RedisQuoteCacheWriter {
         if (gateway==null && e!=null && e.delivery()!=null
                 && !l1QuoteCache.containsKey(snapshot.instrumentToken())
                 && !loadCold(snapshot.instrumentToken(),true)) return;
-        try {
-            virtualThreadExecutor.execute(()->publish(snapshot));
-        } catch (java.util.concurrent.RejectedExecutionException rejected) {
-            unavailable(rejected);
+        if (gateway != null && !gateway.acceptsLiveWork()) {
+            order().failed(snapshot);
+            unavailable(new IllegalStateException("Quote admission fenced"));
+            return;
         }
+        order().submit(snapshot, virtualThreadExecutor, this::publish, this::unavailable);
     }
 
     /** Batch variant: dispatches each snapshot through the same CAS path. No single-caller
@@ -230,28 +244,24 @@ public class RedisQuoteCacheWriter {
         }
     }
 
-    private void publish(QuoteSnapshot input) {
-        try {
-            QuoteSnapshot result;
-            if (gateway==null) {
-                // Standalone projections also require a positive CAS response.
-                synchronized (l1QuoteCache) {
-                    result=write(null,input);
-                    if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
-                }
-            } else {
-                try (var interval=PathTiming.start(CACHE_CHECK)) {
-                    gateway.checkBatch();
-                }
-                result=gateway.withQuotePin(jdbc->write(jdbc,input));
+    private boolean publish(QuoteSnapshot input) {
+        QuoteSnapshot result;
+        if (gateway==null) {
+            // Standalone projections also require a positive CAS response.
+            synchronized (l1QuoteCache) {
+                result=write(null,input);
                 if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
             }
-            if (result==null) metricsFacade.incrementRedisQuoteStaleRejected();
-            else metricsFacade.incrementRedisQuoteWrites();
-        } catch (RuntimeException failure) {
-            // Never delete or restore a Redis key on an indeterminate acknowledgement.
-            unavailable(failure);
+        } else {
+            try (var interval=PathTiming.start(CACHE_CHECK)) {
+                gateway.checkBatch();
+            }
+            result=gateway.withQuotePin(jdbc->write(jdbc,input));
+            if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
         }
+        if (result==null) metricsFacade.incrementRedisQuoteStaleRejected();
+        else metricsFacade.incrementRedisQuoteWrites();
+        return result!=null;
     }
 
     private void unavailable(RuntimeException failure) {
@@ -304,7 +314,10 @@ public class RedisQuoteCacheWriter {
             if (!decode(proof,token).equals(selected)) throw new IllegalStateException("Lossy quote codec");
             gateway.requireLiveWork();
         }
-        if (!command(selected,data,proof,rotate,false)) return null;
+        if (!command(selected,data,proof,rotate,false)) {
+            if (jdbc!=null) throw new IllegalStateException("Quote destination did not confirm selection");
+            return null;
+        }
         if (jdbc!=null) {
             int inserted=jdbc.update("""
                     INSERT INTO gateway_quote_head(instrument_token,generation,revision,payload,valid_until)
@@ -346,6 +359,7 @@ public class RedisQuoteCacheWriter {
     }
 
     private Optional<QuoteSnapshot> eligible(JdbcTemplate jdbc,long token) {
+        if (!order().readable(token)) return Optional.empty();
         Head proof=head(jdbc,token);
         if (proof==null || proof.generation()!=gateway.generation()) return Optional.empty();
         var quote=decode(proof,token);
@@ -387,6 +401,7 @@ public class RedisQuoteCacheWriter {
                 return Optional.empty();
             }
         }
+        if (!order().readable(instrumentToken)) return Optional.empty();
         if (!l1QuoteCache.containsKey(instrumentToken)) loadCold(instrumentToken, false);
         return Optional.ofNullable(l1QuoteCache.get(instrumentToken)).filter(QuoteSnapshot::available);
     }
@@ -433,7 +448,7 @@ public class RedisQuoteCacheWriter {
                 return Map.of();
             }
         }
-        return l1QuoteCache.entrySet().stream().filter(e -> e.getValue().available())
+        return l1QuoteCache.entrySet().stream().filter(e -> order().readable(e.getKey()) && e.getValue().available())
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 }

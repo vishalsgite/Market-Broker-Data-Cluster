@@ -94,7 +94,7 @@ class QuoteAuthorityTest {
             } finally { factory.destroy(); }
         }
     }
-    private static final class Intercept extends RedisTemplate<String,Object> {
+    static final class Intercept extends RedisTemplate<String,Object> {
         volatile boolean lose,offline;
         volatile org.springframework.data.redis.core.RedisCallback<?> saved;
         volatile Runnable barrier;
@@ -178,8 +178,10 @@ class QuoteAuthorityTest {
                 var async=cache(template,queue::add,owner);
                 async.updateQuoteCache(quote(token,7));
                 async.updateQuoteCache(quote(token,8));
+                // Only the oldest update is dispatchable. The next update belongs to that drain.
+                assertEquals(1,queue.size());
                 queue.removeLast().run();
-                queue.remove().run();
+                assertTrue(queue.isEmpty());
                 assertEquals(quote(token,8),a.getLatestQuote(token).orElseThrow());
                 // A database revoker must wait at the pinned mutation boundary.
                 var entered=new java.util.concurrent.CountDownLatch(1);

@@ -33,6 +33,14 @@ public class LiveGatewayOwnership implements HealthIndicator {
 
     private static final Logger log = LoggerFactory.getLogger(LiveGatewayOwnership.class);
     private final JdbcTemplate jdbc;
+    private QuoteOrder quoteOrder = new QuoteOrder(4096);
+
+    @Autowired
+    void configureQuoteOrder(@Value("${marketdata.quote.max-outstanding:4096}") int capacity) {
+        quoteOrder = new QuoteOrder(capacity);
+    }
+
+    public QuoteOrder quoteOrder() { return quoteOrder; }
     private final Role role;
     private final boolean otherLiveIngressEnabled;
     private final boolean restrictedLive;
@@ -264,7 +272,10 @@ public class LiveGatewayOwnership implements HealthIndicator {
     @Override public Health health() {
         boolean valid = acceptsLiveWork();
         var status = valid || state == State.HISTORICAL || state == State.STANDBY ? Health.up() : Health.down();
-        return status.withDetail("role", role).withDetail("generation", generation)
+        return status.withDetail("quotePending", quoteOrder.outstanding())
+                .withDetail("quoteUncertain", quoteOrder.uncertain())
+                .withDetail("quoteFailures", quoteOrder.failures()).withDetail("quoteStopped", quoteOrder.stopped())
+                .withDetail("role", role).withDetail("generation", generation)
                 .withDetail("state", !valid && state == State.ACTIVE ? State.UNCERTAIN : state)
                 .withDetail("localAdmission", valid).withDetail("automaticTakeover", false)
                 .withDetail("authorityRemainingMs", valid ? Math.max(0, remainingNanos() / 1_000_000) : 0)
@@ -278,6 +289,7 @@ public class LiveGatewayOwnership implements HealthIndicator {
     @EventListener(ContextClosedEvent.class)
     synchronized void stopAdmitting() {
         state = State.STOPPED;
+        quoteOrder.close();
         // A context close cannot certify socket, producer or sidecar termination.
     }
 }

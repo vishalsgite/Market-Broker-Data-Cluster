@@ -108,7 +108,10 @@ public record QuoteSnapshot(
         if (!available() || !previous.available() || lastUpdated == null || previous.lastUpdated == null
                 || !lastUpdated.atZone(zone).toLocalDate().equals(previous.lastUpdated.atZone(zone).toLocalDate()))
             return this;
-        if (evidence == null || previous.evidence == null
+        if (instrumentToken != previous.instrumentToken || evidence == null || previous.evidence == null
+                || evidence.delivery == null || previous.evidence.delivery == null
+                || !evidence.delivery.provider().equals(previous.evidence.delivery.provider())
+                || !evidence.delivery.generation().equals(previous.evidence.delivery.generation())
                 || !java.util.Objects.equals(canonicalInstrumentId, previous.canonicalInstrumentId)
                 || !java.util.Objects.equals(evidence.venue(), previous.evidence.venue())
                 || !java.util.Objects.equals(evidence.segment(), previous.evidence.segment())
@@ -118,12 +121,12 @@ public record QuoteSnapshot(
         Prior older = previous.prior;
         if (openPrice != null && openInterest != null) return this;
         if (previous.openPrice != null) {
-            boolean retainOi = previous.openInterest == null && older != null;
+            boolean retainOi = previous.openInterest == null && older != null && older.oi != null;
             older = new Prior(previous.lastUpdated, previous.evidence, previous.highPrice, previous.lowPrice,
                     previous.openPrice, previous.closePrice, previous.volume,
                     retainOi ? older.oi : previous.openInterest,
-                    retainOi ? older.oiReceipt : previous.lastUpdated,
-                    retainOi ? older.oiEvidence : previous.evidence);
+                    retainOi ? older.oiReceipt : previous.openInterest == null ? null : previous.lastUpdated,
+                    retainOi ? older.oiEvidence : previous.openInterest == null ? null : previous.evidence);
         }
         if (older == null || (openPrice != null && (older.oi == null || openInterest != null))) return this;
         return new QuoteSnapshot(instrumentToken, lastPrice, changePercent, volume, openInterest,
