@@ -1,0 +1,36 @@
+process,args,durable,phase,profile
+before1,48 burst/1030/10/1,off,R5A,off
+before2,48 burst/1030/10/1,off,R5A,off
+before3,48 burst/1030/10/1,off,R5A,off
+syncR42,48 warm/500/5/1 mixed/1030/60/1,on,R4.2,off
+syncR5,48 warm/500/5/1 mixed/1030/60/1,on,R5A,off
+replayBefore,48 warm/500/5/1 mixed/240/60/1,off,R5A,jfr-profile
+profileBefore,48 burst/1030/10/1,off,R5A,jfr-profile
+syncBefore,48 warm/500/5/1 mixed/1030/900/1,on,R5A,off
+traceControl,48 burst/1030/10/1,off,diagnostic,trace
+traceOff,48 burst/1030/10/1,off,diagnostic,off
+screenFast,48 burst/1030/10/1,off,development,trace
+open1,48 burst/1030/10/1,off,mandatory,trace
+syncOpen1,48 burst/1030/10/1,on,mandatory,trace
+open2,48 burst/1030/10/1,off,mandatory,trace
+syncOpen2,48 burst/1030/10/1,on,mandatory,trace
+open3,48 burst/1030/10/1,off,mandatory,trace
+syncOpen3,48 burst/1030/10/1,on,mandatory,trace
+open4,48 burst/1030/10/1,off,mandatory,trace
+syncOpen4,48 burst/1030/10/1,on,mandatory,trace
+open5,48 burst/1030/10/1,off,mandatory,trace
+syncOpen5,48 burst/1030/10/1,on,mandatory,trace
+run1,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,off,mandatory,trace
+stress1,48 warm/500/5/1 hot/1030/60/1 burst/1030/60/1 mixed/1030/60/4 dominant/1030/20/1 shift/1030/20/1,off,mandatory,trace
+run2,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,off,mandatory,trace
+stress2,48 warm/500/5/1 hot/1030/60/1 burst/1030/60/1 mixed/1030/60/4 dominant/1030/20/1 shift/1030/20/1,off,mandatory,trace
+run3,48 warm/500/5/1 mixed/240/60/1 mixed/500/60/1 mixed/1000/60/1 mixed/1030/60/1,off,mandatory,trace
+stress3,48 warm/500/5/1 hot/1030/60/1 burst/1030/60/1 mixed/1030/60/4 dominant/1030/20/1 shift/1030/20/1,off,mandatory,trace
+reconnect,48 warm/500/5/1 reconnect/1030/30/1,off,mandatory,trace
+syncLong1,48 warm/500/5/1 mixed/1030/900/1,on,mandatory,trace
+long,48 warm/500/5/1 mixed/1030/900/1,off,mandatory,trace
+syncLong2,48 warm/500/5/1 mixed/1030/900/1,on,mandatory,trace
+meter1,48 warm/500/5/1 mixed/1030/30/1,off,overhead,trace
+meter2,48 warm/500/5/1 mixed/1030/30/1,off,overhead,off
+meter3,48 warm/500/5/1 mixed/1030/30/1,off,overhead,off
+meter4,48 warm/500/5/1 mixed/1030/30/1,off,overhead,trace

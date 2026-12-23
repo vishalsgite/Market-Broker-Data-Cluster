@@ -1,0 +1,17 @@
+exercise,event,result
+handover,TAKEOVER,790062400
+handover,HANDOVER,scheduled=102 old=2 withheld=10 recovered=10 new=90 physical=104 offset=104 sql=102 typed=102 duplicates=2 pending=0 unresolved=1 elapsedNs=14746173400
+lost,AMBIGUOUS,claimCommitted=1 activeClient=0 secondBlocked=1
+lost,AMBIGUOUS,snapshotCommitted=1 suspended=1 failedChecks=3 releaseDenied=1 recoveredGeneration=2
+containersWithTiming,RACE,applicants=2 active=1 rejected=1
+containersWithTiming,PARTITION,suspended=1 resumedSame=1
+containersWithTiming,SUCCESSOR,generation=2 staleWrites=0 currentWrites=1
+paced,TRANSFER,offered=1200 old=400 withheld=75 retained=800 successorNs=39599000
+paced,TRANSFER,sql=1200 typed=1200 offset=1200 orderErrors=0 pending=0
+restartFinal,MARKET,DATABASE blocked recovered 3138292500
+restartFinal,MARKET,MAPPING blocked pending=2 3757681600
+restartFinal,MARKET,READY 5789023800
+restartFinal,MARKET,GAP 1390 130495500 5789023800
+restartFinal,MARKET,RESTORED 2 6344415800
+restartFinal,MARKET,FINAL 1390 720 2112 0 true 102541213800
+reconnect,RECONNECT,15002278400 15007161300

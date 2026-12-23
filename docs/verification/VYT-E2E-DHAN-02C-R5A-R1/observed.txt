@@ -1,0 +1,47 @@
+SEGMENT physical=6 offset=6 sql=3 typed=3 pending=0 duplicates=3
+BACKLOG halted=64 retainedOffline=64 late=1 replay=1 frames=66 packets=132 blockedOffset=0 finalOffset=132 sql=130 typed=130 duplicates=2 pending=0
+STORAGE writeFault=refused originalV3=held restarts=2 sends=0
+ROUTE false false false allowed
+ROUTE false false true shadow-refused
+ROUTE false true false allowed
+ROUTE false true true allowed
+ROUTE true false false live-refused
+ROUTE true false true live-refused
+ROUTE true true false live-refused
+ROUTE true true true live-refused
+CHECK forged accepted=false result=withheld
+CHECK authority original=NSE/Scalar[number=120.01] scale=withheld venue=withheld
+CHECK owner forwarded=0 activity=0 reasons=[] closed=0
+CHECK malformed=[]
+CHECK diagnostics leaks=0
+CUSTODY frames=6 physical=12 duplicate=3 sql=9 components=8 offset=12 pending=0
+PROBE permutation=012 first=40 close=140 second=10 combined=50
+PROBE permutation=021 first=40 close=140 second=10 combined=50
+PROBE permutation=102 first=40 close=140 second=10 combined=50
+PROBE permutation=120 first=40 close=140 second=10 combined=50
+PROBE permutation=201 first=40 close=140 second=10 combined=50
+PROBE permutation=210 first=40 close=140 second=10 combined=50
+PROBE permutation=2102 first=40 close=140 second=10 combined=50
+STEP 1 125 10000 50000 APPLIED 2 false
+STEP 2 125 10000 50300 APPLIED 4 false
+STEP 3 126 10000 50300 APPLIED 4 false
+STEP 4 126 10500 50300 APPLIED 4 false
+STEP 5 126 10500 0 APPLIED 10 false
+STEP 6 127 11000 700 APPLIED 12 false
+STEP 7 127 11000 700 LATE 12 false
+PROBE redis savedRestart=3 floor=preserved delayed=blocked concurrent=100 winnerHotCold=104
+CRASH childExit=19 pendingAfterKill=1 physical=2 replayWinners=1 pending=0
+LIFECYCLE realSidecarProcessHandshakesAndProcessesBatchThroughRealKafka PASS
+LIFECYCLE supervisorDetectsRealCrashAndRestartsWithANewProcessAndPid PASS
+LIFECYCLE mappingDeltaAppliesWhenVersionMatchesAndRejectsWithFallbackOnMismatch PASS
+SPRING binder=ok bufferedBeforeMap=1 oi=1 pending=0
+RESULT kite=127 mutations=121 prefixes=207 dhan=7 byte_mutations=154 depth_shapes=9
+RECEIPTS originals=315 negatives=16973
+VERIFY calls=6300 cpuNsPer=2480 allocatedPer=2411
+VERIFY calls=63000 cpuNsPer=3720 allocatedPer=2407
+PROBE QFAE accepts 8 receipt price depth-presence OK
+PROBE QFAE accepts 28 receipt price depth-presence OK
+PROBE QFAE accepts 32 receipt price depth-presence OK
+PROBE QFAE accepts 44 receipt price depth-presence OK
+PROBE QFAE accepts 184 receipt price depth-presence OK
+PROBE QFAE accepts 188 receipt price depth-presence OK

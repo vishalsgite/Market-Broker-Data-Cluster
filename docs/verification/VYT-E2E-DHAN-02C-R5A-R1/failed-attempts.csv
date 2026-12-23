@@ -1,0 +1,7 @@
+stage,outcome,evidence,disposition
+baseTrace,FAILED,Development check compared a JSON date to a different representation after drain,Corrected the probe to use established serialization. traceControl completed. Excluded from candidate measurements
+container packaging,FAILED,Historical probe omitted PathTiming from the disposable runtime. Missing class and failed barrier,probes/containers.py includes dependent classes. Original assertions retained. See containersWithTiming in 19
+cargo fmt,FAILED,142 difference sections on prior and current trees,Prior order hunk now also includes mod timing. No global formatting changes
+run2 power,INTERRUPTED,Power loss interrupted the campaign after a completed and drained process,Every completed result retained including run2-4. Resumed at stress2
+syncLong1-2,FAILED,Physical-end assertion after full 900 s. 236 refusals. End-to-end timing export unavailable,failed-drain.csv preserved. Post-drain failure export added. One separate fresh timing run syncLong1Retry-2
+qualification,FAILED,Seven numerical failures plus syncLong1-2,mandatory.csv retains all attempts. preferred.csv separate

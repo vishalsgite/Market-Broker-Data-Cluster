@@ -1,0 +1,2 @@
+process,args,durable,phase,profile
+syncLong1Retry,48 warm/500/5/1 mixed/1030/900/1,on,mandatory,trace
