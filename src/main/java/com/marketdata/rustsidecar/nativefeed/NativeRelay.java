@@ -24,6 +24,9 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     private final LiveGatewayOwnership ownership;
     private final MeterRegistry metrics;
     private final Thread worker;
+    // WebSocket.request may synchronously invoke the next data callback.
+    // Only demand tokens cross this boundary, never frames or ownership pins.
+    private final java.util.concurrent.ExecutorService demand;
     private final AtomicInteger unconfirmed = new AtomicInteger();
     private volatile boolean closed;
     private volatile long lastAck;
@@ -48,6 +51,9 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.gauge("native.shadow.bytes", spool, NativeSpool::bytes);
         metrics.gauge("native.shadow.oldest.ms", spool, NativeSpool::ageMillis);
         metrics.gauge("native.shadow.quarantine", spool, NativeSpool::quarantineCount);
+        metrics.gauge("native.shadow.writer.waiting",spool,NativeSpool::waiting);
+        metrics.gauge("native.shadow.writer.waits",spool,NativeSpool::admissionWaits);
+        metrics.gauge("native.shadow.coverage.detail.failed",spool,s->s.coverageDetailFailed()?1:0);
         metrics.gauge("native.shadow.writer.queued",spool,NativeSpool::queued);
         metrics.gauge("native.shadow.flush.count",spool,NativeSpool::flushes);
         metrics.gauge("native.shadow.flush.nanos",spool,NativeSpool::flushNanos);
@@ -72,9 +78,31 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.counter("native.shadow.spool","result","admitted");
         metrics.counter("native.shadow.publication","result","ack");
         metrics.summary("native.shadow.group");
+        demand=new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(settings.flush().queue()),
+                Thread.ofPlatform().daemon().name("native-demand").factory());
         worker = Thread.ofPlatform().daemon().name("native-shadow-replay").start(this::recover);
     }
 
+    public void transportGap(String connection,String reason) {
+        spool.transportGap(connection,reason);
+    }
+    public void resumeDemand(String connection,Runnable request) {
+        try {
+            demand.execute(()->{
+                if (closed) return;
+                if (!ownership.acceptsLiveWork()) {
+                    transportGap(connection,"DEMAND_AUTHORITY");
+                    return;
+                }
+                try { request.run(); }
+                catch (RuntimeException unavailable) { transportGap(connection,"DEMAND_FAILED"); }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            if (!closed) transportGap(connection,"DEMAND_CAPACITY");
+        }
+    }
+    public boolean backpressured() { return spool.saturated(); }
     public boolean deferredSocket() { return settings.flush().deferSocket(); }
 
     // Called while the socket attempt still owns dispatch. No socket or current
@@ -84,8 +112,11 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.counter("native.shadow.frames").increment();
         if (unconfirmed.incrementAndGet()==1) lastConfirmation=System.nanoTime();
         try {
-            if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             var frame=NativeWire.Frame.of(settings,"dhan",connection,bytes,Delivery.accept(),Instant.now(),started);
+            if (closed || !ownership.acceptsLiveWork()) {
+                spool.lost(frame,"NO_AUTHORITY");
+                throw new IOException("No custody authority");
+            }
             var submission=spool.defer(frame);
             metrics.counter("native.shadow.submitted").increment();
             return submission.handle((added,error)->{
@@ -120,9 +151,13 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         metrics.counter("native.shadow.frames").increment();
         if (unconfirmed.incrementAndGet()==1) lastConfirmation=System.nanoTime();
         try {
-            if (closed || !ownership.acceptsLiveWork()) throw new IOException("No custody authority");
             long started=System.nanoTime();
-            boolean added = spool.admit(NativeWire.Frame.of(settings, provider, connection, bytes, id, receipt, monotonic));
+            var frame=NativeWire.Frame.of(settings, provider, connection, bytes, id, receipt, monotonic);
+            if (closed || !ownership.acceptsLiveWork()) {
+                spool.lost(frame,"NO_AUTHORITY");
+                throw new IOException("No custody authority");
+            }
+            boolean added = spool.admit(frame);
             confirm(added,started);
             return true;
         } catch (IOException | RuntimeException failure) {
@@ -225,6 +260,8 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
         return (ready ? Health.up() : Health.down()).withDetail("pending", spool.pending())
                 .withDetail("localOwner",spool.holdsLease()).withDetail("workerAlive",worker.isAlive())
                 .withDetail("configuration","VALIDATED").withDetail("storage",writer?"WRITER_AVAILABLE":"UNAVAILABLE")
+                .withDetail("waitingProducers",spool.waiting())
+                .withDetail("coverageDetailFailed",spool.coverageDetailFailed())
                 .withDetail("memoryStalled",memoryStall).withDetail("replayStalled",replayStall)
                 .withDetail("broker",brokerObserved && !replayStall?"RECENT_RECEIPT":"UNKNOWN")
                 .withDetail("unresolvedRetirement",spool.unresolvedRetirement())
@@ -242,6 +279,7 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
     }
     @Override public void close() throws InterruptedException {
         closed=true;
+        demand.shutdown();
         spool.fence();
         long until=System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(settings.drainMillis());
         java.util.concurrent.locks.LockSupport.unpark(worker);

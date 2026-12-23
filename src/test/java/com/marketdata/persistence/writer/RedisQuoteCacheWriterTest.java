@@ -158,8 +158,9 @@ class RedisQuoteCacheWriterTest {
         writer.updateQuoteCache(s);
 
         verify(metricsFacade).incrementRedisQuoteWriteFailures();
-        // L1 state remains correct even though L2 failed.
-        assertEquals(Optional.of(s), writer.getLatestQuote(1005));
+        // R5A-R2 requires positive publication before any authoritative read.
+        assertEquals(Optional.empty(), writer.getLatestQuote(1005));
+        assertTrue(writer.getAllL1Quotes().isEmpty());
     }
 
     @Test

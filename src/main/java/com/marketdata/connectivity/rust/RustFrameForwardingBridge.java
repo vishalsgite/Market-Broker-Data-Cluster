@@ -101,6 +101,20 @@ public class RustFrameForwardingBridge implements AutoCloseable {
         return Optional.of(shadow.deferDhan(bytes,connection));
     }
 
+    public boolean pauseDhanDemand() {
+        return shadow!=null && shadow.backpressured();
+    }
+
+    public void resumeDhanDemand(String connection,Runnable request) {
+        if (shadow!=null && acceptingFrames.get()) shadow.resumeDemand(connection,()->{
+            if (acceptingFrames.get()) request.run();
+        });
+    }
+
+    public void dhanContinuityLost(String connection,String reason) {
+        if (shadow!=null) shadow.transportGap(connection,reason);
+    }
+
     public void captureDisconnect(byte[] bytes, String connection) {
         if (shadow != null) tryForward(bytes, connection, "dhan");
     }

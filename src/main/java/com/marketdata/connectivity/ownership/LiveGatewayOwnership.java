@@ -198,6 +198,23 @@ public class LiveGatewayOwnership implements HealthIndicator {
         });
     }
 
+    /**
+     * A quote becomes eligible only on commit of its matching receipt. Keep the
+     * registration shared lock across submission. The destination also compares
+     * revisions because a disconnected SQL session cannot cancel an issued command.
+     */
+    public <T> T withQuotePin(java.util.function.Function<JdbcTemplate,T> action) {
+        requireLiveWork();
+        T value=transaction().execute(status -> {
+            lockCurrentOwner();
+            T result=action.apply(jdbc);
+            lockCurrentOwner();
+            return result;
+        });
+        requireLiveWork();
+        return value;
+    }
+
     /** Applies a batch barrier to IPC. Remote completion still requires external fencing at handover. */
     public void checkBatch() {
         try (var interval = PathTiming.start(BATCH_CHECK, generation)) {

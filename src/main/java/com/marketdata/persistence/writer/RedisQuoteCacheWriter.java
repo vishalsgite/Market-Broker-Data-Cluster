@@ -22,25 +22,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayList;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Phase 4: latest-quote-per-instrument cache (L1 in-memory + L2 Redis), keyed by canonical
- * instrument id when the Phase 1 mapping is resolvable, falling back to the raw provider
- * token otherwise (same best-effort-with-fallback discipline as the Phase 3 Kafka
- * partitioning decision -- a mapping-cache miss must never block or drop a quote update).
- *
- * <p><b>Out-of-order protection:</b> an incoming update is rejected (never overwrites either
- * cache tier) when its {@link QuoteSnapshot#lastUpdated()} is not strictly after the
- * currently cached value's timestamp. The L1 check is a lock-free {@code ConcurrentHashMap}
- * compare-and-swap; the L2 Redis check is a single atomic Lua script (GET-compare-SET) so the
- * read-compare-write is never split across two round trips / racy under concurrent writers.
- *
- * <p><b>Reliability:</b> Redis is updated asynchronously off the tick hot path. A Redis
- * outage degrades to "L1-only, stale L2" rather than blocking ingestion or losing the
- * in-memory latest-quote state; failures are metered (not silently swallowed) and Lettuce's
- * own auto-reconnect handles connection recovery transparently.
+ * Submission is tentative. The managed gateway validates both Redis aliases and
+ * a committed PostgreSQL receipt on every read, including L1 and aggregate reads.
+ * The raw Redis keys are cache material and confer no business authority alone.
  */
 @Component
 public class RedisQuoteCacheWriter {
@@ -68,8 +58,14 @@ public class RedisQuoteCacheWriter {
             local newTs, newNs, scope, pos, event = parts(ARGV[1])
             local ttlSeconds = ARGV[3]
             for i = 1, #KEYS, 2 do
+            local oldRevision = redis.call('GET', KEYS[i+1] .. ':authority')
+            if oldRevision and (not ARGV[4] or oldRevision >= ARGV[4]) then return 0 end
             local existingTsRaw = redis.call('GET', KEYS[i])
-            if existingTsRaw then
+            -- A receipt from a different gateway uses a different position domain.
+            -- SQL validates continuity and the economic floor before this transition.
+            local rotated = oldRevision and ARGV[4] and ARGV[5]=='1'
+                    and string.sub(oldRevision,1,19) < string.sub(ARGV[4],1,19)
+            if existingTsRaw and not rotated then
                 local oldTs, oldNs, oldScope, oldPos, oldEvent = parts(existingTsRaw)
                 if not oldTs or oldTs > newTs or (oldTs == newTs and oldNs > newNs) then return 0 end
                 if oldScope then
@@ -87,11 +83,23 @@ public class RedisQuoteCacheWriter {
             for i = 1, #KEYS, 2 do
                 redis.call('SET', KEYS[i], ARGV[1], 'EX', ttlSeconds)
                 redis.call('SET', KEYS[i+1], ARGV[2], 'EX', ttlSeconds)
+                if ARGV[4] then
+                    redis.call('SET', KEYS[i+1] .. ':authority', ARGV[4], 'EX', ttlSeconds)
+                end
             end
             return 1
             """).getBytes(StandardCharsets.UTF_8);
 
     // Required in the Spring application. Standalone repository fixtures have no live context.
+    private static final byte[] MATCH_SCRIPT = ("""
+            for i=1,#KEYS,2 do
+                if redis.call('GET',KEYS[i]) ~= ARGV[1]
+                    or redis.call('GET',KEYS[i+1]) ~= ARGV[2]
+                    or redis.call('GET',KEYS[i+1] .. ':authority') ~= ARGV[3] then return 0 end
+            end
+            return 1
+            """).getBytes(StandardCharsets.UTF_8);
+
     @org.springframework.beans.factory.annotation.Autowired
     private com.marketdata.connectivity.ownership.LiveGatewayOwnership gateway;
 
@@ -117,36 +125,23 @@ public class RedisQuoteCacheWriter {
 
     public void updateQuoteCache(QuoteSnapshot snapshot) {
         if (gateway != null && !gateway.acceptsLiveWork()) return;
-        long token = snapshot.instrumentToken();
-        if (snapshot.evidence() != null && snapshot.evidence().delivery() != null) {
-            if (snapshot.evidence().exchangeFloor() != null
-                    && snapshot.evidence().exchangeFloor().isAfter(snapshot.lastUpdated())) return;
-            if (snapshot.canonicalInstrumentId() != null && (snapshot.evidence().masterVersion() == null
+        if (snapshot == null || snapshot.lastUpdated()==null) return;
+        var e=snapshot.evidence();
+        if (e!=null && e.delivery()!=null) {
+            if (e.exchangeFloor()!=null && e.exchangeFloor().isAfter(snapshot.lastUpdated())) return;
+            if (snapshot.canonicalInstrumentId()!=null && (e.masterVersion()==null
                     || !validMapping(snapshot.canonicalInstrumentId()))) return;
-            if (!l1QuoteCache.containsKey(token) && !loadCold(token, true)) return;
         }
-
-        // 1. L1 In-Memory atomic compare-and-swap: never let an older/equal-timestamped
-        // update replace a newer one (lock-free merge(), no explicit locking).
-        AtomicBoolean accepted = new AtomicBoolean(true);
-        QuoteSnapshot selected = l1QuoteCache.merge(token, snapshot, (existing, incoming) -> {
-            if (!isStrictlyNewer(incoming, existing)) {
-                accepted.set(false);
-                return existing;
-            }
-            return incoming.advance(existing);
-        });
-
-        if (!accepted.get()) {
-            metricsFacade.incrementRedisQuoteStaleRejected();
-            log.debug("Rejected stale/out-of-order quote update for token {} (incoming={}, L1 unchanged)",
-                    token, snapshot.lastUpdated());
-            return;
+        // The standalone constructor has no live authority. Preserve the isolated
+        // reader/serializer contract for callers without Spring gateway wiring.
+        if (gateway==null && e!=null && e.delivery()!=null
+                && !l1QuoteCache.containsKey(snapshot.instrumentToken())
+                && !loadCold(snapshot.instrumentToken(),true)) return;
+        try {
+            virtualThreadExecutor.execute(()->publish(snapshot));
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            unavailable(rejected);
         }
-
-        // 2. Asynchronous L2 Redis update on a virtual thread; the tick hot path never
-        // blocks on Redis availability or latency.
-        virtualThreadExecutor.execute(() -> writeThroughToRedis(selected));
     }
 
     /** Batch variant: dispatches each snapshot through the same CAS path. No single-caller
@@ -211,54 +206,151 @@ public class RedisQuoteCacheWriter {
                 d.frame(), d.packet(), d.component()) + "|" + event(snapshot.evidence());
     }
 
-    private void writeThroughToRedis(QuoteSnapshot snapshot) {
-        try {
-            String baseKey = redisKeyFor(snapshot);
-            byte[] dataKeyBytes = stringSerializer.serialize(baseKey);
-            byte[] tsKeyBytes = stringSerializer.serialize(baseKey + TS_SUFFIX);
-            @SuppressWarnings("unchecked")
-            byte[] dataBytes = ((RedisSerializer<Object>) redisTemplate.getValueSerializer()).serialize(snapshot);
-            byte[] tsArgBytes = stringSerializer.serialize(snapshot.lastUpdated().toEpochMilli() + "."
-                    + String.format(java.util.Locale.ROOT, "%06d", snapshot.lastUpdated().getNano() % 1_000_000) + suffix(snapshot));
-            byte[] ttlArgBytes = stringSerializer.serialize(String.valueOf(QUOTE_TTL.toSeconds()));
+    private record Head(long generation,long revision,byte[] payload) {
+        String coordinate() {
+            return String.format(java.util.Locale.ROOT,"%019d%019d",generation,revision);
+        }
+    }
 
-            String alias = REDIS_KEY_PREFIX + REDIS_TOKEN_NAMESPACE + snapshot.instrumentToken();
-            boolean dual = snapshot.canonicalInstrumentId() != null && snapshot.evidence() != null
-                    && snapshot.evidence().delivery() != null;
-            byte[][] args = dual
-                    ? new byte[][]{tsKeyBytes, dataKeyBytes, stringSerializer.serialize(alias + TS_SUFFIX),
-                            stringSerializer.serialize(alias), tsArgBytes, dataBytes, ttlArgBytes}
-                    : new byte[][]{tsKeyBytes, dataKeyBytes, tsArgBytes, dataBytes, ttlArgBytes};
-            if (gateway != null) {
-                try (var interval = PathTiming.start(CACHE_CHECK)) {
+    private static Head head(JdbcTemplate jdbc,long token) {
+        return jdbc.query("""
+                SELECT generation,revision,payload FROM gateway_quote_head
+                WHERE instrument_token=? AND valid_until>clock_timestamp()
+                """,rs-> rs.next()?new Head(rs.getLong(1),rs.getLong(2),rs.getBytes(3)):null,token);
+    }
+
+    private static QuoteSnapshot decode(Head proof,long token) {
+        try {
+            QuoteSnapshot result=QuoteReader.JSON.readValue(proof.payload(),QuoteSnapshot.class);
+            if (result.instrumentToken()!=token || result.lastUpdated()==null)
+                throw new IllegalStateException("Invalid cache token binding");
+            return result;
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Invalid quote receipt",invalid);
+        }
+    }
+
+    private void publish(QuoteSnapshot input) {
+        try {
+            QuoteSnapshot result;
+            if (gateway==null) {
+                // Standalone projections also require a positive CAS response.
+                synchronized (l1QuoteCache) {
+                    result=write(null,input);
+                    if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
+                }
+            } else {
+                try (var interval=PathTiming.start(CACHE_CHECK)) {
                     gateway.checkBatch();
                 }
+                result=gateway.withQuotePin(jdbc->write(jdbc,input));
+                if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
             }
-            Long result;
-            try (var interval = PathTiming.start(CACHE_COMMAND)) {
-                result = redisTemplate.execute((RedisCallback<Long>) connection ->
-                        connection.scriptingCommands().eval(CAS_SCRIPT, ReturnType.INTEGER, dual ? 4 : 2, args));
-            }
-
-            if (result != null && result == 1L) {
-                metricsFacade.incrementRedisQuoteWrites();
-            } else {
-                // Lost the race to a newer concurrent writer, or the key already held a newer
-                // timestamp -- expected under concurrent updates, not a failure.
-                if (snapshot.evidence() != null && snapshot.evidence().delivery() != null)
-                    l1QuoteCache.remove(snapshot.instrumentToken(), snapshot);
-                metricsFacade.incrementRedisQuoteStaleRejected();
-            }
-        } catch (Exception e) {
-            metricsFacade.incrementRedisQuoteWriteFailures();
-            long now = System.currentTimeMillis();
-            long last = lastFailureLogMillis.get();
-            if (now - last > FAILURE_LOG_THROTTLE_MILLIS && lastFailureLogMillis.compareAndSet(last, now)) {
-                log.warn("Redis quote cache L2 write failing for token {}: {} (further failures in the next {}s are suppressed; "
-                                + "L1 in-memory state remains correct and this does not block ingestion)",
-                        snapshot.instrumentToken(), e.getMessage(), FAILURE_LOG_THROTTLE_MILLIS / 1000);
-            }
+            if (result==null) metricsFacade.incrementRedisQuoteStaleRejected();
+            else metricsFacade.incrementRedisQuoteWrites();
+        } catch (RuntimeException failure) {
+            // Never delete or restore a Redis key on an indeterminate acknowledgement.
+            unavailable(failure);
         }
+    }
+
+    private void unavailable(RuntimeException failure) {
+        metricsFacade.incrementRedisQuoteWriteFailures();
+        long now=System.currentTimeMillis(),last=lastFailureLogMillis.get();
+        if (now-last>FAILURE_LOG_THROTTLE_MILLIS && lastFailureLogMillis.compareAndSet(last,now))
+            log.warn("Quote cache authority unavailable ({})",failure.getClass().getSimpleName());
+    }
+
+    // Different capture generations have no common ordinal. Only an explicitly
+    // new gateway may cross that boundary, without carrying old quote fields.
+    private boolean eligibleSuccessor(QuoteSnapshot next,QuoteSnapshot old) {
+        var a=next.evidence();
+        var b=old.evidence();
+        if (a==null || b==null || a.delivery()==null || b.delivery()==null)
+            return isStrictlyNewer(next,old) && java.util.Objects.equals(
+                    next.canonicalInstrumentId(),old.canonicalInstrumentId());
+        if (a.delivery().generation().equals(b.delivery().generation()) && !isStrictlyNewer(next,old))
+            return false;
+        return next.lastUpdated().isAfter(old.lastUpdated()) && next.available()
+                && next.canonicalInstrumentId()!=null && next.canonicalInstrumentId().equals(old.canonicalInstrumentId())
+                && a.delivery().provider().equals(b.delivery().provider())
+                && a.masterVersion()!=null && a.masterVersion().equals(b.masterVersion())
+                && a.venue()!=null && a.venue().equals(b.venue())
+                && a.segment()!=null && a.segment().equals(b.segment())
+                && (event(b).isEmpty() || (!event(a).isEmpty() && event(a).compareTo(event(b))>=0));
+    }
+
+    @SuppressWarnings("unchecked")
+    private QuoteSnapshot write(JdbcTemplate jdbc,QuoteSnapshot input) {
+        long token=input.instrumentToken();
+        Head old=null;
+        QuoteSnapshot prior;
+        if (jdbc==null) prior=l1QuoteCache.get(token);
+        else {
+            // Serialize even the first update of a token. The lock is transaction-local.
+            jdbc.execute("SET LOCAL synchronous_commit = on");
+            jdbc.query("SELECT pg_advisory_xact_lock(?)",rs->{rs.next();return true;},token);
+            old=head(jdbc,token);
+            prior=old==null?null:decode(old,token);
+        }
+        boolean rotate=jdbc!=null && (old==null || old.generation()!=gateway.generation());
+        if (prior!=null && !(rotate?eligibleSuccessor(input,prior):isStrictlyNewer(input,prior))) return null;
+        var selected=prior==null || rotate ? input : input.advance(prior);
+        byte[] data=((RedisSerializer<Object>)redisTemplate.getValueSerializer()).serialize(selected);
+        if (data==null) throw new IllegalStateException("No serialized value");
+        Head proof=jdbc==null ? null : new Head(gateway.generation(),
+                jdbc.queryForObject("SELECT nextval('gateway_quote_revision')",Long.class),data);
+        if (proof!=null) {
+            if (!decode(proof,token).equals(selected)) throw new IllegalStateException("Lossy quote codec");
+            gateway.requireLiveWork();
+        }
+        if (!command(selected,data,proof,rotate,false)) return null;
+        if (jdbc!=null) {
+            int inserted=jdbc.update("""
+                    INSERT INTO gateway_quote_head(instrument_token,generation,revision,payload,valid_until)
+                    VALUES(?,?,?,?,clock_timestamp()+? * interval '1 second')
+                    ON CONFLICT (instrument_token) DO UPDATE SET generation=excluded.generation,
+                        revision=excluded.revision,payload=excluded.payload,valid_until=excluded.valid_until
+                    WHERE gateway_quote_head.revision<excluded.revision
+                    """,token,proof.generation(),proof.revision(),data,QUOTE_TTL.toSeconds());
+            if (inserted!=1) throw new IllegalStateException("Conflicting cache receipt");
+        }
+        return selected;
+    }
+
+    private boolean command(QuoteSnapshot value,byte[] data,Head proof,boolean rotate,boolean read) {
+        String key=redisKeyFor(value);
+        String alias=REDIS_KEY_PREFIX+REDIS_TOKEN_NAMESPACE+value.instrumentToken();
+        var args=new ArrayList<byte[]>();
+        for (String name : key.equals(alias) || (proof==null &&
+                (value.evidence()==null || value.evidence().delivery()==null)) ? List.of(key) : List.of(key,alias)) {
+            args.add(stringSerializer.serialize(name+TS_SUFFIX));
+            args.add(stringSerializer.serialize(name));
+        }
+        int keys=args.size();
+        args.add(stringSerializer.serialize(value.lastUpdated().toEpochMilli()+"."
+                +String.format(java.util.Locale.ROOT,"%06d",value.lastUpdated().getNano()%1_000_000)+suffix(value)));
+        args.add(data);
+        if (!read) args.add(stringSerializer.serialize(String.valueOf(QUOTE_TTL.toSeconds())));
+        if (proof!=null) {
+            args.add(stringSerializer.serialize(proof.coordinate()));
+            if (!read) args.add(stringSerializer.serialize(rotate?"1":"0"));
+        }
+        try (var interval=PathTiming.start(CACHE_COMMAND)) {
+            Long result=redisTemplate.execute((RedisCallback<Long>) connection ->
+                    connection.scriptingCommands().eval(read?MATCH_SCRIPT:CAS_SCRIPT,ReturnType.INTEGER,
+                            keys,args.toArray(byte[][]::new)));
+            if (result==null) throw new IllegalStateException("Unknown Redis command result");
+            return result==1L;
+        }
+    }
+
+    private Optional<QuoteSnapshot> eligible(JdbcTemplate jdbc,long token) {
+        Head proof=head(jdbc,token);
+        if (proof==null || proof.generation()!=gateway.generation()) return Optional.empty();
+        var quote=decode(proof,token);
+        if (!quote.available() || !command(quote,proof.payload(),proof,false,true)) return Optional.empty();
+        return Optional.of(quote);
     }
 
     private String redisKeyFor(QuoteSnapshot snapshot) {
@@ -284,6 +376,17 @@ public class RedisQuoteCacheWriter {
     }
 
     public Optional<QuoteSnapshot> getLatestQuote(long instrumentToken) {
+        if (gateway!=null) {
+            if (!gateway.acceptsLiveWork()) return Optional.empty();
+            try {
+                var result=gateway.withQuotePin(jdbc->eligible(jdbc,instrumentToken));
+                result.ifPresent(q->l1QuoteCache.put(instrumentToken,q));
+                return result;
+            } catch (RuntimeException failure) {
+                unavailable(failure);
+                return Optional.empty();
+            }
+        }
         if (!l1QuoteCache.containsKey(instrumentToken)) loadCold(instrumentToken, false);
         return Optional.ofNullable(l1QuoteCache.get(instrumentToken)).filter(QuoteSnapshot::available);
     }
@@ -293,6 +396,7 @@ public class RedisQuoteCacheWriter {
     private boolean loadCold(long token, boolean admitting) {
         try {
             String key = REDIS_KEY_PREFIX + REDIS_TOKEN_NAMESPACE + token;
+            if (Boolean.TRUE.equals(redisTemplate.hasKey(key+":authority"))) return false;
             Object cached = redisTemplate.opsForValue().get(key);
             if (cached == null) return !admitting || Boolean.FALSE.equals(redisTemplate.hasKey(key + TS_SUFFIX));
             if (cached instanceof Map<?, ?> fields)
@@ -315,6 +419,20 @@ public class RedisQuoteCacheWriter {
     }
 
     public Map<Long, QuoteSnapshot> getAllL1Quotes() {
+        if (gateway!=null) {
+            if (!gateway.acceptsLiveWork()) return Map.of();
+            try {
+                return gateway.withQuotePin(jdbc->{
+                    var result=new java.util.HashMap<Long,QuoteSnapshot>();
+                    for (long token:l1QuoteCache.keySet())
+                        eligible(jdbc,token).ifPresent(q->result.put(token,q));
+                    return Map.copyOf(result);
+                });
+            } catch (RuntimeException failure) {
+                unavailable(failure);
+                return Map.of();
+            }
+        }
         return l1QuoteCache.entrySet().stream().filter(e -> e.getValue().available())
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }

@@ -111,13 +111,28 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
         synchronized (connection) {
             if (!owns(webSocket)) return null;
-            if (!disconnected) accumulate(data,last);
+            if (!disconnected) {
+                var pause=accumulate(data,last);
+                if (pause!=null) {
+                    // Withhold the next callback until this specific frame has a terminal
+                    // outcome. Never request work for a disconnected or replaced socket.
+                    pause.whenComplete((ok,error)->{
+                        if (error!=null || !Boolean.TRUE.equals(ok)) return;
+                        rustForwardingBridge.resumeDhanDemand(captureConnection(),()->{
+                            synchronized (connection) {
+                                if (owns(webSocket) && !disconnected) webSocket.request(1);
+                            }
+                        });
+                    });
+                    return null;
+                }
+            }
         }
         webSocket.request(1);
         return null;
     }
 
-    private void accumulate(ByteBuffer data, boolean last) {
+    private CompletionStage<Boolean> accumulate(ByteBuffer data, boolean last) {
         int length = data.remaining();
         if (length > 0) {
             if (discardingOversizedMessage) {
@@ -134,6 +149,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
                 }
                 fragmentBuffer.reset();
                 discardingOversizedMessage = true;
+                continuityLost("MESSAGE_LIMIT");
             } else {
                 byte[] chunk = new byte[length];
                 data.get(chunk);
@@ -147,10 +163,10 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             byte[] completePayload = fragmentBuffer.toByteArray();
             fragmentBuffer.reset();
             if (!wasDiscarding && completePayload.length > 0) {
-                handleCompleteMessage(completePayload);
+                return handleCompleteMessage(completePayload);
             }
         }
-
+        return null;
     }
 
     // This only identifies complete adjacent envelopes for shadow evidence.
@@ -170,16 +186,17 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
         return connection.getConnectionId().value() + "/" + attempt;
     }
 
-    private void handleCompleteMessage(byte[] completePayload) {
+    private CompletionStage<Boolean> handleCompleteMessage(byte[] completePayload) {
         // Only a standalone v2 disconnect grants control authority. Mixed frames are evidence only.
         if (Byte.toUnsignedInt(completePayload[0]) == DhanFeedDisconnect.RESPONSE_CODE
                 && !framedSequence(completePayload)) {
             var reason = DhanFeedDisconnect.parseReasonCode(completePayload);
             if (reason.isEmpty()) {
                 log.warn("Dhan control rejected (invalid standalone length, bytes={})", completePayload.length);
-                return;
+                return null;
             }
             disconnected = true;
+            continuityLost("PROVIDER_DISCONNECT");
             connection.recordFrame(completePayload.length);
             heartbeatMonitor.recordActivity(connection.getConnectionId());
             try {
@@ -190,7 +207,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
                     catch (RuntimeException failed) { log.error("Dhan control evidence refused"); }
                 }
             }
-            return;
+            return null;
         }
         connection.recordFrame(completePayload.length);
         heartbeatMonitor.recordActivity(connection.getConnectionId());
@@ -198,16 +215,19 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
         if (rustForwardingBridge!=null) {
             var pending=rustForwardingBridge.pendingDhan(completePayload,connectionId);
             if (pending.isPresent()) {
-                // Keep demand moving. Completion may only account for this original
+                // Failure accounting belongs only to this original
                 // submission, never touch a replacement's socket state or liveness.
                 pending.get().whenComplete((ok,error)->{
                     if (error!=null || !Boolean.TRUE.equals(ok)) unforwarded();
                 });
-                return;
+                if (rustForwardingBridge.pauseDhanDemand() || pending.get().toCompletableFuture().isDone())
+                    return pending.get();
+                return null;
             }
-            if (rustForwardingBridge.tryForward(completePayload,connectionId,PROVIDER_ID)) return;
+            if (rustForwardingBridge.tryForward(completePayload,connectionId,PROVIDER_ID)) return null;
         }
         unforwarded();
+        return null;
     }
 
     private void unforwarded() {
@@ -250,10 +270,18 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
         return null;
     }
 
+    private void continuityLost(String reason) {
+        if (rustForwardingBridge!=null) rustForwardingBridge.dhanContinuityLost(captureConnection(),reason);
+    }
+
     private void finish(WebSocket socket, int status) {
         synchronized (connection) {
             if (!owns(socket)) return;
             terminal = true;
+            if (!disconnected) {
+                if (fragmentBuffer.size()!=0) continuityLost("TRUNCATED_MESSAGE");
+                else if (status!=WebSocket.NORMAL_CLOSURE) continuityLost("TRANSPORT_LOSS");
+            }
             fragmentBuffer.reset();
             log.warn("Dhan transport terminated (status={})", status);
             onClosedCallback.run();

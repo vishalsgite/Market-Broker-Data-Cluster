@@ -17,6 +17,12 @@ import static java.nio.file.StandardOpenOption.*;
 final class CoverageEpoch {
     private static final byte[] CLEAN="MBDC 2 clean\n".getBytes(StandardCharsets.US_ASCII);
     private final Path marker;
+    private final Path gaps;
+    private final long detailLimit;
+    private volatile boolean detailFailed;
+    private boolean ended;
+    private final com.fasterxml.jackson.databind.ObjectMapper json =
+            new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
     private final Path closing;
     private final NativeDirectoryLease lease;
     private final byte[] own;
@@ -25,13 +31,25 @@ final class CoverageEpoch {
 
     CoverageEpoch(Path directory,NativeSettings settings,NativeDirectoryLease owner) throws IOException {
         marker=directory.resolve("coverage.open");
+        gaps=directory.resolve("coverage.refusals");
+        detailLimit=Math.min(settings.maxBytes(),(long)settings.maxFileBytes()*settings.maxPending());
         closing=directory.resolve("coverage.closing");
         lease=owner;
         start=Instant.now();
         own=("MBDC 2 open "+lease.id()+" "+start+" "+Delivery.generationInProcess()+" "
                 +settings.master()+" "+settings.mapping()+" "+settings.authority()+"\n")
                 .getBytes(StandardCharsets.US_ASCII);
-        if (!Files.notExists(marker,NOFOLLOW_LINKS) || !Files.notExists(closing,NOFOLLOW_LINKS)
+        if (!Files.notExists(gaps,NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(gaps,NOFOLLOW_LINKS)) throw new IOException("Invalid coverage detail file");
+            // A crash can leave a partial last line. Never append to a torn record.
+            try (var input=FileChannel.open(gaps,READ,NOFOLLOW_LINKS)) {
+                var last=ByteBuffer.allocate(1);
+                detailFailed=input.size()==0 || input.size()>=detailLimit
+                        || input.read(last,input.size()-1)!=1 || last.get(0)!=10;
+            }
+        }
+        if (!Files.notExists(gaps,NOFOLLOW_LINKS)
+                || !Files.notExists(marker,NOFOLLOW_LINKS) || !Files.notExists(closing,NOFOLLOW_LINKS)
                 || !(lease.initializedHere() ? lease.matches(new byte[0]) : lease.matches(CLEAN))) {
             if (Files.exists(marker,NOFOLLOW_LINKS) && !Files.isRegularFile(marker,NOFOLLOW_LINKS))
                 throw new IOException("Invalid native coverage marker");
@@ -49,6 +67,62 @@ final class CoverageEpoch {
         }
         original=Files.readAttributes(marker,BasicFileAttributes.class,NOFOLLOW_LINKS);
     }
+    boolean detailFailed() { return detailFailed; }
+
+    // Supplement the pre-forced execution witness. A frame is a transport unit,
+    // never an inferred count of trades. A torn/absent detail leaves the witness open.
+    synchronized void record(NativeWire.Frame frame,String reason) {
+        if (ended || !lease.valid() || detailFailed) { detailFailed=true; return; }
+        try {
+            var raw=java.util.Base64.getDecoder().decode(frame.payload());
+            var item=json.createObjectNode();
+            item.put("version",1).put("epoch",lease.id().toString()).put("reason",reason)
+                    .put("detected",Instant.now().toString()).put("status","UNRESOLVED")
+                    .put("receivedFrames",1).putNull("missingTicks").putNull("reconciledAt")
+                    .putNull("recoverySource").put("originalFidelityProven",false)
+                    .put("payloadSha256",NativeWire.digest(raw));
+            item.set("capture",json.valueToTree(frame.capture()));
+            var identities=item.putArray("members");
+            var b=ByteBuffer.wrap(raw);
+            boolean dhan=frame.capture().provider().equals("DHAN");
+            int count=dhan ? Integer.MAX_VALUE : b.remaining()>=2 ? Short.toUnsignedInt(b.getShort()) : 0;
+            for (int packet=0;packet<count && b.remaining()>=(dhan?8:2);packet++) {
+                int length=dhan ? Short.toUnsignedInt(Short.reverseBytes(b.getShort(b.position()+1)))
+                        : Short.toUnsignedInt(b.getShort());
+                if (length<(dhan?8:4) || length>b.remaining()) break;
+                int key=dhan ? Integer.reverseBytes(b.getInt(b.position()+4)) : b.getInt(b.position());
+                var id=identities.addObject().put("packet",packet).put("security",Integer.toUnsignedLong(key));
+                if (dhan) id.put("segment",Byte.toUnsignedInt(b.get(b.position()+3)));
+                b.position(b.position()+length);
+            }
+            append(item);
+        } catch (IOException | RuntimeException error) {
+            detailFailed=true;
+        }
+    }
+    synchronized void disconnect(String connection,String reason) {
+        if (ended || !lease.valid() || detailFailed) { detailFailed=true; return; }
+        try {
+            append(json.createObjectNode().put("version",1).put("epoch",lease.id().toString())
+                    .put("provider","DHAN")
+                    .put("connection",NativeWire.digest(connection.getBytes(StandardCharsets.UTF_8)))
+                    .put("captureGeneration",Delivery.generationInProcess().toString())
+                    .put("reason",reason).put("detected",Instant.now().toString())
+                    .put("status","UNRESOLVED").putNull("receivedFrames").putNull("missingTicks")
+                    .putNull("recoverySource").putNull("reconciledAt").put("originalFidelityProven",false));
+        } catch (IOException | RuntimeException error) {
+            detailFailed=true;
+        }
+    }
+    private void append(com.fasterxml.jackson.databind.JsonNode item) throws IOException {
+        byte[] bytes=json.writeValueAsBytes(item);
+        try(var out=FileChannel.open(gaps,CREATE,WRITE,APPEND,NOFOLLOW_LINKS)) {
+            if (out.size()>detailLimit-bytes.length-1L) { detailFailed=true; return; }
+            var body=ByteBuffer.allocate(bytes.length+1).put(bytes).put((byte)10).flip();
+            while(body.hasRemaining())out.write(body);
+            out.force(true);
+        }
+    }
     boolean inherited() { return original==null; }
 
     private boolean matches(Path p) throws IOException {
@@ -64,7 +138,9 @@ final class CoverageEpoch {
         }
     }
 
-    boolean finish() throws IOException {
+    synchronized boolean finish() throws IOException {
+        ended=true;
+        if (detailFailed || !Files.notExists(gaps,NOFOLLOW_LINKS)) return false;
         if (inherited() || Instant.now().isBefore(start) || !lease.matches(own)
                 || !matches(marker) || !Files.notExists(closing,NOFOLLOW_LINKS)) return false;
         // Claim, then revalidate. A replacement at the public path survives.

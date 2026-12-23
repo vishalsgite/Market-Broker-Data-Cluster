@@ -87,9 +87,32 @@ public final class NativeSpool implements AutoCloseable {
 
     public long flushes() { return flushes.sum(); }
     public long flushNanos() { return flushNanos.sum(); }
+    int admissionWaitMillis() {
+        Integer wait=settings.flush().admissionWaitMillis();
+        return wait==null ? settings.ackMillis() : wait;
+    }
+    int waiting() { return writer==null ? 0 : writer.waiting(); }
+    long admissionWaits() { return writer==null ? 0 : writer.waits(); }
+    boolean saturated() { return writer!=null && queued()>=settings.flush().queue(); }
     public int queued() { return writer==null?0:writer.queued(); }
     private volatile int poisoned;
     private volatile boolean closed;
+    // An interrupted producer may still be recording a refusal even after the
+    // worker exits. Never finish its coverage epoch during that transition.
+    private final Object submissions=new Object();
+    private int submitting;
+
+    private void beginSubmission() throws IOException {
+        synchronized (submissions) {
+            if (stopping) throw new IOException("Native admission fenced");
+            submitting++;
+        }
+    }
+    private void endSubmission() {
+        synchronized (submissions) {
+            if (--submitting==0) submissions.notifyAll();
+        }
+    }
     private final LongAdder attempts = new LongAdder();
     private final LongAdder acknowledged = new LongAdder();
 
@@ -206,11 +229,16 @@ public final class NativeSpool implements AutoCloseable {
     }
 
     java.util.concurrent.CompletionStage<Boolean> defer(Frame frame) throws IOException {
-        requireAdmission(frame);
-        if (writer==null || !settings.flush().deferSocket()) throw new IOException("Deferred admission disabled");
-        // Invalid wire input is rare. Preserve its separate durable diagnostic route.
-        if (!groupable(frame)) return java.util.concurrent.CompletableFuture.completedFuture(admit(frame));
-        return writer.submit(frame);
+        beginSubmission();
+        try {
+            requireAdmission(frame);
+            if (writer==null || !settings.flush().deferSocket()) throw new IOException("Deferred admission disabled");
+            if (!groupable(frame)) return java.util.concurrent.CompletableFuture.completedFuture(seal(List.of(frame))[0]);
+            return writer.submit(frame);
+        } catch (IOException rejected) {
+            lost(frame,"ADMISSION_REJECTED");
+            throw rejected;
+        } finally { endSubmission(); }
     }
 
     private static void limit(Frame frame,int maximum) throws IOException {
@@ -226,9 +254,25 @@ public final class NativeSpool implements AutoCloseable {
             throw new IOException("Capture identity quarantined");
     }
     public boolean admit(Frame frame) throws IOException {
-        requireAdmission(frame);
-        if (writer!=null && !groupable(frame)) return seal(List.of(frame))[0];
-        return writer==null ? seal(List.of(frame))[0] : writer.admit(frame);
+        beginSubmission();
+        try { return admitRegistered(frame); }
+        finally { endSubmission(); }
+    }
+
+    private boolean admitRegistered(Frame frame) throws IOException {
+        try { requireAdmission(frame); }
+        catch (IOException rejected) {
+            lost(frame,"ADMISSION_REJECTED");
+            throw rejected;
+        }
+        if (writer==null || !groupable(frame)) {
+            try { return seal(List.of(frame))[0]; }
+            catch (IOException failure) {
+                lost(frame,"SEAL_UNCONFIRMED");
+                throw failure;
+            }
+        }
+        return writer.admit(frame);
     }
 
     boolean[] seal(List<Frame> input) throws IOException {
@@ -675,8 +719,17 @@ public final class NativeSpool implements AutoCloseable {
     public int unavailableFiles() { return withheld; }
     public boolean coverageGap() { return gap; }
     void uncertain() { gap=true; }
+    void transportGap(String connection,String reason) {
+        gap=true;
+        coverage.disconnect(connection,reason);
+    }
+    void lost(Frame frame, String reason) {
+        gap=true;
+        coverage.record(frame,reason);
+    }
+    boolean coverageDetailFailed() { return coverage.detailFailed(); }
     public boolean writerAvailable() {
-        return lease.valid() && !stopping && !closed && (writer==null || writer.available());
+        return !coverage.detailFailed() && lease.valid() && !stopping && !closed && (writer==null || writer.available());
     }
     public long attempts() { return attempts.sum(); }
     public long acknowledgements() { return acknowledged.sum(); }
@@ -694,16 +747,21 @@ public final class NativeSpool implements AutoCloseable {
     private void release() {
         try {
             if (writer!=null) writer.awaitStop();
+            synchronized (submissions) {
+                while (submitting!=0) submissions.wait();
+            }
             synchronized (replay) {
                 synchronized (this) {
                     closed=true;
-                    try {
-                        if (!gap) {
-                            gap=true;
-                            if (coverage.finish()) gap=false;
+                    synchronized (coverage) {
+                        try {
+                            if (!gap) {
+                                gap=true;
+                                if (coverage.finish()) gap=false;
+                            }
+                        } finally {
+                            lease.close();
                         }
-                    } finally {
-                        lease.close();
                     }
                 }
             }

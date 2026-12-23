@@ -16,6 +16,15 @@ final class NativeGroupWriter {
     private final NativeSettings.Flush limits;
     private final ArrayBlockingQueue<Request> queue;
     private final NativeSpool spool;
+    // A bounded number of existing producers may hold one outstanding callback each.
+    // Only the head waits for a vacancy. The writer never takes the producer turn.
+    private final java.util.concurrent.locks.ReentrantLock turn =
+            new java.util.concurrent.locks.ReentrantLock(true);
+    private final Semaphore producers;
+    private final long waitNanos;
+    private final java.util.concurrent.atomic.LongAdder waits = new java.util.concurrent.atomic.LongAdder();
+    long waits() { return waits.sum(); }
+    int waiting() { return limits.queue() - producers.availablePermits(); }
     private final Thread thread;
     private volatile boolean closing;
 
@@ -23,22 +32,53 @@ final class NativeGroupWriter {
         this.spool=spool;
         this.limits=limits;
         queue=new ArrayBlockingQueue<>(limits.queue());
+        producers=new Semaphore(limits.queue());
+        waitNanos=TimeUnit.MILLISECONDS.toNanos(spool.admissionWaitMillis());
         thread=Thread.ofPlatform().daemon().name("native-group-writer").start(this::run);
     }
 
     int queued() { return queue.size(); }
 
     CompletableFuture<Boolean> submit(Frame frame) throws IOException {
-        var r=new Request(frame,new CompletableFuture<>(),System.nanoTime());
-        synchronized (this) {
-            if (closing || !thread.isAlive() || !queue.offer(r))
-                throw new IOException("Native writer unavailable or saturated");
-        }
-        return r.result;
+        if (!available() || isWriter() || !producers.tryAcquire())
+            throw new IOException("Native writer unavailable or producer bound reached");
+        long started=System.nanoTime();
+        try {
+            // Waiting while holding the seal monitor would prevent our own progress.
+            boolean canWait=!Thread.holdsLock(spool);
+            if (!turn.tryLock(canWait ? waitNanos : 0, TimeUnit.NANOSECONDS))
+                throw new IOException("Native admission turn unavailable");
+            try {
+                synchronized (this) {
+                    boolean counted=false;
+                    while (available()) {
+                        if (queue.remainingCapacity()!=0) {
+                            var r=new Request(frame,new CompletableFuture<>(),System.nanoTime());
+                            queue.add(r);
+                            return r.result;
+                        }
+                        long left=waitNanos-(System.nanoTime()-started);
+                        if (!canWait || left<=0) throw new IOException("Native admission exhausted");
+                        if (!counted) { waits.increment(); counted=true; }
+                        TimeUnit.NANOSECONDS.timedWait(this,left);
+                    }
+                    throw new IOException("Native writer stopped");
+                }
+            } finally { turn.unlock(); }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Native admission interrupted",interrupted);
+        } finally { producers.release(); }
     }
 
     boolean admit(Frame frame) throws IOException {
-        try { return submit(frame).join(); }
+        CompletableFuture<Boolean> submission;
+        try { submission=submit(frame); }
+        catch (IOException rejected) {
+            spool.lost(frame,"ADMISSION_REJECTED");
+            throw rejected;
+        }
+        try { return submission.join(); }
         catch (CompletionException failure) {
             if (failure.getCause() instanceof IllegalStateException conflict) throw conflict;
             throw new IOException("Unconfirmed native flush");
@@ -51,14 +91,17 @@ final class NativeGroupWriter {
     synchronized void stop() {
         if (closing) return;
         closing=true;
+        notifyAll();
         // Do not interrupt force or close the channel of an in-flight writer.
         queue.offer(new Request(null,new CompletableFuture<>(),0));
     }
 
     private void refuseQueued() {
         Request waiting;
-        while ((waiting=queue.poll())!=null)
+        while ((waiting=queue.poll())!=null) {
+            if (waiting.frame!=null) spool.lost(waiting.frame,"WRITER_STOPPED");
             waiting.result.completeExceptionally(new IOException("Writer stopped"));
+        }
     }
 
     private void run() {
@@ -67,6 +110,7 @@ final class NativeGroupWriter {
             while (true) {
                 if (closing && queue.isEmpty()) return;
                 var first=queue.take();
+                synchronized (this) { notifyAll(); }
                 if (first.frame==null) return;
                 long collecting=System.nanoTime();
                 var collectingGroup = PathTiming.collection(first.frame.capture().frame(), first.queuedAt());
@@ -77,6 +121,7 @@ final class NativeGroupWriter {
                 while(group.size()<limits.records() && !(closing && queue.isEmpty())) {
                     var next=queue.poll(Math.max(0,until-System.nanoTime()),TimeUnit.NANOSECONDS);
                     if(next==null) break;
+                    synchronized (this) { notifyAll(); }
                     if(next.frame==null) { end=true; break; }
                     group.add(next);
                 }
@@ -86,7 +131,10 @@ final class NativeGroupWriter {
                     var admitted=spool.seal(group.stream().map(Request::frame).toList());
                     for(int i=0;i<group.size();i++) group.get(i).result.complete(admitted[i]);
                 } catch (IOException | RuntimeException failed) {
-                    for(var r:group) r.result.completeExceptionally(failed);
+                    for(var r:group) {
+                        spool.lost(r.frame,"SEAL_UNCONFIRMED");
+                        r.result.completeExceptionally(failed);
+                    }
                 }
                 group.clear();
                 if(end) return;
@@ -94,8 +142,12 @@ final class NativeGroupWriter {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } finally {
-            for(var r:group) r.result.completeExceptionally(new IOException("Flush unresolved"));
-            synchronized (this) { closing=true; refuseQueued(); }
+            for(var r:group) {
+                spool.lost(r.frame,"FLUSH_INTERRUPTED");
+                r.result.completeExceptionally(new IOException("Flush unresolved"));
+            }
+            synchronized (this) { closing=true; notifyAll(); }
+            refuseQueued();
         }
     }
 }
