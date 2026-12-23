@@ -1,6 +1,8 @@
 package com.marketdata.rustsidecar.nativefeed;
 
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketdata.observation.ObservationJournal;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -69,11 +71,16 @@ public final class NativeInbox {
     }
 
     boolean prepare() {
-        settings.authority();
-        json.readerFor(NativeWire.Packet.class);
-        json.readerFor(NativeWire.Capture.class);
-        journal.prepareShadowCodecs();
-        return probeDatabase();
+        try (var interval = PathTiming.start(PREPARE)) {
+            settings.authority();
+            json.readerFor(NativeWire.Packet.class);
+            json.readerFor(NativeWire.Capture.class);
+            // Resolve the actual UUID, numeric and tree codecs with bounded
+            // configuration metadata. No capture coordinate or event is created.
+            NativeWire.prepareBinding(json, settings);
+            journal.prepareShadowCodecs();
+            return probeDatabase();
+        }
     }
 
     private volatile long lastCommitMillis;
@@ -90,9 +97,18 @@ public final class NativeInbox {
         if (records.isEmpty() || records.size()>settings.batch()) throw new IllegalArgumentException("Bad poll size");
         if (records.size()==1) return List.of(accept(records.getFirst()));
         if (records.size()>256) throw new IllegalArgumentException("Native poll exceeds SQL limit");
-        var packets=records.stream().map(this::validated).toList();
-        return tx.execute(status -> {
-            fence.run();
+        long offset = records.getFirst().offset();
+        List<NativeWire.Packet> packets;
+        try (var interval = PathTiming.start(PACKETS, offset)) {
+            packets=records.stream().map(this::validated).toList();
+        }
+        var transaction = PathTiming.start(TX_TOTAL, offset);
+        var opening = PathTiming.start(TX_OPEN, offset);
+        var outcome = tx.execute(status -> {
+            opening.close();
+            try (var interval = PathTiming.start(INBOX_PIN, offset)) {
+                fence.run();
+            }
             var known=new ArrayList<java.time.Instant>();
             var params=new ArrayList<Object>();
             for (int i=0;i<records.size();i++) {
@@ -106,21 +122,24 @@ public final class NativeInbox {
             // Parse each JSON document once on the fresh path. Check returned
             // evidence against every supplied occurrence, including duplicates
             // of the same delivery in this poll.
-            var fresh=new HashSet<>(jdbc.query("""
-                    WITH supplied(id,payload,topic,part,pos,seconds,nanos) AS MATERIALIZED (VALUES
-                    """+rows+"""
-                    ), stored AS (
-                        INSERT INTO native_market_evidence
-                            (delivery_id,evidence,topic,partition_id,kafka_offset,known_seconds,known_nanos)
-                        SELECT * FROM supplied
-                        ON CONFLICT (delivery_id) DO NOTHING RETURNING delivery_id,evidence
-                    )
-                    SELECT stored.delivery_id,stored.evidence=supplied.payload
-                    FROM stored JOIN supplied ON supplied.id=stored.delivery_id
-                    """, (rs,n)->{
-                        if (!rs.getBoolean(2)) throw new IllegalStateException("Native custody conflict");
-                        return rs.getString(1);
-                    },params.toArray()));
+            HashSet<String> fresh;
+            try (var interval = PathTiming.start(RAW_INSERT, offset)) {
+                fresh=new HashSet<>(jdbc.query("""
+                        WITH supplied(id,payload,topic,part,pos,seconds,nanos) AS MATERIALIZED (VALUES
+                        """+rows+"""
+                        ), stored AS (
+                            INSERT INTO native_market_evidence
+                                (delivery_id,evidence,topic,partition_id,kafka_offset,known_seconds,known_nanos)
+                            SELECT * FROM supplied
+                            ON CONFLICT (delivery_id) DO NOTHING RETURNING delivery_id,evidence
+                        )
+                        SELECT stored.delivery_id,stored.evidence=supplied.payload
+                        FROM stored JOIN supplied ON supplied.id=stored.delivery_id
+                        """, (rs,n)->{
+                            if (!rs.getBoolean(2)) throw new IllegalStateException("Native custody conflict");
+                            return rs.getString(1);
+                        },params.toArray()));
+            }
             if (fresh.size()!=records.size()) {
                 // A concurrent winner can be invisible in the INSERT statement's
                 // snapshot. Reconcile all rows under the next READ COMMITTED snapshot.
@@ -135,20 +154,26 @@ public final class NativeInbox {
             }
             var events=new ArrayList<MarketObservation>();
             var results=new ArrayList<Result>();
-            for (int i=0;i<records.size();i++) {
-                var packet=packets.get(i);
-                if (!fresh.remove(packet.delivery())) {
-                    results.add(Result.DUPLICATE);
-                    continue;
+            try (var interval = PathTiming.start(PROJECT, offset)) {
+                for (int i=0;i<records.size();i++) {
+                    var packet=packets.get(i);
+                    if (!fresh.remove(packet.delivery())) {
+                        results.add(Result.DUPLICATE);
+                        continue;
+                    }
+                    var projected=packet.project(settings,known.get(i));
+                    events.addAll(projected);
+                    results.add(projected.isEmpty()?Result.EVIDENCE_ONLY:Result.JOURNALED);
                 }
-                var projected=packet.project(settings,known.get(i));
-                events.addAll(projected);
-                results.add(projected.isEmpty()?Result.EVIDENCE_ONLY:Result.JOURNALED);
             }
             if (!fresh.isEmpty()) throw new IllegalStateException("Unexpected native delivery");
-            journal.appendNewShadow(events);
+            try (var interval = PathTiming.start(TYPED, offset)) {
+                journal.appendNewShadow(events);
+            }
             return List.copyOf(results);
         });
+        transaction.close();
+        return outcome;
     }
 
     private NativeWire.Packet validated(ConsumerRecord<String,String> record) {

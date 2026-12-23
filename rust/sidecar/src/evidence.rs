@@ -364,7 +364,12 @@ impl Route {
         }
     }
 
-    fn publish(&mut self, topic: &str, data: &[(String, Vec<u8>)]) -> &'static str {
+    fn publish(
+        &mut self,
+        topic: &str,
+        data: &[(String, Vec<u8>)],
+        timing: Option<&mut crate::timing::Group>,
+    ) -> &'static str {
         let Some((hosts, expected, timeout)) = &self.destination else {
             return "DECODED";
         };
@@ -413,6 +418,9 @@ impl Route {
                     .with_partition(partition)
             })
             .collect();
+        if let Some(interval) = timing {
+            interval.sending();
+        }
         if producer.send_all(&records).is_ok_and(|confirmations| {
             confirmations.into_iter().all(|confirm| {
                 confirm.topic == topic
@@ -436,8 +444,15 @@ impl Route {
         mapper: &InMemoryInstrumentMapper,
     ) -> Result<Vec<Value>, &'static str> {
         let mut data = Vec::new();
+        let mut timing = crate::timing::Group::start();
         let mut result = self.prepare(c, payload, mapper, &mut data)?;
-        let status = self.publish(&c.topic, &data);
+        if let Some(interval) = &mut timing {
+            interval.prepared();
+        }
+        let status = self.publish(&c.topic, &data, timing.as_mut());
+        if let Some(interval) = timing {
+            interval.finish(c.frame, 1, status == "ACKNOWLEDGED");
+        }
         for outcome in &mut result {
             outcome["status"] = json!(status);
         }
@@ -453,6 +468,7 @@ impl Route {
             return Err("GROUP_LIMIT");
         }
         let first = &frames[0].capture;
+        let mut timing = crate::timing::Group::start();
         let mut data = Vec::new();
         let mut results = Vec::with_capacity(frames.len());
         for f in frames {
@@ -470,7 +486,13 @@ impl Route {
         if data.iter().map(|(_, v)| v.len()).sum::<usize>() > MAX_FRAME / 2 {
             return Err("GROUP_LIMIT");
         }
-        let status = self.publish(&first.topic, &data);
+        if let Some(interval) = &mut timing {
+            interval.prepared();
+        }
+        let status = self.publish(&first.topic, &data, timing.as_mut());
+        if let Some(interval) = timing {
+            interval.finish(first.frame, frames.len(), status == "ACKNOWLEDGED");
+        }
         for result in results.iter_mut().flatten() {
             result["status"] = json!(status);
         }

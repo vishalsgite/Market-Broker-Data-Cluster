@@ -1,5 +1,7 @@
 package com.marketdata.connectivity.ownership;
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.config.application.ApplicationProperties;
 import com.marketdata.subscription.selection.RestrictedLiveUniverse;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -159,13 +161,15 @@ public class LiveGatewayOwnership implements HealthIndicator {
     }
 
     private boolean lockRegistration() {
-        return Boolean.TRUE.equals(jdbc.query("""
-                SELECT 1 FROM live_gateway_ownership c
-                JOIN gateway_execution e USING (generation, owner_id)
-                JOIN gateway_generation g ON g.high_water = c.generation
-                WHERE c.singleton AND c.owner_id = ? AND c.generation = ? AND e.fenced_at IS NULL
-                FOR SHARE OF c, g
-                """, rs -> { return rs.next(); }, ownerId, generation));
+        try (var interval = PathTiming.start(REGISTRATION, generation)) {
+            return Boolean.TRUE.equals(jdbc.query("""
+                    SELECT 1 FROM live_gateway_ownership c
+                    JOIN gateway_execution e USING (generation, owner_id)
+                    JOIN gateway_generation g ON g.high_water = c.generation
+                    WHERE c.singleton AND c.owner_id = ? AND c.generation = ? AND e.fenced_at IS NULL
+                    FOR SHARE OF c, g
+                    """, rs -> { return rs.next(); }, ownerId, generation));
+        }
     }
 
     /** Use the very same datasource and transaction as the authoritative write. */
@@ -187,14 +191,16 @@ public class LiveGatewayOwnership implements HealthIndicator {
     /** The live batch and its pin must commit or roll back together. */
     public int persist(java.util.function.IntSupplier batch) {
         return transaction().execute(status -> {
-            lockCurrentOwner();
+            try (var interval = PathTiming.start(TICK_PIN, generation)) {
+                lockCurrentOwner();
+            }
             return batch.getAsInt();
         });
     }
 
     /** Applies a batch barrier to IPC. Remote completion still requires external fencing at handover. */
     public void checkBatch() {
-        try {
+        try (var interval = PathTiming.start(BATCH_CHECK, generation)) {
             transaction().executeWithoutResult(status -> lockCurrentOwner());
         } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException unavailable) {
             failures.increment();
@@ -209,7 +215,7 @@ public class LiveGatewayOwnership implements HealthIndicator {
     public synchronized void checkRegistration() {
         if (state != State.ACTIVE && state != State.UNCERTAIN) return;
         long start = System.nanoTime();
-        try {
+        try (var interval = PathTiming.start(CONFIRM, generation)) {
             boolean current = Boolean.TRUE.equals(transaction().execute(status -> {
                 if (!lockRegistration()) return false;
                 var source = local;

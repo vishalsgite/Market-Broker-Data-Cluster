@@ -1,5 +1,7 @@
 package com.marketdata.observation;
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketdata.observation.MarketObservation.Scope;
@@ -32,6 +34,15 @@ public class ObservationJournal {
         mapper.writerFor(MarketObservation.Clocks.class);
         mapper.writerFor(MarketObservation.Scalar.class);
         mapper.writerFor(MarketObservation.Side.class);
+        mapper.writerFor(MarketObservation.Text.class);
+        mapper.writerFor(MarketObservation.Missing.class);
+        mapper.writerFor(Delivery.class);
+        mapper.writerFor(com.marketdata.common.models.DepthEntry.class);
+        mapper.writerFor(Instant.class);
+        mapper.writerFor(java.time.LocalDate.class);
+        mapper.writerFor(java.math.BigDecimal.class);
+        mapper.writerFor(mapper.getTypeFactory().constructMapType(java.util.EnumMap.class,
+                MarketObservation.Field.class, MarketObservation.Value.class));
     }
 
     private String encode(Object value) {
@@ -102,35 +113,43 @@ public class ObservationJournal {
         var last=new java.util.HashMap<String,Instant>();
         var params=new java.util.ArrayList<Object>();
         var expected=new java.util.HashSet<String>();
-        for (var event:events) {
-            var id=event.delivery().key();
-            if (!expected.add(id) || event.scope().role()!=MarketObservation.Role.SHADOW)
-                throw new IllegalStateException("Unexpected typed delivery");
-            String scope=encode(event.scope());
-            var known=event.clocks().knownAt();
-            first.putIfAbsent(scope,known);
-            var prior=last.put(scope,known);
-            if (prior!=null && known.isBefore(prior)) throw new IllegalStateException("Regressed known-at");
-            java.util.Collections.addAll(params,id,scope,known.getEpochSecond(),known.getNano(),encode(event));
+        try (var interval = PathTiming.start(TYPED_ENCODE)) {
+            for (var event:events) {
+                var id=event.delivery().key();
+                if (!expected.add(id) || event.scope().role()!=MarketObservation.Role.SHADOW)
+                    throw new IllegalStateException("Unexpected typed delivery");
+                String scope=encode(event.scope());
+                var known=event.clocks().knownAt();
+                first.putIfAbsent(scope,known);
+                var prior=last.put(scope,known);
+                if (prior!=null && known.isBefore(prior)) throw new IllegalStateException("Regressed known-at");
+                java.util.Collections.addAll(params,id,scope,known.getEpochSecond(),known.getNano(),encode(event));
+            }
         }
         var locks=String.join(",",java.util.Collections.nCopies(first.size(),"(?::jsonb)"));
-        jdbc.query("SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(s::text,0) k "
-                +"FROM (VALUES "+locks+") v(s) ORDER BY k) sorted",(rs,n)->true,first.keySet().toArray());
+        try (var interval = PathTiming.start(SCOPE_LOCK)) {
+            jdbc.query("SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(s::text,0) k "
+                    +"FROM (VALUES "+locks+") v(s) ORDER BY k) sorted",(rs,n)->true,first.keySet().toArray());
+        }
         var heads=new java.util.ArrayList<Object>();
         first.forEach((s,t)->java.util.Collections.addAll(heads,s,t.getEpochSecond(),t.getNano()));
         String slots=String.join(",",java.util.Collections.nCopies(first.size(),"(?::jsonb,?::bigint,?::int)"));
-        var regression=jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM (VALUES "+slots+") v(s,t,n) "
-                +"CROSS JOIN LATERAL (SELECT known_seconds,known_nanos FROM typed_market_observations "
-                +"WHERE scope=v.s ORDER BY known_seconds DESC,known_nanos DESC,admission DESC LIMIT 1) h "
-                +"WHERE (h.known_seconds,h.known_nanos)>(v.t,v.n))",
-                Boolean.class,heads.toArray());
-        if (!Boolean.FALSE.equals(regression)) throw new IllegalStateException("Stale native availability");
+        try (var interval = PathTiming.start(HEADS)) {
+            var regression=jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM (VALUES "+slots+") v(s,t,n) "
+                    +"CROSS JOIN LATERAL (SELECT known_seconds,known_nanos FROM typed_market_observations "
+                    +"WHERE scope=v.s ORDER BY known_seconds DESC,known_nanos DESC,admission DESC LIMIT 1) h "
+                    +"WHERE (h.known_seconds,h.known_nanos)>(v.t,v.n))",
+                    Boolean.class,heads.toArray());
+            if (!Boolean.FALSE.equals(regression)) throw new IllegalStateException("Stale native availability");
+        }
         var rows=String.join(",",java.util.Collections.nCopies(events.size(),"(?,?::jsonb,?,?,?::jsonb)"));
-        var inserted=jdbc.query("INSERT INTO typed_market_observations "
-                +"(delivery_id,scope,known_seconds,known_nanos,evidence) VALUES "+rows+" RETURNING delivery_id",
-                (rs,n)->rs.getString(1),params.toArray());
-        if (inserted.size()!=expected.size() || !expected.equals(new java.util.HashSet<>(inserted)))
-            throw new IllegalStateException("Unaccounted typed deliveries");
+        try (var interval = PathTiming.start(TYPED_INSERT)) {
+            var inserted=jdbc.query("INSERT INTO typed_market_observations "
+                    +"(delivery_id,scope,known_seconds,known_nanos,evidence) VALUES "+rows+" RETURNING delivery_id",
+                    (rs,n)->rs.getString(1),params.toArray());
+            if (inserted.size()!=expected.size() || !expected.equals(new java.util.HashSet<>(inserted)))
+                throw new IllegalStateException("Unaccounted typed deliveries");
+        }
     }
 
     private record Head(long admission, Instant knownAt) {}

@@ -1,6 +1,8 @@
 package com.marketdata.rustsidecar.nativefeed;
 
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.observation.Delivery;
 import com.marketdata.rustsidecar.lifecycle.RustSidecarLifecycleManager;
@@ -147,9 +149,14 @@ public final class NativeRelay implements AutoCloseable, HealthIndicator {
                     int count=spool.stepGroup(frames -> {
                         inFlight=true;
                         try {
-                            ownership.checkBatch();
+                            try (var interval = PathTiming.start(REPLAY_CHECK, frames.getFirst().capture().frame())) {
+                                ownership.checkBatch();
+                            }
                             long sent=System.nanoTime();
-                            var replies=manager.observeGroup(frames);
+                            java.util.List<com.marketdata.rustsidecar.protocol.SidecarMessage.Observed> replies;
+                            try (var interval = PathTiming.start(IPC_TOTAL, frames.getFirst().capture().frame())) {
+                                replies=manager.observeGroup(frames);
+                            }
                             metrics.timer("native.shadow.ipc").record(System.nanoTime()-sent,
                                     java.util.concurrent.TimeUnit.NANOSECONDS);
                             if (!replies.isEmpty()) {

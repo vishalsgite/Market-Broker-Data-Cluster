@@ -1,5 +1,7 @@
 package com.marketdata.rustsidecar.client;
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketdata.rustsidecar.protocol.ControlMessage;
 import com.marketdata.rustsidecar.protocol.SidecarMessage;
@@ -74,6 +76,7 @@ public final class RustSidecarClient implements AutoCloseable {
     private final Socket socket;
     private final OutputStream out;
     private final ObjectMapper mapper;
+    private final com.fasterxml.jackson.databind.ObjectWriter compact;
     private final Thread readerThread;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Map<String, CompletableFuture<SidecarMessage>> pending = new ConcurrentHashMap<>();
@@ -86,6 +89,7 @@ public final class RustSidecarClient implements AutoCloseable {
         this.socket = socket;
         this.out = socket.getOutputStream();
         this.mapper = mapper;
+        this.compact = mapper.writer().without(com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT);
         this.onMessage = onMessage;
         this.onAmbientHeartbeat = onAmbientHeartbeat;
         BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
@@ -212,10 +216,20 @@ public final class RustSidecarClient implements AutoCloseable {
     }
 
     public synchronized void send(ControlMessage message) throws IOException {
-        byte[] line = (mapper.valueToTree(message).toString() + "\n").getBytes(StandardCharsets.UTF_8);
-        if (line.length > 16 * 1024 * 1024) throw new IOException("Excessive IPC request");
+        byte[] line = encodeLine(compact, message);
         out.write(line);
         out.flush();
+    }
+
+    // Fully encode and enforce the limit before writing any bytes. Keep the
+    // delimiter in the same TCP write as its typed NDJSON request.
+    static byte[] encodeLine(com.fasterxml.jackson.databind.ObjectWriter writer,
+                             ControlMessage message) throws IOException {
+        byte[] body = writer.writeValueAsBytes(message);
+        if (body.length >= 16 * 1024 * 1024) throw new IOException("Excessive IPC request");
+        byte[] line = java.util.Arrays.copyOf(body, body.length + 1);
+        line[body.length] = '\n';
+        return line;
     }
 
     /**
@@ -258,13 +272,13 @@ public final class RustSidecarClient implements AutoCloseable {
         if (existing != null) {
             throw new IOException("duplicate in-flight requestId=" + requestId);
         }
-        try {
+        try (var interval = PathTiming.start(IPC_SEND)) {
             send(message);
         } catch (IOException | RuntimeException sendFailure) {
             pending.remove(requestId);
             throw sendFailure;
         }
-        try {
+        try (var interval = PathTiming.start(IPC_WAIT)) {
             return resolve(future, message.getClass().getSimpleName(), timeout);
         } finally {
             pending.remove(requestId);

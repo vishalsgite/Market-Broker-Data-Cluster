@@ -1,5 +1,7 @@
 package com.marketdata.rustsidecar.nativefeed;
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketdata.rustsidecar.protocol.SidecarMessage;
 
@@ -158,6 +160,7 @@ public final class NativeSpool implements AutoCloseable {
                 json.writerFor(type);
                 json.readerFor(type);
             }
+            NativeWire.prepareBinding(json, settings);
             coverage=new CoverageEpoch(dir,settings,lease);
             gap |= coverage.inherited();
             writer=settings.flush().records()==1?null:new NativeGroupWriter(this,settings.flush());
@@ -228,7 +231,15 @@ public final class NativeSpool implements AutoCloseable {
         return writer==null ? seal(List.of(frame))[0] : writer.admit(frame);
     }
 
-    synchronized boolean[] seal(List<Frame> input) throws IOException {
+    boolean[] seal(List<Frame> input) throws IOException {
+        var waiting = PathTiming.start(WRITER_LOCK);
+        synchronized (this) {
+            waiting.close();
+            return sealLocked(input);
+        }
+    }
+
+    private boolean[] sealLocked(List<Frame> input) throws IOException {
         if (!lease.valid() || closed || (stopping && (writer==null || !writer.isWriter())) || input.isEmpty() || input.size()>settings.flush().records())
             throw new IOException("Invalid group or closed writer");
         var result=new boolean[input.size()];
@@ -262,31 +273,53 @@ public final class NativeSpool implements AutoCloseable {
         // ATOMIC_MOVE alone is allowed to replace an existing target on some filesystems.
         if (files.containsKey(key)) throw new IOException("Capture filename still in custody");
         long encoded=System.nanoTime();
-        byte[] body=json.writeValueAsBytes(single?first:new Segment(1,members));
+        byte[] body;
+        long position = first.capture().frame();
+        try (var interval = PathTiming.start(SERIALIZE, position)) {
+            body=json.writeValueAsBytes(single?first:new Segment(1,members));
+        }
         serializeNanos.add(System.nanoTime()-encoded);
         int length=Math.addExact(body.length,HEADER);
-        if (owners.size()+poisoned>settings.maxPending()-members.size()
-                || length>(single?settings.maxFileBytes():segmentLimit())
-                || bytes>settings.maxBytes()-length
-                || Files.getFileStore(directory).getUsableSpace()-length<settings.reserveBytes())
-            throw new IOException("Native capacity exhausted");
+        try (var interval = PathTiming.start(RESERVE, position)) {
+            if (owners.size()+poisoned>settings.maxPending()-members.size()
+                    || length>(single?settings.maxFileBytes():segmentLimit())
+                    || bytes>settings.maxBytes()-length
+                    || Files.getFileStore(directory).getUsableSpace()-length<settings.reserveBytes())
+                throw new IOException("Native capacity exhausted");
+        }
         // This exact immutable group is authorized once. Delayed writes may complete
         // under that decision. A waiting memory offer has no such authority.
-        authorizeGroup.run();
+        try (var interval = PathTiming.start(SEAL_CHECK, position)) {
+            authorizeGroup.run();
+        }
         long start=System.nanoTime();
         // Never reuse a torn writer's temporary path.
         var tmp=directory.resolve(key+"."+UUID.randomUUID()+".writing");
         var buffer=ByteBuffer.allocate(length).putInt(body.length)
                 .put(digest(body).getBytes(java.nio.charset.StandardCharsets.US_ASCII)).put(body).flip();
         try {
-            try (var stream=FileChannel.open(tmp,CREATE_NEW,WRITE)) {
-                while (buffer.hasRemaining()) stream.write(buffer);
+            FileChannel stream;
+            try (var interval = PathTiming.start(FILE_CREATE, position)) {
+                stream=FileChannel.open(tmp,CREATE_NEW,WRITE);
+            }
+            PathTiming closing = null;
+            try (stream) {
+                try (var interval = PathTiming.start(FILE_WRITE, position)) {
+                    while (buffer.hasRemaining()) stream.write(buffer);
+                }
                 long forcing=System.nanoTime();
-                stream.force(true);
+                try (var interval = PathTiming.start(FORCE, position)) {
+                    stream.force(true);
+                }
                 forceNanos.add(System.nanoTime()-forcing);
+                closing = PathTiming.start(WRITE_CLOSE, position);
+            } finally {
+                if (closing != null) closing.close();
             }
             long moving=System.nanoTime();
-            Files.move(tmp,directory.resolve(key),StandardCopyOption.ATOMIC_MOVE);
+            try (var interval = PathTiming.start(RENAME, position)) {
+                Files.move(tmp,directory.resolve(key),StandardCopyOption.ATOMIC_MOVE);
+            }
             renameNanos.add(System.nanoTime()-moving);
         } catch (IOException failure) {
             // Do not reuse an uncertain admission or bypass quota accounting.
@@ -324,37 +357,53 @@ public final class NativeSpool implements AutoCloseable {
         long io=System.nanoTime();
         // Size and read the same opened file. Never satisfy replay from an
         // admission cache. Every selected record still passes the full digest.
-        var header=ByteBuffer.allocate(HEADER);
-        byte[] body;
-        try (var input=FileChannel.open(path,READ,LinkOption.NOFOLLOW_LINKS)) {
-            long length=input.size();
+        byte[] contents;
+        FileChannel input;
+        try (var interval = PathTiming.start(READ_OPEN)) {
+            input=FileChannel.open(path,READ,LinkOption.NOFOLLOW_LINKS);
+        }
+        PathTiming closing = null;
+        try (input) {
+            long length;
+            try (var interval = PathTiming.start(READ_SIZE)) {
+                length=input.size();
+            }
             if (length>(group?GROUP_LIMIT:SINGLE_LIMIT))
                 throw new IOException("Unsupported native file size");
             if (length<HEADER) throw new Corrupt("Bad capture length");
-            body=new byte[(int)length-HEADER];
-            var buffers=new ByteBuffer[]{header,ByteBuffer.wrap(body)};
-            for (long left=length;left>0;) {
-                long n=input.read(buffers);
-                if (n<=0) throw new IOException("Incomplete native read");
-                left-=n;
+            contents = new byte[(int)length];
+            var target = ByteBuffer.wrap(contents);
+            try (var interval = PathTiming.start(READ_CONTENT)) {
+                while (target.hasRemaining()) {
+                    if (input.read(target) <= 0) throw new IOException("Incomplete native read");
+                }
             }
-            if (input.size()!=length) throw new IOException("Native file changed while reading");
+            try (var interval = PathTiming.start(READ_SIZE)) {
+                if (input.size()!=length) throw new IOException("Native file changed while reading");
+            }
+            closing = PathTiming.start(READ_CLOSE);
+        } finally {
+            if (closing != null) closing.close();
         }
         readNanos.add(System.nanoTime()-io);
-        if (header.getInt(0)!=body.length) throw new Corrupt("Torn native capture");
+        int payloadBytes = contents.length - HEADER;
+        if (ByteBuffer.wrap(contents).getInt() != payloadBytes) throw new Corrupt("Torn native capture");
         long hashing=System.nanoTime();
-        String hash=digest(body);
+        String hash;
+        try (var interval = PathTiming.start(DIGEST)) {
+            hash=digest(contents, HEADER, payloadBytes);
+        }
         hashNanos.add(System.nanoTime()-hashing);
-        if (!hash.equals(new String(header.array(),4,64,java.nio.charset.StandardCharsets.US_ASCII)))
+        if (!hash.equals(new String(contents,4,64,java.nio.charset.StandardCharsets.US_ASCII)))
             throw new Corrupt("Capture checksum mismatch");
-        try {
+        try (var interval = PathTiming.start(DECODE)) {
             if (!group) {
-                Frame frame=json.readValue(body,Frame.class);
+                Frame frame=json.readValue(contents, HEADER, payloadBytes, Frame.class);
                 limit(frame,FRAME_LIMIT);
                 if (!name(frame.capture()).equals(key)) throw new Corrupt("Capture identity mismatch");
                 return new Page(key,hash,0,List.of(frame),false);
             }
-            var segment=json.readValue(body,Segment.class);
+            var segment=json.readValue(contents, HEADER, payloadBytes, Segment.class);
             var frames=segment.frames();
             if (segment.version()!=1) throw new IOException("Unsupported segment version");
             if (frames.size()<2) throw new Corrupt("Invalid native segment");
@@ -458,7 +507,9 @@ public final class NativeSpool implements AutoCloseable {
             String next=page.cursor(page.skipped()+count);
             var dest=directory.resolve(next);
             if (Files.exists(dest)) throw new IOException("Overlapping replay cursor");
-            Files.move(path,dest,StandardCopyOption.ATOMIC_MOVE);
+            try (var interval = PathTiming.start(CURSOR)) {
+                Files.move(path,dest,StandardCopyOption.ATOMIC_MOVE);
+            }
             files.put(next,files.remove(key));
             creation.put(next,creation.remove(key));
             for (Frame f:group.subList(count,group.size()))
@@ -467,7 +518,9 @@ public final class NativeSpool implements AutoCloseable {
             quarantine(key);
             return;
         } else {
-            Files.delete(path);
+            try (var interval = PathTiming.start(DELETE)) {
+                Files.delete(path);
+            }
             bytes-=files.remove(key);
             creation.remove(key);
         }
@@ -475,10 +528,16 @@ public final class NativeSpool implements AutoCloseable {
     }
 
     public int stepGroup(BatchSender sender) throws IOException, InterruptedException {
+        var waiting = PathTiming.start(REPLAY_LOCK);
         synchronized (replay) {
+            waiting.close();
             long started=System.nanoTime();
-            var selected=prefix();
+            Map<String,Integer> selected;
+            try (var interval = PathTiming.start(PREFIX)) {
+                selected=prefix();
+            }
             if (selected.isEmpty()) return 0;
+            var selection = PathTiming.start(SELECT);
             prefixNanos.add(System.nanoTime()-started);
             var pages=new HashMap<String,Page>();
             var frames=new ArrayList<Frame>();
@@ -514,6 +573,7 @@ public final class NativeSpool implements AutoCloseable {
                     for (Frame f:frames) selected.merge(owners.get(name(f.capture())),1,Integer::sum);
                 }
             }
+            selection.close();
             selectionNanos.add(System.nanoTime()-started);
             attempts.add(frames.size());
             List<SidecarMessage.Observed> replies;
@@ -525,6 +585,7 @@ public final class NativeSpool implements AutoCloseable {
             }
             started=System.nanoTime();
             if (replies.size()!=frames.size()) throw new IOException("Incomplete group response");
+            var validating = PathTiming.start(VALIDATE, frames.getFirst().capture().frame());
             var packets=new HashMap<String,Integer>();
             for (int i=0;i<frames.size();i++) {
                 var reply=replies.get(i);
@@ -534,9 +595,12 @@ public final class NativeSpool implements AutoCloseable {
                 verifiedReceipts.add(count);
                 packets.merge(name(frames.get(i).capture()),count,Integer::sum);
             }
+            validating.close();
             validationNanos.add(System.nanoTime()-started);
             started=System.nanoTime();
+            var retiringLock = PathTiming.start(RETIRE_LOCK);
             synchronized(this) {
+                retiringLock.close();
                 retirementWait.add(System.nanoTime()-started);
                 if (closed || !lease.valid()) throw new IOException("Native ownership unavailable");
                 try {

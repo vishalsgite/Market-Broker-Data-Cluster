@@ -1,5 +1,7 @@
 package com.marketdata.rustsidecar.nativefeed;
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.concurrent.*;
@@ -67,6 +69,7 @@ final class NativeGroupWriter {
                 var first=queue.take();
                 if (first.frame==null) return;
                 long collecting=System.nanoTime();
+                var collectingGroup = PathTiming.collection(first.frame.capture().frame(), first.queuedAt());
                 firstQueueNanos+=collecting-first.queuedAt();
                 group.add(first);
                 long until=System.nanoTime()+limits.waitMicros()*1000L;
@@ -78,6 +81,7 @@ final class NativeGroupWriter {
                     group.add(next);
                 }
                 try {
+                    collectingGroup.close();
                     collectionNanos+=System.nanoTime()-collecting;
                     var admitted=spool.seal(group.stream().map(Request::frame).toList());
                     for(int i=0;i<group.size();i++) group.get(i).result.complete(admitted[i]);

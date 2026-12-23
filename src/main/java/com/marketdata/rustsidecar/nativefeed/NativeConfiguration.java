@@ -1,6 +1,8 @@
 package com.marketdata.rustsidecar.nativefeed;
 
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.config.kafka.KafkaTopicProperties;
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.observation.ObservationJournal;
@@ -73,7 +75,7 @@ public class NativeConfiguration {
         props.setMessageListener((BatchMessageListener<String,String>) records -> {
             if (records.isEmpty()) return;
             var record=records.getFirst();
-            try {
+            try (var interval = PathTiming.start(CONSUME, record.offset())) {
                 long start=System.nanoTime();
                 var results=inbox.acceptBatch(records);
                 inbox.committed();

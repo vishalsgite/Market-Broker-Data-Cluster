@@ -13,6 +13,7 @@
 //! Legacy batch counters apply only to the other decoder and the synthetic test command.
 mod evidence;
 mod protocol;
+mod timing;
 #[cfg(test)]
 mod legacy_controls;
 
@@ -575,6 +576,7 @@ fn handle_connection(stream: TcpStream, state: Arc<SidecarState>) {
 }
 
 fn main() {
+    timing::configure();
     let bind_addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:7878".to_string());
     assert!(bind_addr.parse::<std::net::SocketAddr>().is_ok_and(|x| x.ip().is_loopback()), "Loopback address required");
     let listener = TcpListener::bind(&bind_addr).unwrap_or_else(|e| {

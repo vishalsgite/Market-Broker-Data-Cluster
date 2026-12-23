@@ -1,5 +1,7 @@
 package com.marketdata.persistence.writer;
 
+import com.marketdata.observability.metrics.PathTiming;
+import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.common.models.QuoteSnapshot;
 import com.marketdata.observability.metrics.MarketDataMetricsFacade;
 import org.slf4j.Logger;
@@ -227,9 +229,16 @@ public class RedisQuoteCacheWriter {
                     ? new byte[][]{tsKeyBytes, dataKeyBytes, stringSerializer.serialize(alias + TS_SUFFIX),
                             stringSerializer.serialize(alias), tsArgBytes, dataBytes, ttlArgBytes}
                     : new byte[][]{tsKeyBytes, dataKeyBytes, tsArgBytes, dataBytes, ttlArgBytes};
-            if (gateway != null) gateway.checkBatch();
-            Long result = redisTemplate.execute((RedisCallback<Long>) connection ->
-                    connection.scriptingCommands().eval(CAS_SCRIPT, ReturnType.INTEGER, dual ? 4 : 2, args));
+            if (gateway != null) {
+                try (var interval = PathTiming.start(CACHE_CHECK)) {
+                    gateway.checkBatch();
+                }
+            }
+            Long result;
+            try (var interval = PathTiming.start(CACHE_COMMAND)) {
+                result = redisTemplate.execute((RedisCallback<Long>) connection ->
+                        connection.scriptingCommands().eval(CAS_SCRIPT, ReturnType.INTEGER, dual ? 4 : 2, args));
+            }
 
             if (result != null && result == 1L) {
                 metricsFacade.incrementRedisQuoteWrites();

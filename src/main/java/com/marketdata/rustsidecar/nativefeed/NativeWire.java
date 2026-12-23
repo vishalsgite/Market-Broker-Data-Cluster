@@ -19,6 +19,22 @@ import static com.marketdata.observation.MarketObservation.Field.*;
 public final class NativeWire {
     private NativeWire() {}
 
+    private static final java.util.regex.Pattern CONNECTION =
+            java.util.regex.Pattern.compile("[0-9a-f]{64}");
+
+    static void prepareBinding(com.fasterxml.jackson.databind.ObjectMapper mapper, NativeSettings settings) {
+        var original = settings.bindings().getFirst();
+        try {
+            byte[] encoded = mapper.writeValueAsBytes(original);
+            var tree = mapper.readTree(encoded);
+            if (!tree.isObject() || !original.equals(mapper.treeToValue(tree, NativeSettings.Binding.class))
+                    || !original.equals(mapper.readValue(encoded, NativeSettings.Binding.class)))
+                throw new IllegalStateException("Shadow binding codec mismatch");
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Shadow binding codec unavailable", invalid);
+        }
+    }
+
     public record Capture(String provider, UUID generation, long frame, String connection, String session,
                           UUID master, long mapping, long receipt_seconds, int receipt_nanos, long monotonic,
                           int schema, String topic, String authority) {
@@ -26,7 +42,7 @@ public final class NativeWire {
             Objects.requireNonNull(generation);
             Objects.requireNonNull(master);
             if (schema != 3 || frame <= 0 || mapping <= 0 || !Set.of("KITE","DHAN").contains(provider)
-                    || !connection.matches("[0-9a-f]{64}") || topic.isBlank() || receipt_seconds <= 0
+                    || !CONNECTION.matcher(connection).matches() || topic.isBlank() || receipt_seconds <= 0
                     || receipt_nanos < 0 || receipt_nanos >= 1_000_000_000
                     || !day(Instant.ofEpochSecond(receipt_seconds, receipt_nanos)).equals(session))
                 throw new IllegalArgumentException("Invalid capture");
@@ -42,7 +58,15 @@ public final class NativeWire {
     }
 
     public static String digest(byte[] bytes) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        return digest(bytes, 0, bytes.length);
+    }
+
+    static String digest(byte[] bytes, int start, int count) {
+        try {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            hash.update(bytes, start, count);
+            return HexFormat.of().formatHex(hash.digest());
+        }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
