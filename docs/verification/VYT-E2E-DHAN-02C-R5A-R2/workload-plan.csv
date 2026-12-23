@@ -1,0 +1,9 @@
+name,mode,rate,seconds,sync
+golden,golden,0,0,true
+pressure,stall,1030,12,true
+link,reconnect,700,30,true
+flow300,mixed,300,60,false
+flow700,mixed,700,60,false
+flow1000,mixed,1000,120,false
+flow1030,mixed,1030,120,false
+sync300,mixed,1030,300,true

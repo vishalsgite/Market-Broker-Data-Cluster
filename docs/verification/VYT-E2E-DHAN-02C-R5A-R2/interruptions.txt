@@ -1,0 +1,21 @@
+STOP A 0 0 true
+MEMORY submitted=2 completed=0 pending=0
+STOP B 0 0 true
+STOP C 0 0 true
+STOP D 0 1 true
+STOP E 0 1 true
+STOP F 0 1 true
+STOP G 2 0 true
+STOP H 2 0 true
+STOP I 2 0 true
+TORN partialBytes=511 confirmed=0 recovered=0 diagnostic=1 neighbour=1 gap=true
+CUT J pending=2 physical=2 uncertain=true
+CUT K pending=2 physical=4 uncertain=true
+CUT L typed=1 offset=0 physical=6
+OFFLINE delayMapping=down pending=2 refusal=1 confirmed=0 shutdownMs=85
+PRESSURE pending=6 submittedOffers=9 refused=5 confirmed=0
+DBOFFLINE physical=106 recovered=6 new=100 offset=0 pending=0
+DBRESTORE offset=106 sql=106 typed=102 unmapped=4
+OVERLAP killedBeforeForce=1 recovered=1 reconnect=1 blockedOffset=0 physical=2 offset=2 typed=2
+ORDER limit=2 offset=4 sql=4 typed=4 prefixEnd=2 discrepancies=0
+ORDER limit=64 offset=65 sql=65 typed=65 prefixEnd=64 discrepancies=0

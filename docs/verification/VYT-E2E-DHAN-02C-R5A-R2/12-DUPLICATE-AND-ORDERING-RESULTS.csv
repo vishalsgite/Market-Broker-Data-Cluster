@@ -1,0 +1,10 @@
+test,frames,packets,physical,offset,raw,typed,transportDuplicates,duplicateEffects,pending,result
+Two ambiguous acknowledgements,2,13,26,26,13,12,13,0,0,Golden traffic in two frames
+Existing native replay,6,9,12,12,9,8,3,0,0,Six frames and controls
+Grouped replay,n/a,3,6,6,3,3,3,0,0,Original IDs
+Backlog,66,132 including retries,132,132,130,130,2,0,0,Blocked offset remained zero
+Limit two,n/a,4,4,4,4,4,0,0,0,Zero discrepancies
+Limit 64,n/a,65,65,65,65,65,0,0,0,Zero discrepancies
+Private handover,102,102,104,104,102,102,2,0,0,Prior uncertainty retained
+Active handover,1200,1200,1200,1200,1200,1200,0,0,0,Ordered synthetic retention
+Interrupted restart,2002,2002,2002,2002,2002,2002,0,0,0,Predecessor gap remains

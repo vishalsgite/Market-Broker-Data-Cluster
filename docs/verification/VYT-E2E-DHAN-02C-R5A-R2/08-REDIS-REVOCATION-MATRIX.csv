@@ -1,0 +1,19 @@
+boundary,prior,observed,proof,status
+Queued L1,48,0,before-after.txt REVOKE,VERIFIED FOR TESTED SCOPE
+Acknowledged before revocation,24,24,Real Redis and PostgreSQL,VERIFIED FOR TESTED SCOPE
+Revoked token reads,48,0,QuoteAuthorityTest,VERIFIED FOR TESTED SCOPE
+Revoked scoped reads,48,0,QuoteAuthorityTest,VERIFIED FOR TESTED SCOPE
+Revoked aggregate reads,48,0,QuoteAuthorityTest,VERIFIED FOR TESTED SCOPE
+Cold reader,24,0,Fresh cache with same fenced owner,VERIFIED FOR TESTED SCOPE
+New generation inherited old value,24,0,New owner read,VERIFIED FOR TESTED SCOPE
+Revoked before next update,not run,old update 11 cannot displace successor 10,commandOutcomeFencingAndPopulatedUpgrade,VERIFIED FOR TESTED SCOPE
+Preflight then delayed mutation,not run,operator blocked by live SQL pin and old reader withheld after fence,real pg_stat_activity Lock wait,VERIFIED FOR TESTED SCOPE
+Timeout after actual mutation,not run,both readers withheld unreceipted 3 then accepted 4,intercepted Redis return,VERIFIED FOR TESTED SCOPE
+Redis command outage,not run,withheld during outage and prior eligible 4 on return,controlled client failure,VERIFIED FOR TESTED SCOPE
+Ownership unavailable,not run,withheld while down and update 6 excluded,controlled connection failure,VERIFIED FOR TESTED SCOPE
+Reversed dispatch,not run,8 wins over 7,two tasks dispatched in reverse order,VERIFIED FOR TESTED SCOPE
+Late stale commands,not run,two Lua rejections after successor,captured actual operations,VERIFIED FOR TESTED SCOPE
+Token versus canonical mismatch,not run,individual and aggregate withheld until fresh update 14,mutated one alias only,VERIFIED FOR TESTED SCOPE
+Container restart,not run,14 on fresh reader then SQL expiry withheld,SAVE and actual Docker restart,VERIFIED FOR TESTED SCOPE
+Raw direct Redis readers,no pin,cannot be authorized independently,external read contract required,BLOCKED
+Independent restore or host partition,unproven,not qualified,no coordinated external recovery proof,BLOCKED

@@ -1,0 +1,5 @@
+EFFECTIVE 14.10|on|on|on|1GB|replica|read committed|5min|128MB|10|30000
+BOOT 2711 10017 654 578 12 1007
+START 17213072200
+HOLD 6 800 801113800
+INTERRUPTED raw=681 firstOffset=0 lastOffset=680 identities=681 typed=721

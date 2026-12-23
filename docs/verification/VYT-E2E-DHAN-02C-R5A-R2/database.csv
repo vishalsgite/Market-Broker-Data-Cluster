@@ -1,0 +1,9 @@
+name,version,fsync,synchronous_commit,full_page_writes,maxWAL,walLevel,isolation,checkpoint,buffers,pool,timeoutMs
+golden,14.10,on,on,on,1GB,replica,read committed,5min,128MB,10,30000
+pressure,14.10,on,on,on,1GB,replica,read committed,5min,128MB,10,30000
+link,14.10,on,on,on,1GB,replica,read committed,5min,128MB,10,30000
+flow300,14.10,off,off,on,1GB,replica,read committed,5min,128MB,10,30000
+flow700,14.10,off,off,on,1GB,replica,read committed,5min,128MB,10,30000
+flow1000,14.10,off,off,on,1GB,replica,read committed,5min,128MB,10,30000
+flow1030,14.10,off,off,on,1GB,replica,read committed,5min,128MB,10,30000
+sync300,14.10,on,on,on,1GB,replica,read committed,5min,128MB,10,30000

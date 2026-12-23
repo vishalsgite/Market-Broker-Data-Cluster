@@ -1,0 +1,14 @@
+# Unresolved custody and source coverage
+
+Each spool starts under the existing exclusive lease with a forced execution witness. For a known rejected frame, coverage.refusals appends a forced, LF-delimited JSON object containing epoch, detection time, reason, original capture, payload digest and available packet ordinals, native security IDs and Dhan segment. Capture includes provider, connection digest, receipt, session, master and mapping authority. Frame ranges are a reduction over these identities. A single frame is its own first and last coordinate. Repeated attempts must be deduplicated by capture before counting frames. The source tick count remains null. Disconnects record a detection boundary and unknown counts. Detection time does not establish when a provider stopped sending.
+
+Disk budget for details is the smaller of maxBytes and maxFileBytes times maxPending, separate from the data-file budget. Failure, exhaustion or a torn tail makes the detail signal unhealthy. A retained open witness preserves coarser uncertainty even if the detail cannot be written. The writer refuses further admissions when detail storage has failed. Existing confirmed work can still be recovered. Missing or malformed detail cannot turn an inherited witness clean. The sidecar, successful reconnect, Redis restart and empty spool have no authority to reconcile coverage. Handover retains prior shared execution evidence. Detailed local metadata requires access to original storage.
+
+## Operator procedure
+
+1. Fence acquisition, confirm external socket disposition and preserve the original directory, execution ledger and checksums read-only. Stop all writers before examination. Never edit coverage files in place.
+2. Inventory confirmed files, pending cursor, quarantine, SQL deliveries, packet identities, committed offsets and the last confirmed registration. Separate retries from unique packets. Report unreachable storage and potential unreceived intervals as unknown.
+3. Recover legitimate original custody through the authorized replay path. Compare raw bytes, binding, receipt and original known-at for every identity. An equivalent authoritative source must prove packet fidelity, sequencing and timestamps. OHLC, cumulative volume and final prices cannot establish tick recovery.
+4. Retain the incident, source, reconciliation time, responsible authority, proved bounds and fidelity outcome in the operator record. Leave irrecoverable or partially reconstructed intervals unresolved. Follow the existing fenced recovery runbook before admitting a replacement directory. There is no automated clearance or historical rewrite in this patch.
+
+No claim is made for simultaneous loss of the disk and coordination store, unbounded traffic during a stall, or physical power-loss durability. A clean local interval cannot certify the upstream market feed.

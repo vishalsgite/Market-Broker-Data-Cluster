@@ -1,0 +1,6 @@
+PROJECTION 8 packet=0 ltp=120.01 return=null levels=0 warm=1 cold=1 qfae=1
+PROJECTION 28 packet=1 ltp=120.21 return=-0.19 levels=0 warm=1 cold=1 qfae=1
+PROJECTION 32 packet=2 ltp=120.21 return=-0.19 levels=0 warm=1 cold=1 qfae=1
+PROJECTION 44 packet=3 ltp=124.99 return=5.14 levels=0 warm=1 cold=1 qfae=1
+PROJECTION 184 packet=4 ltp=124.99 return=5.14 levels=10 warm=1 cold=1 qfae=1
+PROJECTION 188 packet=5 ltp=124.99 return=5.14 levels=10 warm=1 cold=1 qfae=1

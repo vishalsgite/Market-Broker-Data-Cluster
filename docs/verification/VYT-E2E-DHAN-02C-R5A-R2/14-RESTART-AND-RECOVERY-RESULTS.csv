@@ -1,0 +1,14 @@
+path,fault,confirmedBefore,outcome,uncertainty,evidence
+Deferred submission,halt during second seal,1,one durable replayed once. 3 memory unconfirmed. 0 pending,true,R2 CRASH
+Full queue,two waiters then fence,unconfirmed,3 durable after release and two refusal records,true,cancellationWakesBlockedProducersAndPreservesHeldGroup
+Forced rejection,capacity timeout,unconfirmed,3 drained and one named refusal through two more clean owners,true,HARD
+Coverage detail,storage unavailable,unknown,new admissions withheld and prior witness retained,true,missingDetailCannotEraseAnOpenWitness
+Partial message,transport error,0,no invented count or complete frame,true,incompleteMessageCannotBeCountedAsAnExactRefusal
+Crash positions,A through L,varies,all boundaries including offset 0 after SQL observed,see captures,interruptions.txt
+Writer plus Rust,pre-force and reconnect,one earlier,1 recovered and offset 2 with 2 typed,limited,OVERLAP
+Unmapped neighbours,database unavailable,6 retained,100 new. offset zero while offline then 106. typed 102 unmapped 4,4 unmapped,DBOFFLINE and DBRESTORE
+Sidecar,process crash,n/a,new process ready and previous mapping mismatch withheld,external availability unknown,LIFECYCLE
+Restart under load,database and mapping delayed,2,1280 held by fixture and 720 ongoing. SQL typed offset all 2002. pending 0,true,MARKET FINAL
+Post-append kill,acknowledgement withheld,1,two physical one logical pending zero,process only,CRASH
+Socket replacement,reconnect during offers,10500 received,21000 unique in order and 22315 typed,source outside test unknown,link
+Quote storage,SAVE and restart,authorized 14,fresh managed reader recovers then expiry withheld,independent store rollback unverified,R2 CACHE

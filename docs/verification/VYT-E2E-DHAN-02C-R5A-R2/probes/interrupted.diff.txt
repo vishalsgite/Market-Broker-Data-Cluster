@@ -1,0 +1,36 @@
+--- a/docs/verification/VYT-E2E-DHAN-02C-R5A-R2/probes/TimedPath.java
++++ b/docs/verification/VYT-E2E-DHAN-02C-R5A-R2/probes/TimedPath.java
+@@ -90 +90 @@
+-                      long[] offered,CountDownLatch done,CountDownLatch closed) throws Exception {
++                      long[] offered,CountDownLatch done) throws Exception {
+@@ -118,9 +117,0 @@
+-            // The first connection in the reconnect fixture was superseded mid-stream.
+-            // Preserve the pressure fixture's unclean TCP shutdown as a separate case.
+-            if (tape.length==scheduled.length && !Boolean.getBoolean("abruptEnd")) {
+-                out.writeByte(0x88);
+-                out.writeByte(2);
+-                out.writeShort(1000);
+-                out.flush();
+-                require(closed.await(10,TimeUnit.SECONDS),"no normal close");
+-            }
+@@ -170 +160,0 @@
+-        var closed=new CountDownLatch(lanes);
+@@ -182,5 +172 @@
+-        try(var pool=Executors.newFixedThreadPool(replacing?2:lanes);var http=HttpClient.newHttpClient();
+-            AutoCloseable cleanup=()->{
+-                for(var client:clients)client.abort();
+-                pool.shutdownNow();
+-            }){
++        try(var pool=Executors.newFixedThreadPool(replacing?2:lanes);var http=HttpClient.newHttpClient()){
+@@ -190 +176 @@
+-                servers.add(pool.submit(()->{try(socket){serve(socket,replacing?Arrays.copyOf(tape,n/2):tape,lane,lanes,start,scheduled,offered,done,closed);}return null;}));
++                servers.add(pool.submit(()->{try(socket){serve(socket,replacing?Arrays.copyOf(tape,n/2):tape,lane,lanes,start,scheduled,offered,done);}return null;}));
+@@ -200,5 +185,0 @@
+-                    }
+-                    @Override public CompletionStage<?> onClose(WebSocket socket,int status,String reason) {
+-                        var result=super.onClose(socket,status,reason);
+-                        if(status==1000 && conn.getSocket()==socket)closed.countDown();
+-                        return result;
+@@ -230 +211 @@
+-                        try(next){serve(next,tape,n/2,1,start,scheduled,offered,done,closed);}
++                        try(next){serve(next,tape,n/2,1,start,scheduled,offered,done);}

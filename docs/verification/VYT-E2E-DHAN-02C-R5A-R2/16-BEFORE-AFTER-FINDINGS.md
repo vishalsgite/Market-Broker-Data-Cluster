@@ -1,0 +1,15 @@
+# Correction history
+
+The first candidate had 1,127 normalized build inputs with digest 93c0f351520014419245b41a8abb9e85c660f239fef694b59572713cedc4696f. Its clean 1,243-test Java run passed. Both direct and demand-counter simulations passed. The golden replay exercise produced 13 native deliveries and 12 typed components. The real loopback test exposed a reentrant callback path absent from the demand-counter simulation.
+
+## Failed run and retained evidence
+
+The first pressure attempt targeted 12,360 frames. Its first injected hold measured 801,113,800 ns. The WebSocket listener logged one unconfirmed handoff on native-group-writer and the local refusal ledger identified frame 682. The sender and listener lacked a complete final export. After the bounded drain expired, the JVM remained in HttpClient.close waiting on the selector. An independent read-only JDBC check before stopping that fixture counted 681 unique native identities, offsets 0 through 680 and 721 typed components. The JVM, sidecar and disposable PostgreSQL process were positively identified before scoped shutdown. Status INTERRUPTED, correctness FAILED. Remaining scheduled slots cannot be recast as individually refused or recovered. See [partial observations](interrupted.txt).
+
+[DemandProbe](probes/DemandProbe.java) made the transition deterministic. Calling request on a writer-completed future allowed the next callback to run on the same thread. The self-wait guard refused the frame, then demand stopped. This is distinct from the original immediate nonblocking rejection. A successful confirmation now posts only a demand token to a single relay-owned worker with bounded slots. The token checks current authority, bridge acceptance and the original socket attempt. Scheduling failure records uncertainty. The disk writer retains its self-wait guard. Shutdown waits for active submitters to finish recording refusals. A regression calls back inline from request and proves 4 of 4 confirmed. The probe also aborts its test clients before closing the HTTP client on an exception.
+
+## Corrected execution
+
+Final inputs 8d271ffcda80b4714f73d6137a379e1690ec20c42d894dfcb4d9adb3b72ee6a9. The direct 800 ms hold and socket 1,500 ms hold each reopened 781 unique original identities in order. The separate end-to-end pressure exercise retained all 12,360, including both holds. The original pressure fixture ends TCP without a close frame and received status 1006 after the final delivery. Its durable TRANSPORT_LOSS witness is correct even though the scheduled fixture inventory reconciles. The healthy fixtures now send normal close 1000 after the last callback. The separate reconnect case replaces the socket while the offer clock continues.
+
+The final Java source required a fresh clean gated verification. Rust inputs did not change. The original Rust tests, debug and release builds and lint results remain applicable. The full R1 latency program was never repeated. Reproducing the old failure in a new fixture does not retrieve the original absent records.

@@ -1,0 +1,15 @@
+fault,method,result,reference,status
+create,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+permission,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+write,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+partial,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+force,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+close,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+rename,simulated at file boundary,prior ready=1 replayed=1 failed confirmation=0 inherited gap=true,AdmissionContinuityTest,VERIFIED FOR TESTED SCOPE
+space budget,configured limit and storage fault,refused without overwriting earlier custody,diskLimitsOwnershipAndTornCaptureIsolation and STORAGE,VERIFIED FOR TESTED SCOPE
+abrupt termination,child JVM halt,1 confirmed replayed and 3 memory remain uncertain,before-after.txt R2 CRASH,VERIFIED FOR TESTED SCOPE
+inaccessible gap detail,replace detail path with directory,writer withheld and witness retained,missingDetailCannotEraseAnOpenWitness,VERIFIED FOR TESTED SCOPE
+missing sealed file,withhold path,no positive retirement,Combined and RecoveryReviewTest,VERIFIED FOR TESTED SCOPE
+sealed corruption and cursor fault,byte and path injection,sealed evidence retained or isolated,corruptPartialCursorPreservesSealedEvidence and interruptions.txt,VERIFIED FOR TESTED SCOPE
+retirement,partial failure,per-frame counts and suffix retained,RecoveryReviewTest,VERIFIED FOR TESTED SCOPE
+physical disk loss,none,no power loss claim,operator hold,UNVERIFIED

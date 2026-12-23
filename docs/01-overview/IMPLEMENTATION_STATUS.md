@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### R5A-R2 custody and quote eligibility
+
+[Correctness evidence](../verification/VYT-E2E-DHAN-02C-R5A-R2/01-EXECUTIVE-VERDICT.md) and [remaining limits](../verification/VYT-E2E-DHAN-02C-R5A-R2/19-REMAINING-GAPS.md). Saturated deferred Dhan shadow callbacks withhold demand. Memory acceptance remains unconfirmed until forced custody. Unresolved refusals and transport uncertainty survive a successful drain. Managed quote reads now require a current pinned V55 receipt and matching Redis aliases. Gateways, direct Redis consumers and downstream services cannot assume distributed handover safety. Provider and production activation remain blocked. R1 timing findings are retained and deferred.
+
 ### R5A-R1 synthetic shadow qualification
 
 [Execution verdict](../verification/VYT-E2E-DHAN-02C-R5A-R1/01-EXECUTIVE-VERDICT.md) and [requirement decisions](../verification/VYT-E2E-DHAN-02C-R5A-R1/21-REQUIREMENT-TRACEABILITY.csv). Regression retained 1,444 previous occurrences and added six. Prepared native codecs, compact request framing and verified replay reads preserve the existing evidence format and registration checks. Mandatory repeatability failed. Five cold trials, one mixed trial and one hot trial failed the timing gate. A separate durable run refused 236 observations before durable admission. Preserve coverage uncertainty even after the accepted work drains.

@@ -1,5 +1,11 @@
 # Runbooks
 
+## R5A-R2 admission and quote incidents
+
+On refusal or transport loss, retain the spool, coverage.open, lease witness, coverage.refusals, execution ledger and original offsets. Follow [gap disposition](../verification/VYT-E2E-DHAN-02C-R5A-R2/06-COVERAGE-GAP-RECOVERY.md). A quiet writer does not reconcile history. Stop acquisition on failed detail persistence and check storage availability under the existing fence. Do not delete markers to restore health.
+
+For quote ineligibility confirm the gateway generation, database writer availability, V55 deployment, alias agreement and expiry. Keep dependent reads unavailable through uncertainty. Do not clear Redis, seed an old quote by hand, enable an old binary alongside the current one or assume broker sockets have closed. Resume using a legitimate current update under the [managed read protocol](../verification/VYT-E2E-DHAN-02C-R5A-R2/07-CACHE-AUTHORITY-REMEDIATION.md).
+
 ## F.4R power-loss evidence hold
 
 Leave application and archive writers stopped when a recovered position is ahead of the topic end. Verify the mounted Kafka and KRaft path, cluster and topic IDs, read-committed stable ends, SQL identities, spool/checkpoint state and Iceberg checkpoint independently. SQL copies cannot restore the original Kafka availability coordinates. Preserve the affected epoch and obtain owner approval for any replay, offset repair, migration or new authentication. The observed broker tail, reconnect failure, and archive tail are documented in the [F.4/F.4R qualification](../01-overview/NIFTY_F4_F4R_QUALIFICATION.md#unexpected-power-shutdown).

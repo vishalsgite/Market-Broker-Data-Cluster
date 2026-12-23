@@ -1,5 +1,10 @@
 # Known Issues
 
+## R5A-R2 review
+
+* **KI-78**. R1 had [236 unconfirmed coordinates](../verification/VYT-E2E-DHAN-02C-R5A-R2/03-PRE-FIX-COUNTEREXAMPLES.md) after bounded admission saturated. The R2 controls demonstrate prevention on new input. The original interval remains unresolved and no historical data has been manufactured. A finite wait cannot guarantee source continuity during an indefinite outage.
+* **KI-79**. [Quote authority](../verification/VYT-E2E-DHAN-02C-R5A-R2/07-CACHE-AUTHORITY-REMEDIATION.md) now guards managed token, bound and aggregate readers with matching PostgreSQL and Redis evidence. Raw cache readers, restoration of independent stores, live socket fencing and cross-host guarantees remain blocked. An ambiguous command can temporarily suppress visibility even for a previous winner.
+
 ## VYT-E2E-02A Run 1 ? unresolved boundaries
 
 - **KI-69 ? G24**. The asynchronous Kite mapping listener can skip an overlapping sync in KiteInstrumentMappingSyncService.sync. Snapshot and contract-spec recording can also fail independently of SQL activation. A valid local cache does not certify complete historical mappings. Reconcile per-version mappings, specs and snapshots after overlap and crash before relying on replay. Preserve historical rows.

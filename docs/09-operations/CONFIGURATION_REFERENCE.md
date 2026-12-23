@@ -1,5 +1,11 @@
 # Configuration Reference
 
+## R5A-R2 custody
+
+The existing disabled native shadow profile accepts optional `marketdata.native-shadow.flush.admission-wait-millis` as a positive integer. Omitting it uses the configured `ack-millis` budget. It covers fair admission turn and capacity waiting on a grouped writer. It does not replace disk, IPC or shutdown timeouts. Producer permits are bounded by the existing queue setting. The deferred Dhan listener withholds new demand at saturation. No deployment sizing defaults changed.
+
+Monitor `native.shadow.writer.waiting` (producer permits in use), `native.shadow.writer.waits` (cumulative queue waits), `native.shadow.coverage.detail.failed` and `native.shadow.coverage.uncertain`. Reserve space for [bounded refusal records](../verification/VYT-E2E-DHAN-02C-R5A-R2/06-COVERAGE-GAP-RECOVERY.md) as well as pending data. Quote eligibility requires the additive V55 migration on a coherent PostgreSQL primary and the existing Redis TTL. Redis payloads alone are ineligible. Coordinate upgrades with all writers stopped.
+
 ## Optional R5A-R1 diagnostics
 
 The JFR event `mbdc.Path` is disabled by default. Select it explicitly in a size-limited recording. Its default duration threshold is 20 ms with stack traces off. JFR settings can override the threshold. The stage comes from a fixed enumeration. The coordinate is local to the operation. Never use it as a metric label, market timestamp, durable admission or completion signal. Nested intervals overlap. Queue time on collection describes the leading observation.

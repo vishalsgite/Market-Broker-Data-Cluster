@@ -1,0 +1,11 @@
+test,population,observed,scope,verdict
+Rotation,101 generations,5 ten-candidate rounds and 96 single claims one generation each,embedded transactional PostgreSQL rotations.csv,VERIFIED FOR TESTED SCOPE
+Independent process death,two JVMs,no automatic takeover after crash,GatewayGenerationTest,VERIFIED FOR TESTED SCOPE
+Container race,two containers,one active and one rejected,isolated database and private roots,VERIFIED FOR TESTED SCOPE
+Partition,two containers,suspended then same generation after recheck,real network detachment,VERIFIED FOR TESTED SCOPE
+Fenced return,two containers,successor generation 2 stale writes 0 current writes 1,transactional mutation only,VERIFIED FOR TESTED SCOPE
+Ambiguous registration,claim committed but client uncertain,second blocked,CommitOutcome,VERIFIED FOR TESTED SCOPE
+Authority service outage,3 failed checks,suspended release denied generation 2 after explicit recovery,CommitOutcome,VERIFIED FOR TESTED SCOPE
+Private custody,102 scheduled,2 old and 10 withheld then recovered and 90 new. 104 physical. 102 SQL. 1 unresolved.,Handover,VERIFIED FOR TESTED SCOPE
+Active transfer,1200 at 240 per second,400 prior and 800 retained by synthetic fixture including 75 withheld. Zero ordering errors,PacedTransfer,VERIFIED FOR TESTED SCOPE
+External sockets,none,cannot prove prior broker closed,outside PostgreSQL and Redis authority,BLOCKED

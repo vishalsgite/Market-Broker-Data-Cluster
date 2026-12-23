@@ -1,0 +1,33 @@
+REVOKE submitted=48 queuedVisible=48 authorized=24 redis=24 revoked=48 bound=48 aggregate=48 cold=24 successor=24
+SATURATION socket held=32 queue=512 additional=236 next=1 refused=237 recovered=544 unique=544 last=544 gap=true stallNs=1505349800
+SATURATION direct held=32 queue=512 additional=236 next=1 refused=236 recovered=545 unique=545 last=781 gap=false stallNs=805157100
+SATURATION socket held=32 queue=512 additional=236 next=1 refused=236 recovered=545 unique=545 last=781 gap=true stallNs=1510340800
+INLINE callback=native-group-writer drops=1 durable=3
+INLINE callback=native-demand drops=0 durable=4
+REVOKE submitted=48 queuedVisible=0 authorized=24 redis=24 revoked=0 bound=0 aggregate=0 cold=0 successor=0
+R2 CACHE loss=withheld outage=withheld database=withheld blockedFence=1 stale=2 successor=14 aliasMismatch=withheld ttl=withheld
+R2 IO create recovered=1 confirmedFailed=0 gap=true
+R2 IO permission recovered=1 confirmedFailed=0 gap=true
+R2 IO write recovered=1 confirmedFailed=0 gap=true
+R2 IO partial recovered=1 confirmedFailed=0 gap=true
+R2 IO force recovered=1 confirmedFailed=0 gap=true
+R2 IO close recovered=1 confirmedFailed=0 gap=true
+R2 IO rename recovered=1 confirmedFailed=0 gap=true
+R2 CRASH durable=1 replayed=1 unconfirmed=3 pending=0 gap=true
+SATURATION socket held=32 queue=512 additional=236 next=1 refused=0 recovered=781 unique=781 last=781 gap=false stallNs=1503815500
+HARD received=4 queued=2 refused=1 drained=3 retained=1 owners=3
+SATURATION direct held=32 queue=512 additional=236 next=1 refused=0 recovered=781 unique=781 last=781 gap=false stallNs=805312100
+REVOKE submitted=48 queuedVisible=0 authorized=24 redis=24 revoked=0 bound=0 aggregate=0 cold=0 successor=0
+R2 CACHE loss=withheld outage=withheld database=withheld blockedFence=1 stale=2 successor=14 aliasMismatch=withheld ttl=withheld
+INLINE callback=native-demand drops=0 durable=4
+R2 IO create recovered=1 confirmedFailed=0 gap=true
+R2 IO permission recovered=1 confirmedFailed=0 gap=true
+R2 IO write recovered=1 confirmedFailed=0 gap=true
+R2 IO partial recovered=1 confirmedFailed=0 gap=true
+R2 IO force recovered=1 confirmedFailed=0 gap=true
+R2 IO close recovered=1 confirmedFailed=0 gap=true
+R2 IO rename recovered=1 confirmedFailed=0 gap=true
+R2 CRASH durable=1 replayed=1 unconfirmed=3 pending=0 gap=true
+SATURATION socket held=32 queue=512 additional=236 next=1 refused=0 recovered=781 unique=781 last=781 gap=false stallNs=1513445600
+HARD received=4 queued=2 refused=1 drained=3 retained=1 owners=3
+SATURATION direct held=32 queue=512 additional=236 next=1 refused=0 recovered=781 unique=781 last=781 gap=false stallNs=800794600

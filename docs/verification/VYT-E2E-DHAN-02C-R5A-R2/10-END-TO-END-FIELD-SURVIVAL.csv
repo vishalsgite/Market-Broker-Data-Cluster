@@ -1,0 +1,34 @@
+Route,Fields,Classification,Evidence,Limit
+Socket,WebSocket fragments and exact complete message bytes,DIRECTLY PRESERVED,TimedPath fixture sends split frames every thirteenth message and compares every one to raw SQL,Dhan synthetic connection per lane
+Both native,Provider and security token,DIRECTLY PRESERVED,oracle.py compares unsigned wire identifiers to raw and typed identity,Mapped fixture only
+Both native,Exchange and segment and canonical contract UUID and master,CORRECTLY DERIVED,Independent scope X and S and UUID checks plus configured roster and capture generation,Synthetic mappings only
+Both native,Session,CORRECTLY DERIVED,IST date from receipt independently compared to JSON date and SQL scope,No exchange calendar attestation
+Both native,Underlying expiry strike option side contract specifications,NOT APPLICABLE,Ordinary packets have no such terms and the roster is intentionally unqualified,Derivative product qualification remains open
+Both native,Raw price open high low average and prior close where present,DIRECTLY PRESERVED,Every encoded price word including zero compared by offset in raw proof,Kite big endian and Dhan little endian
+Both native,Price scaling and precision,CORRECTLY DERIVED,Kite divisor 100 exact decimal and Dhan exactly representable binary32 test values,Does not certify all provider tick sizes
+Dhan,Day close zero,INTENTIONALLY FILTERED,Wire retains original zero and typed DAY_CLOSE explicitly UNKNOWN,No prior-close substitution
+Dhan,Nonzero day close,CORRECTLY DERIVED,Code 4 golden expected 121,Full code 8 zero also tested
+Kite,Signed index change,DIRECTLY PRESERVED,Golden negative 23 and native typed INDEX_CHANGE plus Java evidence,Different from a computed return
+Kite,188-byte extension,DIRECTLY PRESERVED,Signed negative 167 in evidence and Java wire fields,No economic interpretation in typed state
+Both native,Last quantity buy and sell totals cumulative volume,DIRECTLY PRESERVED,Unsigned layout-specific offsets to raw and typed field values,Absent in shorter modes
+Both native,Open interest OI high and low and explicit zero,DIRECTLY PRESERVED,Full packets and Dhan OI only plus zero and split prior OI,No manufactured delta
+Dhan,OI change on feed,PROVIDER UNAVAILABLE,Standard fixture supplies current values or prior reference only,State transitions separately tested
+Dhan,Reference close and OI,CORRECTLY DERIVED,Two typed components with independent identities and field sets,No current price effect
+Dhan,Control status and disconnect reason,INTENTIONALLY FILTERED,Raw control bytes and reason and zero typed records,No quote promotion
+Both native,Bid and ask quantity price order count side rank and empty levels,CORRECTLY DERIVED,Each of five ranks on each side and raw words including empty fifth Dhan level,Legacy Java and QFAE full forms separately checked
+Both native,Invalid truncated or partial depth,INTENTIONALLY FILTERED,Corpus truncation and mutation checks plus semantic negative controls,No claim that all structurally altered frames are invalid
+Dhan,20 and 200 level specialized depth end to end,IMPLEMENTATION MISSING,Separate depth shape controls do not constitute end to end support,Deferred provider capability
+Both native,Exchange and last trade epoch seconds,DIRECTLY PRESERVED,Wire fields and typed seconds plus zero maps to no timestamp,No exchange timestamp on standard Dhan path
+Both native,Missing source clocks,PROVIDER UNAVAILABLE,Independent null lastTrade or exchange check where absent,Receipt is never an exchange tick
+Both native,Receipt nanoseconds and capture provenance,DIRECTLY PRESERVED,Receipt compared to typed clocks and original golden timestamps and connection digests,No independent UTC accuracy claim
+Both native,Availability and knowledge,CORRECTLY DERIVED,Original SQL evidence seconds and nanos equal typed knownAt and do not precede receipt,SQL observation includes polling delay
+Both native,Per-event precise file force completion and playback wall time persisted as business timestamps,NOT APPLICABLE,Custody via indexed sealed file and completion plus admission ordinal checks,No fabricated admission or availability timestamp
+Java,Mapped evidence through quote cache and legacy aliases,DIRECTLY PRESERVED,KiteRoute checks six presentations and both readers. QuoteAuthorityTest verifies alias agreement,Authority required on managed reads
+Java,Quote change percentage,CORRECTLY DERIVED,Independent negative 0.19 and positive 5.14 checks from published fixture prices,LTP-only lacks comparison close
+Java,Normalized delivery to QFAE read boundary,DIRECTLY PRESERVED,ConsumerCheck and KiteRoute verify the six input sizes and normalized payload contract,Deserializer only. No downstream data writes
+Java,Previously unrecognized wire extensions at downstream model boundary,UNVERIFIED,Local raw and additive Java evidence retained,No contract expansion
+State,Same-price updates volume OI stale and non-price transitions,CORRECTLY DERIVED,ReductionProbe and state review assertions and order permutations,Independent reducer fixtures only
+Candle,Open high low close tick count and successive cumulative volume increments,CORRECTLY DERIVED,InMemoryCandleAggregatorTest and permutation oracle including late changes and baseline,Java path. Native shadow has no candle route
+State,Day reset session isolation late observations and duplicates,CORRECTLY DERIVED,Regression inventory and independent reducer and committed reconstruction probes,No live historical completeness inference
+Recovery,Repeated transport deliveries and first known evidence,DIRECTLY PRESERVED,Golden ambiguous acknowledgement replay and native conflict tests,Physical broker duplicates expected
+Recovery,Exact tick sequence of the original R1 gap,UNVERIFIED,236 historical missing receipt coordinates remain visible,Cannot infer from OHLC

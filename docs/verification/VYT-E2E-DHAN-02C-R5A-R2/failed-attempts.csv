@@ -1,0 +1,10 @@
+stage,status,observation,disposition
+red,FAILED,Three expected safety assertions on unchanged R1 production. Direct 236 and socket 237 refusals plus revoked local visibility,Preserved before-after.txt
+redTail,FAILED,After drain barrier socket refused 236 with a successful post-interval frame,Retain isolated fixture
+crashes,FAILED,Fresh Redis reader received connection failure after actual Docker restart,Query live port mapping and wait on ping before checking authorization
+reopen,FAILED,Coverage append edit introduced a surplus brace at compile time,Corrected before fresh run
+compile,FAILED,Initial disposable javac included unrelated QFAE shadow class without its reference module,Compile only the published normalized input model and deserializer
+history,FAILED,Auxiliary R1 incident grouping gave 30 rather than 42,Numbered R1 report 17 independently totals 17138 misses over 42 episodes
+fmt,FAILED,142 formatting differences,Exact same R1 fmt output. No Rust source changes
+pressure,FAILED,At frame 682 an inline callback reentered the writer. One known refusal. 681 unique SQL identities and 721 typed. Interrupted during cleanup,Keep failed partial attempt separate. Bounded callback executor and explicit proof
+inlineBefore,FAILED,Synchronous request callback reentered native-group-writer with 3 durable of 4,Permanent regression. InlineAfter confirms 4 of 4

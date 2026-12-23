@@ -1,0 +1,147 @@
+--- a/src/main/java/com/marketdata/connectivity/ownership/LiveGatewayOwnership.java
++++ b/src/main/java/com/marketdata/connectivity/ownership/LiveGatewayOwnership.java
+@@ -200,0 +201 @@
++    /** Applies a batch barrier to IPC. Remote completion still requires external fencing at handover. */
+@@ -218 +218,0 @@
+-    /** Applies a batch barrier to IPC. Remote completion still requires external fencing at handover. */
+--- a/src/main/java/com/marketdata/connectivity/rust/RustFrameForwardingBridge.java
++++ b/src/main/java/com/marketdata/connectivity/rust/RustFrameForwardingBridge.java
+@@ -106,6 +105,0 @@
+-    }
+-
+-    public void resumeDhanDemand(String connection,Runnable request) {
+-        if (shadow!=null && acceptingFrames.get()) shadow.resumeDemand(connection,()->{
+-            if (acceptingFrames.get()) request.run();
+-        });
+--- a/src/main/java/com/marketdata/connectivity/websocket/DhanWebSocketFrameListener.java
++++ b/src/main/java/com/marketdata/connectivity/websocket/DhanWebSocketFrameListener.java
+@@ -120,6 +120,4 @@
+-                        if (error!=null || !Boolean.TRUE.equals(ok)) return;
+-                        rustForwardingBridge.resumeDhanDemand(captureConnection(),()->{
+-                            synchronized (connection) {
+-                                if (owns(webSocket) && !disconnected) webSocket.request(1);
+-                            }
+-                        });
++                        synchronized (connection) {
++                            if (owns(webSocket) && !disconnected && error==null && Boolean.TRUE.equals(ok))
++                                webSocket.request(1);
++                        }
+--- a/src/main/java/com/marketdata/rustsidecar/nativefeed/CoverageEpoch.java
++++ b/src/main/java/com/marketdata/rustsidecar/nativefeed/CoverageEpoch.java
+@@ -107,2 +107 @@
+-                    .put("provider","DHAN")
+-                    .put("connection",NativeWire.digest(connection.getBytes(StandardCharsets.UTF_8)))
++                    .put("provider","DHAN").put("connection",connection)
+--- a/src/main/java/com/marketdata/rustsidecar/nativefeed/NativeRelay.java
++++ b/src/main/java/com/marketdata/rustsidecar/nativefeed/NativeRelay.java
+@@ -27,3 +26,0 @@
+-    // WebSocket.request may synchronously invoke the next data callback.
+-    // Only demand tokens cross this boundary, never frames or ownership pins.
+-    private final java.util.concurrent.ExecutorService demand;
+@@ -81,3 +77,0 @@
+-        demand=new java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
+-                new java.util.concurrent.ArrayBlockingQueue<>(settings.flush().queue()),
+-                Thread.ofPlatform().daemon().name("native-demand").factory());
+@@ -89,15 +82,0 @@
+-    }
+-    public void resumeDemand(String connection,Runnable request) {
+-        try {
+-            demand.execute(()->{
+-                if (closed) return;
+-                if (!ownership.acceptsLiveWork()) {
+-                    transportGap(connection,"DEMAND_AUTHORITY");
+-                    return;
+-                }
+-                try { request.run(); }
+-                catch (RuntimeException unavailable) { transportGap(connection,"DEMAND_FAILED"); }
+-            });
+-        } catch (java.util.concurrent.RejectedExecutionException full) {
+-            if (!closed) transportGap(connection,"DEMAND_CAPACITY");
+-        }
+@@ -282 +260,0 @@
+-        demand.shutdown();
+--- a/src/main/java/com/marketdata/rustsidecar/nativefeed/NativeSpool.java
++++ b/src/main/java/com/marketdata/rustsidecar/nativefeed/NativeSpool.java
+@@ -100,16 +99,0 @@
+-    // An interrupted producer may still be recording a refusal even after the
+-    // worker exits. Never finish its coverage epoch during that transition.
+-    private final Object submissions=new Object();
+-    private int submitting;
+-
+-    private void beginSubmission() throws IOException {
+-        synchronized (submissions) {
+-            if (stopping) throw new IOException("Native admission fenced");
+-            submitting++;
+-        }
+-    }
+-    private void endSubmission() {
+-        synchronized (submissions) {
+-            if (--submitting==0) submissions.notifyAll();
+-        }
+-    }
+@@ -232 +215,0 @@
+-        beginSubmission();
+@@ -241 +224 @@
+-        } finally { endSubmission(); }
++        }
+@@ -257,6 +239,0 @@
+-        beginSubmission();
+-        try { return admitRegistered(frame); }
+-        finally { endSubmission(); }
+-    }
+-
+-    private boolean admitRegistered(Frame frame) throws IOException {
+@@ -750,3 +726,0 @@
+-            synchronized (submissions) {
+-                while (submitting!=0) submissions.wait();
+-            }
+--- a/src/test/java/com/marketdata/rustsidecar/nativefeed/AdmissionContinuityTest.java
++++ b/src/test/java/com/marketdata/rustsidecar/nativefeed/AdmissionContinuityTest.java
+@@ -317,47 +316,0 @@
+-    }
+-
+-    @Test void inlineDemandCannotReenterTheDiskWriter() throws Exception {
+-        var cfg=small(4000);
+-        var owner=mock(LiveGatewayOwnership.class);
+-        when(owner.acceptsLiveWork()).thenReturn(true);
+-        var manager=mock(RustSidecarLifecycleManager.class);
+-        when(manager.observeGroup(anyList())).thenThrow(new IOException("offline"));
+-        var metrics=new SimpleMeterRegistry();
+-        var hold=new Hold();
+-        try(var disk=new NativeSpool(cfg,hold);
+-            var relay=new NativeRelay(cfg,disk,manager,owner,metrics);
+-            var bridge=new RustFrameForwardingBridge(Optional.empty(),mock(MarketDataIngestionService.class),
+-                    mock(RawFrameDiskSpooler.class),Optional.of(relay))) {
+-            var ws=mock(WebSocket.class);
+-            var drops=new AtomicLong();
+-            var listener=new DhanWebSocketFrameListener(new WebSocketConnection(new ConnectionIdentifier("inline")),
+-                    mock(HeartbeatMonitor.class),()->{},bridge,i->fail(),drops);
+-            var deliver=new AtomicBoolean();
+-            var thread=new AtomicReference<String>();
+-            var returned=new CountDownLatch(1);
+-            doAnswer(call->{
+-                if(deliver.compareAndSet(true,false)){
+-                    thread.set(Thread.currentThread().getName());
+-                    listener.onBinary(ws,ByteBuffer.wrap(oi(4)),true);
+-                    returned.countDown();
+-                }
+-                return null;
+-            }).when(ws).request(1);
+-            listener.onOpen(ws);
+-            try {
+-                listener.onBinary(ws,ByteBuffer.wrap(oi(1)),true);
+-                assertTrue(hold.entered.await(5,SECONDS));
+-                listener.onBinary(ws,ByteBuffer.wrap(oi(2)),true);
+-                listener.onBinary(ws,ByteBuffer.wrap(oi(3)),true);
+-                assertEquals(2,disk.queued());
+-                deliver.set(true);
+-            } finally {hold.release.countDown();}
+-            assertTrue(returned.await(6,SECONDS));
+-            org.awaitility.Awaitility.await().atMost(5,SECONDS).until(()->
+-                    metrics.get("native.shadow.memory.unconfirmed").gauge().value()==0);
+-            System.out.printf("INLINE callback=%s drops=%d durable=%d%n",thread.get(),drops.get(),disk.pending());
+-            assertNotEquals("native-group-writer",thread.get());
+-            assertEquals(0,drops.get());
+-            assertEquals(4,disk.pending());
+-            assertFalse(disk.coverageGap());
+-        }
