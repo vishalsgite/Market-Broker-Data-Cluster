@@ -543,4 +543,30 @@ class DhanHistoricalClientTest {
         assertTrue(rejected);
         verifyNoInteractions(transport);
     }
+
+    @Test
+    void transportRejectsAmbiguousNumbersAndKeepsExactLexicalValue() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://fixture.invalid");
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var http = new RestClientDhanHistoricalHttpTransport(builder.build());
+        String endpoint = "/v2/charts/intraday";
+        server.expect(requestTo("https://fixture.invalid" + endpoint))
+                .andRespond(withSuccess("{\"close\":[25000.1499999999999999]}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://fixture.invalid" + endpoint))
+                .andRespond(withSuccess("{\"volume\":[0],\"volume\":[1]}", MediaType.APPLICATION_JSON));
+        var value = http.post(endpoint, "fixture", Map.of()).get("close").get(0).decimalValue();
+        System.out.println("FIELDS exact historical transport " + value);
+        org.junit.jupiter.api.Assertions.assertAll(
+                () -> assertEquals(0, value.compareTo(new java.math.BigDecimal("25000.1499999999999999"))),
+                () -> assertThrows(HistoricalClientException.class, () -> http.post(endpoint, "fixture", Map.of())));
+        server.verify();
+    }
+
+    @Test
+    void rejectsCandlesThatWouldRoundInPrimaryStorage() {
+        var price = new java.math.BigDecimal("25000.1500001");
+        assertThrows(IllegalArgumentException.class, () ->
+                new com.marketdata.historical.model.HistoricalCandleRecord(TOKEN, FROM, FROM.plusSeconds(60),
+                        HistoricalInterval.MINUTE, price, price, price, price, 0, 0L, "DHAN"));
+    }
 }

@@ -10,23 +10,10 @@
 //! (e.g. same LTP/volume but a changed bid/ask or depth quantity) hashed identically
 //! and the second, legitimate update was silently discarded as a "duplicate".
 //!
-//! The fingerprint now covers every field that represents observable quote state:
-//! price, traded quantity/average price, volume, buy/sell aggregate quantities, open
-//! interest (current + day high/low), and the full five-level market depth on both
-//! sides. Only an event whose *entire* observable state is byte-for-byte identical
-//! to the immediately preceding event for that instrument is classified as a
-//! duplicate. A change in any single field - however small - is never discarded.
-//!
-//! # Documented limitation
-//!
-//! Kite's FULL/QUOTE/LTP packets do not carry a provider-assigned sequence number or
-//! stable per-event identifier. This deduplicator therefore cannot distinguish an
-//! "exact retransmission of the same logical event" from "the market state
-//! genuinely reverted to an identical snapshot one tick later" - both look the same
-//! without a sequence number. This is a provider limitation, not an implementation
-//! gap: when Kite (or any other provider) supplies a true sequence/event id, prefer
-//! that as the primary duplicate signal and treat the full-state fingerprint below as
-//! a secondary heuristic only.
+//! Include provider, binding, shape, reference words, both provider clocks,
+//! receipt coordinates and both sides of the book. This bounded legacy
+//! heuristic still has no packet ordinal. Only typed Observe deliveries
+//! have authority for Kite and Dhan.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -49,6 +36,18 @@ impl From<&crate::canonical::CanonicalDepthLevel> for DepthLevelFingerprint {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Fingerprint {
+    index_change_raw: Option<i32>,
+    last_traded_timestamp_epoch_secs: Option<i64>,
+    extension_raw: Option<i32>,
+    open_price_paise: i64,
+    high_price_paise: i64,
+    low_price_paise: i64,
+    close_price_paise: i64,
+    receive_timestamp_epoch_micros: i64,
+    ingress_nanos: i64,
+    provider_id: &'static str,
+    event_type: &'static str,
+    canonical_instrument_id: Option<String>,
     last_price_paise: i64,
     last_traded_quantity: i32,
     average_traded_price_paise: i64,
@@ -76,6 +75,15 @@ impl Fingerprint {
         };
 
         Fingerprint {
+            open_price_paise: event.open_price_paise,
+            high_price_paise: event.high_price_paise,
+            low_price_paise: event.low_price_paise,
+            close_price_paise: event.close_price_paise,
+            receive_timestamp_epoch_micros: event.receive_timestamp_epoch_micros,
+            ingress_nanos: event.ingress_nanos,
+            provider_id: event.provider_id,
+            event_type: event.event_type,
+            canonical_instrument_id: event.canonical_instrument_id.clone(),
             last_price_paise: event.last_price_paise,
             last_traded_quantity: event.last_traded_quantity,
             average_traded_price_paise: event.average_traded_price_paise,
@@ -85,6 +93,9 @@ impl Fingerprint {
             open_interest: event.open_interest,
             open_interest_day_high: event.open_interest_day_high,
             open_interest_day_low: event.open_interest_day_low,
+            index_change_raw: event.index_change_raw,
+            last_traded_timestamp_epoch_secs: event.last_traded_timestamp_epoch_secs,
+            extension_raw: event.extension_raw,
             exchange_timestamp_epoch_secs: event.exchange_timestamp_epoch_secs,
             buy_levels,
             sell_levels,
@@ -158,6 +169,9 @@ mod tests {
             open_interest: 0,
             open_interest_day_high: 0,
             open_interest_day_low: 0,
+            index_change_raw: None,
+            last_traded_timestamp_epoch_secs: None,
+            extension_raw: None,
             exchange_timestamp_epoch_secs: Some(1_767_000_000),
             depth: Some(CanonicalMarketDepth {
                 buy_levels: vec![CanonicalDepthLevel { quantity: 10, price_paise: 999_000, orders: 1 }],

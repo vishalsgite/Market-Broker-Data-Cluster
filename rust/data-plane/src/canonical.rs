@@ -66,6 +66,15 @@ pub struct CanonicalEvent {
     pub open_interest: i64,
     pub open_interest_day_high: i64,
     pub open_interest_day_low: i64,
+    /// Signed index word, without a guessed price or percent conversion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_change_raw: Option<i32>,
+    /// Provider last trade time, independent of exchange time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_traded_timestamp_epoch_secs: Option<i64>,
+    /// Signed extension only for a 188-byte Kite packet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extension_raw: Option<i32>,
     /// Exchange-reported timestamp, epoch seconds. `None` when the provider supplied
     /// no usable timestamp (never coerced to epoch-zero).
     pub exchange_timestamp_epoch_secs: Option<i64>,
@@ -80,11 +89,7 @@ pub struct CanonicalEvent {
     /// "Receive timestamp"). Always present — unlike `exchange_timestamp_epoch_secs`,
     /// which depends on the provider actually supplying one.
     pub receive_timestamp_epoch_micros: i64,
-    /// Explains the provenance of `exchange_timestamp_epoch_secs` (mandate Section 5:
-    /// "Timestamp provenance"): `"PROVIDER_EXCHANGE_TIMESTAMP"` when the provider
-    /// supplied a usable exchange timestamp, `"RECEIVE_TIMESTAMP_ONLY"` when it did
-    /// not (e.g. LTP/QUOTE packets never carry one) and the receive timestamp is the
-    /// only timing information available for this event.
+    /// Which of exchange, trade-only or receive-only timing is available.
     pub timestamp_provenance: &'static str,
     pub schema_version: u32,
 }
@@ -118,6 +123,8 @@ pub fn normalize(
 ) -> CanonicalEvent {
     let timestamp_provenance = if packet.exchange_timestamp_epoch_secs.is_some() {
         "PROVIDER_EXCHANGE_TIMESTAMP"
+    } else if packet.last_traded_timestamp_epoch_secs.is_some() {
+        "PROVIDER_LAST_TRADE_TIMESTAMP"
     } else {
         "RECEIVE_TIMESTAMP_ONLY"
     };
@@ -139,6 +146,9 @@ pub fn normalize(
         open_interest: packet.open_interest,
         open_interest_day_high: packet.open_interest_day_high,
         open_interest_day_low: packet.open_interest_day_low,
+        index_change_raw: packet.index_change_raw,
+        last_traded_timestamp_epoch_secs: packet.last_traded_timestamp_epoch_secs,
+        extension_raw: packet.extension_raw,
         exchange_timestamp_epoch_secs: packet.exchange_timestamp_epoch_secs,
         depth: packet.depth.as_ref().map(CanonicalMarketDepth::from),
         ingress_nanos: packet.ingress_nanos,
@@ -171,6 +181,9 @@ mod tests {
             open_interest: 0,
             open_interest_day_high: 0,
             open_interest_day_low: 0,
+            index_change_raw: None,
+            last_traded_timestamp_epoch_secs: None,
+            extension_raw: None,
             exchange_timestamp_epoch_secs: None,
             depth: None,
             ingress_nanos: 42,

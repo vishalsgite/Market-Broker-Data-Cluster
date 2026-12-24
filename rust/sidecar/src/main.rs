@@ -678,6 +678,9 @@ mod tests {
             open_interest: 0,
             open_interest_day_high: 0,
             open_interest_day_low: 0,
+            index_change_raw: None,
+            last_traded_timestamp_epoch_secs: None,
+            extension_raw: None,
             exchange_timestamp_epoch_secs: Some(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

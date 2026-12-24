@@ -221,6 +221,7 @@ public class QualifiedCandleReader {
         if (!expected.equals(ticks)) return null;
         var observations = ticks.stream().map(t -> new CommittedCandleStore.Observation(t.price(),
                 t.cumulative(), t.oi())).toList();
+        if (!CommittedCandleReconstruction.validCounters(observations, proof.previousVolume())) return null;
         var result = CommittedCandleReconstruction.computeMinute(token, start, observations,
                 proof.previousVolume(), row.knownAt());
         if (result.open().compareTo(row.open()) != 0 || result.high().compareTo(row.high()) != 0

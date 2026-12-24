@@ -572,21 +572,7 @@ mod tests {
 
     #[test]
     fn scope_and_version_are_mandatory() {
-        let mut c = Capture {
-            provider: "DHAN".into(),
-            generation: "00000000-0000-0000-0000-000000000001".into(),
-            session: "2025-06-15".into(),
-            connection: "a".repeat(64),
-            master: "00000000-0000-0000-0000-000000000002".into(),
-            mapping: 1,
-            frame: 1,
-            receipt_seconds: 1750000000,
-            receipt_nanos: 123456789,
-            monotonic: -100,
-            authority: "a".repeat(64),
-            schema: 3,
-            topic: "test".into(),
-        };
+        let mut c = fixture_capture();
         let mapper = InMemoryInstrumentMapper::new();
         let mut route = Route {
             destination: None,
@@ -655,5 +641,78 @@ mod tests {
         let mut bad = first.clone();
         bad.payload = STANDARD.encode([5, 12]);
         assert_eq!(route.group(&[first, bad], &mapper), Err("TRUNCATED_HEADER"));
+    }
+
+    fn fixture_capture() -> Capture {
+        Capture {
+            provider: "DHAN".into(),
+            generation: "00000000-0000-0000-0000-000000000001".into(),
+            session: "2025-06-15".into(),
+            connection: "a".repeat(64),
+            master: "00000000-0000-0000-0000-000000000002".into(),
+            mapping: 1,
+            frame: 1,
+            receipt_seconds: 1750000000,
+            receipt_nanos: 123456789,
+            monotonic: -100,
+            authority: "a".repeat(64),
+            schema: 3,
+            topic: "test".into(),
+        }
+    }
+
+    #[test]
+    fn typed_index_and_book_evidence_roundtrips() {
+        let mapper = InMemoryInstrumentMapper::new();
+        let mut capture = fixture_capture();
+        let token = dhan_decoder::composite_instrument_token(2, 1);
+        mapper.upsert("dhan", token, "future");
+        let mut full = [0u8; 162];
+        full[..5].copy_from_slice(&[8, 162, 0, 2, 1]);
+        full[14..18].copy_from_slice(&1_767_000_000u32.to_le_bytes());
+        full[22..26].copy_from_slice(&u32::MAX.to_le_bytes());
+        for i in 0..5 {
+            let offset = 62 + i * 20;
+            for side in 0..2 {
+                let n = (i + side * 5) as u32;
+                let q = offset + side * 4;
+                let p = q + 12;
+                let o = offset + 8 + side * 2;
+                full[q..q + 4].copy_from_slice(&(100 + n).to_le_bytes());
+                full[p..p + 4].copy_from_slice(&(25000.15 + n as f32).to_le_bytes());
+                full[o..o + 2].copy_from_slice(&(1 + n as u16).to_le_bytes());
+            }
+        }
+        let decoded = packet(&capture, 0, &full, &mapper);
+        assert_eq!(decoded.quality, "OBSERVED");
+        assert_eq!(decoded.fields["last_trade"], 1_767_000_000);
+        assert!(!decoded.fields.contains_key("exchange"));
+        assert_eq!(decoded.fields["VOLUME"], 4_294_967_295u32);
+        assert_eq!(decoded.fields["OI"], 0);
+        for n in 0..10 {
+            let side = if n < 5 { "BIDS" } else { "ASKS" };
+            assert_eq!(decoded.fields[side][n % 5],
+                json!([100 + n, (25000.15 + n as f32).to_bits(), 1 + n]));
+        }
+        full[146] += 1;
+        let changed = packet(&capture, 0, &full, &mapper);
+        assert_ne!(changed.fields["ASKS"][4], decoded.fields["ASKS"][4]);
+        assert_eq!(changed.fields["BIDS"], decoded.fields["BIDS"]);
+        assert_ne!(changed.raw, decoded.raw);
+
+        capture.provider = "KITE".into();
+        mapper.upsert("kite", 9, "index");
+        for width in [28, 32] {
+            for raw in [11_i32, 12, -77, 0, 77, i32::MIN, i32::MAX] {
+                let mut index = vec![0; width];
+                index[3] = 9;
+                index[24..28].copy_from_slice(&raw.to_be_bytes());
+                let p = packet(&capture, 1, &index, &mapper);
+                assert_eq!(p.fields["INDEX_CHANGE"], raw);
+                assert_eq!(p.fields.contains_key("exchange"), width == 32);
+                assert!(!p.fields.contains_key("OI"));
+                assert_eq!(STANDARD.decode(p.raw).unwrap(), index);
+            }
+        }
     }
 }

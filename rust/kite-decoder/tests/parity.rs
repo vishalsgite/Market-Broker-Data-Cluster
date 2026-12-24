@@ -198,13 +198,14 @@ fn unknown_packet_length_is_skipped_not_fabricated() {
 
 #[test]
 fn zero_exchange_and_traded_timestamp_yields_no_timestamp() {
-    // Both lastTradedTimestamp and exchangeTimestamp are 0 -> Java's decoder leaves
-    // exchangeTimestamp as null rather than emitting Instant.ofEpochSecond(0).
-    let decoded = decode(&single_packet(&full_packet(0)), 0, 0);
-    let packet = &decoded[0];
-    // full_packet always sets lastTradedTimestamp=1_766_999_900 (non-zero), so the
-    // fallback to lastTradedTimestamp applies when exchangeTimestamp=0.
-    assert_eq!(packet.exchange_timestamp_epoch_secs, Some(1_766_999_900));
+    let mut bytes = full_packet(0);
+    let decoded = decode(&single_packet(&bytes), 0, 0);
+    assert_eq!(decoded[0].exchange_timestamp_epoch_secs, None);
+    assert_eq!(decoded[0].last_traded_timestamp_epoch_secs, Some(1_766_999_900));
+    bytes[44..48].fill(0);
+    let missing = decode(&single_packet(&bytes), 0, 0);
+    assert_eq!(missing[0].last_traded_timestamp_epoch_secs, None);
+    assert_eq!(missing[0].exchange_timestamp_epoch_secs, None);
 }
 
 #[test]

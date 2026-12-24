@@ -128,7 +128,7 @@ pub fn validate(event: &CanonicalEvent) -> ValidationResult {
         }
     }
 
-    if let Some(exchange_secs) = event.exchange_timestamp_epoch_secs {
+    if let Some(exchange_secs) = event.exchange_timestamp_epoch_secs.or(event.last_traded_timestamp_epoch_secs) {
         if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
             let now_secs = now.as_secs() as i64;
             let future_drift_secs = MAX_FUTURE_DRIFT.as_secs() as i64 + 1; // round up to whole seconds since exchange ts has second granularity
@@ -211,6 +211,9 @@ mod tests {
             high_price_paise: 0,
             low_price_paise: 0,
             close_price_paise: 0,
+            index_change_raw: None,
+            last_traded_timestamp_epoch_secs: None,
+            extension_raw: None,
             exchange_timestamp_epoch_secs: Some(
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)

@@ -1,5 +1,7 @@
 package com.marketdata.persistence.writer;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import com.marketdata.common.models.NormalizedTick;
@@ -42,6 +44,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -126,7 +129,8 @@ class CommittedTickPersistence {
             if (record.value() == null || record.value().length() > MAX_ENVELOPE) {
                 throw new IllegalArgumentException("Invalid normalized tick size");
             }
-            var raw = json.readTree(record.value());
+            var raw = json.reader().with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(record.value());
             if (raw == null || !raw.path("metadata").isObject()) {
                 throw new IllegalArgumentException("Missing normalized tick metadata");
             }
@@ -135,7 +139,8 @@ class CommittedTickPersistence {
             }
             // Binding via a generic JsonNode can round numeric epoch seconds through double.
             // Parse the original record so nanosecond identity survives old numeric and ISO timestamps.
-            MarketEventEnvelope<NormalizedTick> envelope = decoder.readValue(record.value());
+            MarketEventEnvelope<NormalizedTick> envelope = decoder
+                    .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT).readValue(record.value());
             var meta = envelope.metadata();
             var tick = envelope.payload();
             if (meta.eventId() == null || meta.eventType() != EventType.TICK_NORMALIZED
@@ -147,7 +152,10 @@ class CommittedTickPersistence {
                     && !provider.name().equals(tick.wireObservation().delivery().provider())) {
                 throw new IllegalArgumentException("Delivery origin differs from accepted source");
             }
+            checkWireClocks(tick);
             String canonical = meta.canonicalInstrumentId();
+            if (canonical != null && !java.util.UUID.fromString(canonical).toString().equalsIgnoreCase(canonical))
+                throw new IllegalArgumentException("Invalid canonical tick identity");
             String key = canonical == null ? provider.name().toLowerCase(Locale.ROOT) + ":" + tick.instrumentToken() : canonical;
             if (!key.equals(record.key()) && !(canonical == null && Long.toString(tick.instrumentToken()).equals(record.key()))) {
                 throw new IllegalArgumentException("Accepted live tick does not match its partition key");
@@ -158,6 +166,29 @@ class CommittedTickPersistence {
         } catch (IOException malformed) {
             throw new IllegalArgumentException("Unreadable accepted live tick", malformed);
         }
+    }
+
+    private static void checkWireClocks(NormalizedTick tick) {
+        var wire = tick.wireObservation();
+        if (wire == null || !"KITE_V3".equals(wire.protocol()) || wire.fields() == null) return;
+        var fields = wire.fields();
+        var exchange = wireInstant(fields.exchangeSeconds());
+        var trade = wireInstant(fields.lastTradeSeconds());
+        var effective = tick.exchangeTimestamp();
+        boolean valid = switch (tick.timestampSource()) {
+            case EXCHANGE_WIRE -> exchange != null && exchange.equals(effective);
+            case LAST_TRADED_FALLBACK -> trade != null && trade.equals(effective);
+            case CLAMPED_SKEW, INGRESS_FALLBACK -> tick.systemIngressTimestamp().equals(effective);
+            case MISSING -> effective == null;
+        };
+        if (!valid || !java.util.Objects.equals(trade, tick.lastTradedTimestamp()))
+            throw new IllegalArgumentException("Kite clock differs from retained evidence");
+    }
+
+    private static Instant wireInstant(Long seconds) {
+        if (seconds == null || seconds == 0) return null;
+        if (seconds < 0 || seconds > 0xffff_ffffL) throw new IllegalArgumentException("Invalid Kite wire epoch");
+        return Instant.ofEpochSecond(seconds);
     }
 
     private static void requireTopic(Admin admin, String topic, Uuid expected) {

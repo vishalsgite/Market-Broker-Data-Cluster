@@ -50,15 +50,17 @@ fn legacy_clock_and_continuity() {
         validate(&e)
     );
     assert!(validate(&e).is_err());
-    e.exchange_timestamp_epoch_secs = None;
+    assert_eq!(e.exchange_timestamp_epoch_secs, None);
+    assert_eq!(e.last_traded_timestamp_epoch_secs, Some(1));
+    e.last_traded_timestamp_epoch_secs = None;
     let mut dedup = data_plane::dedup::Deduplicator::new(8);
     assert!(!dedup.is_duplicate(1, &e));
     e.open_price_paise = 10000;
-    assert!(dedup.is_duplicate(1, &e));
+    assert!(!dedup.is_duplicate(1, &e));
     e.high_price_paise = 10300;
     e.low_price_paise = 9500;
     println!(
-        "BASE open_mutation=duplicate missing_close={:?}",
+        "CONTROL open_mutation=distinct missing_close={:?}",
         validate(&e)
     );
     assert!(validate(&e).is_err());
@@ -92,7 +94,7 @@ fn legacy_kite() {
     v[31] = 11;
     let first = decode_for_provider("kite", &v, 0, 1);
     v[31] = 12;
-    assert_eq!(first, decode_for_provider("kite", &v, 0, 1));
+    assert_ne!(first, decode_for_provider("kite", &v, 0, 1));
     v[1] = 2;
     let partial = decode_for_provider("kite", &v, 0, 1).len();
     let mut b = vec![0; 188];
@@ -101,8 +103,9 @@ fn legacy_kite() {
     b[7] = 1;
     b[51] = 3;
     let clock = decode_for_provider("kite", &b, 0, 1)[0].exchange_timestamp_epoch_secs;
-    println!("BASE index_change_equal=true truncated_count={partial} ltt_as_exchange={clock:?}");
-    assert_eq!(clock, Some(3));
+    println!("CONTROL index_change_equal=false truncated_count={partial} ltt_as_exchange={clock:?}");
+    assert_eq!(clock, None);
+    assert_eq!(decode_for_provider("kite", &b, 0, 1)[0].last_traded_timestamp_epoch_secs, Some(3));
 }
 #[test]
 fn legacy_spool_corruption() {
@@ -128,4 +131,60 @@ fn legacy_spool_corruption() {
     assert!(file.exists());
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn index_evidence_must_be_distinct() {
+    for width in [28, 32] {
+        let mut packet = vec![0; width + 4];
+        packet[1] = 1;
+        packet[3] = width as u8;
+        packet[7] = 9;
+        packet[11] = 100;
+        let mut seen = vec![];
+        for raw in [11_i32, 12, -77, 0, 77, i32::MIN, i32::MAX] {
+            packet[28..32].copy_from_slice(&raw.to_be_bytes());
+            let projected = decode_for_provider("kite", &packet, 0, 1);
+            assert_eq!(projected.len(), 1);
+            assert!(!seen.contains(&projected), "lost {raw} for {width}");
+            let mapper = InMemoryInstrumentMapper::new();
+            let event = data_plane::canonical::normalize(&projected[0], "kite", &mapper);
+            assert_eq!(serde_json::to_value(&event).unwrap()["index_change_raw"], raw);
+            seen.push(projected);
+        }
+    }
+}
+
+#[test]
+fn missing_exchange_clock_stays_missing() {
+    let mut packet = vec![0; 188];
+    packet[1] = 1;
+    packet[3] = 184;
+    packet[7] = 1;
+    packet[51] = 3;
+    let quote = &decode_for_provider("kite", &packet, 0, 1)[0];
+    assert_eq!(quote.exchange_timestamp_epoch_secs, None);
+    assert_eq!(quote.last_traded_timestamp_epoch_secs, Some(3));
+    packet[67] = 7;
+    let dual = &decode_for_provider("kite", &packet, 0, 1)[0];
+    assert_eq!(dual.exchange_timestamp_epoch_secs, Some(7));
+    assert_eq!(dual.last_traded_timestamp_epoch_secs, Some(3));
+}
+
+#[test]
+fn last_trade_and_reference_fields_are_independent() {
+    let mut quote = message(4, 50);
+    word(&mut quote, 8, 100f32.to_bits());
+    word(&mut quote, 14, 1_767_000_000);
+    let p = project(&quote);
+    let mapper = InMemoryInstrumentMapper::new();
+    let mut e = data_plane::canonical::normalize(&p, "dhan", &mapper);
+    assert_eq!(e.exchange_timestamp_epoch_secs, None);
+    let mut dedup = data_plane::dedup::Deduplicator::new(8);
+    assert!(!dedup.is_duplicate(1, &e));
+    assert!(dedup.is_duplicate(1, &e));
+    e.open_price_paise += 1;
+    assert!(!dedup.is_duplicate(1, &e));
+    e.receive_timestamp_epoch_micros += 1;
+    assert!(!dedup.is_duplicate(1, &e));
 }

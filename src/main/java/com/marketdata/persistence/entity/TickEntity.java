@@ -69,6 +69,7 @@ public record TickEntity(
     private static final long serialVersionUID = 3L;
 
     public TickEntity {
+        if (provenance != null) provenance = provenance.withTradeClock(lastTradedTimestamp);
         Objects.requireNonNull(time, "time cannot be null");
         Objects.requireNonNull(lastPrice, "lastPrice cannot be null");
         if (systemIngressTimestamp == null) {

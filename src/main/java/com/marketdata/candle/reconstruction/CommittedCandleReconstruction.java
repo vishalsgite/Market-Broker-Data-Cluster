@@ -111,8 +111,9 @@ public class CommittedCandleReconstruction {
             if (observations.isEmpty()) return false;
             String authority = observations.getFirst().authority();
             if (observations.stream().anyMatch(row -> !java.util.Objects.equals(authority, row.authority()))) return false;
-            CandleBar candidate = computeMinute(key.token(), start, observations,
-                    store.priorVolume(key, sessionStart, start, authority), now);
+            var previous = store.priorVolume(key, sessionStart, start, authority);
+            if (!validCounters(observations, previous)) return false;
+            CandleBar candidate = computeMinute(key.token(), start, observations, previous, now);
             var change = prepare(key, candidate);
             if (change == null) return false;
             changes.add(change);
@@ -203,8 +204,23 @@ public class CommittedCandleReconstruction {
         }
     }
 
+    // The caller fences provider, binding, source and trading day before supplying a seed.
+    // A decrease *inside* that scope requires reconciliation, never an implicit reset.
+    static boolean validCounters(List<CommittedCandleStore.Observation> observations, Long previous) {
+        if (previous != null && previous < 0) return false;
+        for (var tick : observations) {
+            if (tick.oi() != null && tick.oi() < 0) return false;
+            if (tick.volume() == null) continue;
+            if (tick.volume() < 0 || previous != null && tick.volume() < previous) return false;
+            previous = tick.volume();
+        }
+        return true;
+    }
+
     static CandleBar computeMinute(long token, Instant start, List<CommittedCandleStore.Observation> observations,
                                    Long previousVolume, Instant now) {
+        if (!validCounters(observations, previousVolume))
+            throw new IllegalArgumentException("Invalid quantity or unresolved cumulative volume regression");
         BigDecimal open = observations.getFirst().price();
         BigDecimal high = open;
         BigDecimal low = open;
@@ -213,13 +229,13 @@ public class CommittedCandleReconstruction {
         for (var tick : observations) {
             high = high.max(tick.price());
             low = low.min(tick.price());
-            if (tick.volume() != null && tick.volume() >= 0) {
-                if (previousVolume != null && previousVolume >= 0 && tick.volume() >= previousVolume) {
+            if (tick.volume() != null) {
+                if (previousVolume != null) {
                     volume = Math.addExact(volume, tick.volume() - previousVolume);
                 }
                 previousVolume = tick.volume();
             }
-            if (tick.oi() != null && tick.oi() >= 0) oi = tick.oi();
+            if (tick.oi() != null) oi = tick.oi();
         }
         return new CandleBar(token, start, start.plusSeconds(60), TimeFrame.ONE_MINUTE,
                 open, high, low, observations.getLast().price(), volume, oi, observations.size(), true, false, now);

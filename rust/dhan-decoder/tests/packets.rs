@@ -88,7 +88,8 @@ fn ticker_packet() {
     assert_eq!(p.tick_type, RawTickType::Ltp);
     assert_eq!(p.instrument_token, composite_instrument_token(1, 1333));
     assert_eq!(p.last_price_paise, 152_035);
-    assert_eq!(p.exchange_timestamp_epoch_secs, Some(1_767_000_000));
+    assert_eq!(p.exchange_timestamp_epoch_secs, None);
+    assert_eq!(p.last_traded_timestamp_epoch_secs, Some(1_767_000_000));
     assert!(p.depth.is_none());
 }
 
@@ -101,7 +102,8 @@ fn quote_packet() {
     assert_eq!(p.instrument_token, composite_instrument_token(2, 35001));
     assert_eq!(p.last_price_paise, 24_565);
     assert_eq!(p.last_traded_quantity, 75);
-    assert_eq!(p.exchange_timestamp_epoch_secs, Some(1_767_000_100));
+    assert_eq!(p.exchange_timestamp_epoch_secs, None);
+    assert_eq!(p.last_traded_timestamp_epoch_secs, Some(1_767_000_100));
     assert_eq!(p.average_traded_price_paise, 24_410);
     assert_eq!(p.volume_traded, 1_234_500);
     assert_eq!(p.total_sell_quantity, 40_000);
@@ -123,7 +125,8 @@ fn full_packet_with_depth() {
     assert_eq!(p.instrument_token, composite_instrument_token(2, 52175));
     assert_eq!(p.last_price_paise, 2_451_035);
     assert_eq!(p.last_traded_quantity, 25);
-    assert_eq!(p.exchange_timestamp_epoch_secs, Some(1_767_000_200));
+    assert_eq!(p.exchange_timestamp_epoch_secs, None);
+    assert_eq!(p.last_traded_timestamp_epoch_secs, Some(1_767_000_200));
     assert_eq!(p.average_traded_price_paise, 2_448_020);
     assert_eq!(p.volume_traded, 9_876_543);
     assert_eq!(p.total_sell_quantity, 111_000);

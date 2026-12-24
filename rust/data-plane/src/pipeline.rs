@@ -118,6 +118,9 @@ mod tests {
             // enforces timestamp freshness (future-drift / staleness), and a packet
             // timestamped in the past relative to the real test-execution time would
             // otherwise be spuriously rejected as stale.
+            index_change_raw: None,
+            last_traded_timestamp_epoch_secs: None,
+            extension_raw: None,
             exchange_timestamp_epoch_secs: Some(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

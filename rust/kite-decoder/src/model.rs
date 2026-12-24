@@ -64,6 +64,12 @@ pub struct RawQuotePacket {
     pub open_interest: i64,
     pub open_interest_day_high: i64,
     pub open_interest_day_low: i64,
+    /// Signed index word, without a guessed price or percent conversion.
+    pub index_change_raw: Option<i32>,
+    /// Provider last trade time, independent of exchange time.
+    pub last_traded_timestamp_epoch_secs: Option<i64>,
+    /// Signed extension only for a 188-byte Kite packet.
+    pub extension_raw: Option<i32>,
     /// Epoch seconds, mirroring `Instant.ofEpochSecond(...)` in the Java decoder.
     pub exchange_timestamp_epoch_secs: Option<i64>,
     pub depth: Option<RawMarketDepth>,

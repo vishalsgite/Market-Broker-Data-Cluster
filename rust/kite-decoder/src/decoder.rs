@@ -99,6 +99,9 @@ fn parse_ltp(rest: &[u8], token: i64, ingress_nanos: i64, receive_timestamp_epoc
         open_interest: 0,
         open_interest_day_high: 0,
         open_interest_day_low: 0,
+        index_change_raw: None,
+        last_traded_timestamp_epoch_secs: None,
+        extension_raw: None,
         exchange_timestamp_epoch_secs: None,
         depth: None,
         ingress_nanos,
@@ -112,8 +115,6 @@ fn parse_index_quote(rest: &[u8], token: i64, length: usize, ingress_nanos: i64,
     let low_paise = read_u32(rest, 8) as i64;
     let open_paise = read_u32(rest, 12) as i64;
     let close_paise = read_u32(rest, 16) as i64;
-    // Bytes 24..27 (relative to `rest`, i.e. absolute 24..28) carry price-change and
-    // are intentionally not surfaced, matching the Java decoder.
 
     let exchange_timestamp_epoch_secs = if length >= INDEX_FULL_BYTES {
         let exchange_secs = read_u32(rest, 24) as i64;
@@ -142,6 +143,9 @@ fn parse_index_quote(rest: &[u8], token: i64, length: usize, ingress_nanos: i64,
         open_interest: 0,
         open_interest_day_high: 0,
         open_interest_day_low: 0,
+        index_change_raw: Some(read_i32(rest, 20)),
+        last_traded_timestamp_epoch_secs: None,
+        extension_raw: None,
         exchange_timestamp_epoch_secs,
         depth: None,
         ingress_nanos,
@@ -177,6 +181,9 @@ fn parse_quote(rest: &[u8], token: i64, ingress_nanos: i64, receive_timestamp_ep
         open_interest: 0,
         open_interest_day_high: 0,
         open_interest_day_low: 0,
+        index_change_raw: None,
+        last_traded_timestamp_epoch_secs: None,
+        extension_raw: None,
         exchange_timestamp_epoch_secs: None,
         depth: None,
         ingress_nanos,
@@ -226,14 +233,10 @@ fn parse_full(rest: &[u8], token: i64, packet_length: usize, ingress_nanos: i64,
     let oi_low = read_u32(rest, 52) as i64;
 
     let exchange_secs = read_u32(rest, 56) as i64;
-    let effective_secs = if exchange_secs > 0 { exchange_secs } else { last_traded_secs };
-    let exchange_timestamp_epoch_secs = if effective_secs > 0 { Some(effective_secs) } else { None };
+    let exchange_timestamp_epoch_secs = (exchange_secs > 0).then_some(exchange_secs);
 
     let depth = Some(parse_market_depth(&rest[60..180]));
 
-    // Bytes 184..187 (the 188-byte variant's trailing extension) are intentionally
-    // not surfaced, matching the Java decoder.
-    let _ = packet_length;
 
     // Java always normalizes both the 184-byte and 188-byte FULL variants to
     // RawTickType::FullOi "so downstream normalizer preserves OI" -- replicated
@@ -254,6 +257,9 @@ fn parse_full(rest: &[u8], token: i64, packet_length: usize, ingress_nanos: i64,
         open_interest: oi,
         open_interest_day_high: oi_high,
         open_interest_day_low: oi_low,
+        index_change_raw: None,
+        last_traded_timestamp_epoch_secs: (last_traded_secs > 0).then_some(last_traded_secs),
+        extension_raw: (packet_length == 188).then(|| read_i32(rest, 180)),
         exchange_timestamp_epoch_secs,
         depth,
         ingress_nanos,

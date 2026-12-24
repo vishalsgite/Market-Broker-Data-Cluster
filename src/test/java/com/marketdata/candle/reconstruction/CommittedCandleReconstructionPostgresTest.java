@@ -298,4 +298,24 @@ class CommittedCandleReconstructionPostgresTest {
                     delayed,row.get("correction_sequence"),KNOWN_AT);
         }
     }
+
+    @Test
+    void cumulativeVolumeCannotSilentlyRebaseWithinOneAuthority() {
+        var start = Instant.parse("2026-12-15T04:30:00Z");
+        var points = new java.util.ArrayList<CommittedCandleStore.Observation>();
+        long[] counter = {10000, 10100, 10100, 10350, 10500};
+        Long[] oi = {1000L, 1200L, 0L, null, 1500L};
+        long[] cumulative = {0, 100, 100, 350, 500};
+        long[] latest = {1000, 1200, 0, 0, 1500};
+        for (int i = 0; i < counter.length; i++) {
+            points.add(new CommittedCandleStore.Observation(java.math.BigDecimal.TEN, counter[i], oi[i]));
+            var bar = CommittedCandleReconstruction.computeMinute(257, start, points, null, start.plusSeconds(61));
+            assertThat(bar.volume()).isEqualTo(cumulative[i]);
+            assertThat(bar.openInterest()).isEqualTo(latest[i]);
+        }
+        points.add(new CommittedCandleStore.Observation(java.math.BigDecimal.TEN, 1L, 10L));
+        points.add(new CommittedCandleStore.Observation(java.math.BigDecimal.TEN, 51L, 0L));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                CommittedCandleReconstruction.computeMinute(257, start, points, null, start.plusSeconds(61)));
+    }
 }

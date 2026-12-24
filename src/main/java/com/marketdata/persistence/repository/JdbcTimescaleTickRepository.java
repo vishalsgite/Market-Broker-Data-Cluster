@@ -8,8 +8,6 @@ import com.marketdata.candle.reconstruction.CommittedCandleStore;
 import org.springframework.beans.factory.ObjectProvider;
 import com.marketdata.persistence.entity.TickEntity;
 import com.marketdata.persistence.entity.TickProvenance;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -33,8 +31,6 @@ import java.util.function.Consumer;
 
 @Repository
 public class JdbcTimescaleTickRepository implements TimescaleTickRepository {
-
-    private static final Logger log = LoggerFactory.getLogger(JdbcTimescaleTickRepository.class);
 
     private final JdbcTemplate jdbcTemplate;
     private final NamedParameterJdbcTemplate namedJdbcTemplate;
@@ -101,6 +97,7 @@ public class JdbcTimescaleTickRepository implements TimescaleTickRepository {
         if (provenance != null) {
             systemIngressTime = provenance.receipt();
             exchangeTime = provenance.effectiveExchange();
+            if (provenance.exactLastTrade() != null) lastTradedTime = provenance.exactLastTrade();
             time = exchangeTime == null ? systemIngressTime : exchangeTime;
         }
 
@@ -148,15 +145,11 @@ public class JdbcTimescaleTickRepository implements TimescaleTickRepository {
     }
 
     private UUID parseCanonicalId(String canonicalInstrumentId) {
-        if (canonicalInstrumentId == null || canonicalInstrumentId.isBlank()) {
-            return null;
-        }
-        try {
-            return UUID.fromString(canonicalInstrumentId);
-        } catch (IllegalArgumentException e) {
-            log.warn("Ignoring malformed canonical_instrument_id '{}' on tick persist (not a UUID)", canonicalInstrumentId);
-            return null;
-        }
+        if (canonicalInstrumentId == null) return null;
+        UUID parsed = UUID.fromString(canonicalInstrumentId);
+        if (!parsed.toString().equalsIgnoreCase(canonicalInstrumentId))
+            throw new IllegalArgumentException("Invalid canonical tick identity");
+        return parsed;
     }
 
     private boolean hasRegistry() {

@@ -254,7 +254,10 @@ pub fn decode_messages(payload: &[u8], ingress_nanos: i64, receive_timestamp_epo
                 open_interest: 0,
                 open_interest_day_high: 0,
                 open_interest_day_low: 0,
-                exchange_timestamp_epoch_secs: epoch_secs(read_u32(msg, 12)),
+                index_change_raw: None,
+                last_traded_timestamp_epoch_secs: epoch_secs(read_u32(msg, 12)),
+                extension_raw: None,
+                exchange_timestamp_epoch_secs: None,
                 depth: None,
                 ingress_nanos,
                 receive_timestamp_epoch_micros,
@@ -275,7 +278,10 @@ pub fn decode_messages(payload: &[u8], ingress_nanos: i64, receive_timestamp_epo
                 open_interest: 0,
                 open_interest_day_high: 0,
                 open_interest_day_low: 0,
-                exchange_timestamp_epoch_secs: epoch_secs(read_u32(msg, 14)),
+                index_change_raw: None,
+                last_traded_timestamp_epoch_secs: epoch_secs(read_u32(msg, 14)),
+                extension_raw: None,
+                exchange_timestamp_epoch_secs: None,
                 depth: None,
                 ingress_nanos,
                 receive_timestamp_epoch_micros,
@@ -298,7 +304,10 @@ pub fn decode_messages(payload: &[u8], ingress_nanos: i64, receive_timestamp_epo
                 close_price_paise: price_to_paise(read_f32(msg, 50)),
                 high_price_paise: price_to_paise(read_f32(msg, 54)),
                 low_price_paise: price_to_paise(read_f32(msg, 58)),
-                exchange_timestamp_epoch_secs: epoch_secs(read_u32(msg, 14)),
+                index_change_raw: None,
+                last_traded_timestamp_epoch_secs: epoch_secs(read_u32(msg, 14)),
+                extension_raw: None,
+                exchange_timestamp_epoch_secs: None,
                 depth: Some(parse_depth(&msg[FULL_DEPTH_OFFSET..FULL_PACKET_BYTES])),
                 ingress_nanos,
                 receive_timestamp_epoch_micros,
@@ -454,7 +463,8 @@ mod tests {
         assert_eq!(out[0].tick_type, RawTickType::Ltp);
         assert_eq!(out[0].instrument_token, composite_instrument_token(1, 1333));
         assert_eq!(out[0].last_price_paise, 152035);
-        assert_eq!(out[0].exchange_timestamp_epoch_secs, Some(1_767_000_000));
+        assert_eq!(out[0].exchange_timestamp_epoch_secs, None);
+        assert_eq!(out[0].last_traded_timestamp_epoch_secs, Some(1_767_000_000));
         assert_eq!(out[0].ingress_nanos, 7);
         assert_eq!(out[0].receive_timestamp_epoch_micros, 9);
     }

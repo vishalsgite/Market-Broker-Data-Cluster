@@ -366,4 +366,88 @@ public class CommittedTickPersistenceTest {
         assertThat(engine.replayHistoricalWindow(request).candlesReplayed()).isEqualTo(1);
         Mockito.verify(publishing,Mockito.times(2)).publishPinnedCandle(evidence,"1234567890",id.toString());
     }
+
+    @Test
+    void quantitiesAndWireClocksMustNotBeCoerced() throws Exception {
+        var json = new com.marketdata.config.application.JacksonConfig().objectMapper();
+        var sample = wire(json, KiteObservationTest.tick(KiteObservationTest.frame(184)), true).value();
+        var reader = json.readerFor(json.getTypeFactory().constructParametricType(
+                MarketEventEnvelope.class, NormalizedTick.class));
+        java.util.function.Consumer<String> decode = value -> CommittedTickPersistence.decode(
+                new org.apache.kafka.clients.consumer.ConsumerRecord<>(TOPIC, 0, 1, KEY, value),
+                reader, json, new DefaultPersistenceEntityMapper(), ProviderName.KITE);
+        decode.accept(sample);
+        var mutations = List.of(
+                sample.replace("\"totalVolume\":4500", "\"totalVolume\":4500.9"),
+                sample.replace("\"exchangeSeconds\":1749999999", "\"exchangeSeconds\":1749999998"),
+                sample.replace("\"lastTradeSeconds\":1749999988", "\"lastTradeSeconds\":1749999987"),
+                sample.replace("\"totalVolume\":4500", "\"totalVolume\":0,\"totalVolume\":4500"));
+        org.junit.jupiter.api.Assertions.assertAll(mutations.stream().map(value -> () -> {
+            assertThat(value).isNotEqualTo(sample);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> decode.accept(value));
+        }));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void lastTradePrecisionAndDeliveryConflicts(boolean rewrite) throws Exception {
+        try (var pg = EmbeddedPostgres.builder().start()) {
+            var source = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                    "jdbc:postgresql://127.0.0.1:" + pg.getPort() + "/postgres?reWriteBatchedInserts=" + rewrite,
+                    "postgres", "");
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(source);
+            installTicks(jdbc);
+            var repository = new JdbcTimescaleTickRepository(jdbc,
+                    new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc));
+            var exchange = Instant.parse("2026-12-15T04:30:00Z");
+            var trade = exchange.minusSeconds(2).plusNanos(123456789);
+            var receipt = exchange.plusMillis(250).plusNanos(789);
+            var mapper = new DefaultPersistenceEntityMapper();
+            var original = mapper.toTickEntity(captured(1, exchange, trade, receipt, 12001, 1000, 29))
+                    .withCanonicalInstrumentId(KEY);
+            var independent = mapper.toTickEntity(captured(2, exchange, trade, receipt, 12001, 1000, 29))
+                    .withCanonicalInstrumentId(KEY);
+            assertThat(repository.batchInsertTicks(List.of(original, original, independent))).isEqualTo(2);
+            assertThat(repository.batchInsertTicks(List.of(original))).isZero();
+            var rows = repository.findTicksByTokenAndTimeRange(257, exchange, exchange.plusSeconds(1), 10);
+            assertThat(rows).hasSize(2);
+            var changes = List.of(
+                    captured(1, exchange, trade, receipt, 12001, 1001, 29),
+                    captured(1, exchange, trade, receipt, 12002, 1000, 29),
+                    captured(1, exchange, trade, receipt.plusNanos(1), 12001, 1000, 29),
+                    captured(1, exchange, trade, receipt, 12001, 1000, 30),
+                    captured(1, exchange, trade.plusNanos(1), receipt, 12001, 1000, 29));
+            System.out.printf("FIELDS rewrite=%s rows=%d receipt=%s trade=%s%n", rewrite, rows.size(),
+                    rows.getFirst().systemIngressTimestamp(), rows.getFirst().lastTradedTimestamp());
+            org.junit.jupiter.api.Assertions.assertAll(
+                    () -> assertThat(rows).allSatisfy(row -> {
+                        assertThat(row.systemIngressTimestamp()).isEqualTo(receipt);
+                        assertThat(row.lastTradedTimestamp()).isEqualTo(trade);
+                        assertThat(row.exchangeTimestamp()).isEqualTo(exchange);
+                        assertThat(row.canonicalInstrumentId()).isEqualTo(KEY);
+                        assertThat(row.marketDepth().bids()).containsExactly(original.marketDepth().bids());
+                        assertThat(row.marketDepth().asks()).containsExactly(original.marketDepth().asks());
+                    }),
+                    () -> org.junit.jupiter.api.Assertions.assertAll(changes.stream().map(change -> () ->
+                            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                                    () -> repository.batchInsertTicks(List.of(
+                                            mapper.toTickEntity(change).withCanonicalInstrumentId(KEY)))))),
+                    () -> org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                            () -> repository.batchInsertTicks(List.of(mapper.toTickEntity(
+                                    captured(3, exchange, trade, receipt, 12001, 1000, 29))
+                                    .withCanonicalInstrumentId("invalid")))));
+            assertThat(jdbc.queryForObject("select count(*) from market_tick_deliveries", Long.class)).isEqualTo(2);
+        }
+    }
+
+    // Generic normalized capture with sub-microsecond clocks. Kite wire epochs themselves are seconds.
+    private static NormalizedTick captured(int position, Instant exchange, Instant trade, Instant receipt,
+                                            int price, long oi, int lastQuantity) {
+        var sample = KiteObservationTest.tick(KiteObservationTest.word(184, 64 + 9 * 12, lastQuantity));
+        var id = new com.marketdata.observation.Delivery("KITE", new UUID(1, 1), 1, position, 0);
+        var wire = new com.marketdata.common.models.WireObservation("FIXTURE", new UUID(1, 2), position, null, id);
+        return new NormalizedTick(257, receipt, BigDecimal.valueOf(price, 2), 33, 4500L,
+                sample.averagePrice(), oi, 1800L, 900L, exchange, TimestampSource.EXCHANGE_WIRE,
+                sample.marketDepth(), 300, 301, trade, wire);
+    }
 }

@@ -525,6 +525,16 @@ class AdmissionContinuityTest {
                         assertEquals(line,stop.location().lineNumber());
                         child.destroyForcibly();
                         assertTrue(child.waitFor(15,SECONDS));
+                        // A signalled process handle need not mean its file lock has been
+                        // released yet. Require release of this child's existing lease
+                        // before the single recovery attempt. Never replace the lock file.
+                        assertTimeoutPreemptively(java.time.Duration.ofSeconds(15), () -> {
+                            try (var file = java.nio.channels.FileChannel.open(data.resolve("native.lock"),
+                                    java.nio.file.StandardOpenOption.WRITE);
+                                 var released = file.lock()) {
+                                assertTrue(released.isValid(), sourcePoint);
+                            }
+                        });
                         return;
                     } else if (e instanceof com.sun.jdi.event.VMDeathEvent) fail(sourcePoint);
                 }

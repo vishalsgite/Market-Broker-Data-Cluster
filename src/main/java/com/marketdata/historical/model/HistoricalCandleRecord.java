@@ -55,6 +55,13 @@ public record HistoricalCandleRecord(
         if (volume < 0 || (openInterest != null && openInterest < 0)) {
             throw new IllegalArgumentException("volume and open interest cannot be negative");
         }
+        // V2 market_candles prices are NUMERIC(18,6). Reject before a writer or
+        // archive could disagree with PostgreSQL's implicit rounding.
+        for (var price : java.util.List.of(open, high, low, close)) {
+            var exact = price.stripTrailingZeros();
+            if (exact.scale() > 6 || (long) exact.precision() - exact.scale() > 12)
+                throw new IllegalArgumentException("Historical price exceeds NUMERIC(18,6)");
+        }
         if (open.signum() < 0 || high.signum() < 0 || low.signum() < 0 || close.signum() < 0
                 || high.compareTo(open) < 0 || high.compareTo(close) < 0 || high.compareTo(low) < 0
                 || low.compareTo(open) > 0 || low.compareTo(close) > 0) {

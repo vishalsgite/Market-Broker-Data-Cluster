@@ -91,7 +91,7 @@ public class KiteObservationTest {
     @ValueSource(ints = {28, 32})
     void signedChangeIsIndependentOfComputedReturn(int n) {
         var cache = new DefaultPersistenceEntityMapper();
-        for (int value : new int[]{11, 12, 2, -77, 0, Integer.MIN_VALUE, Integer.MAX_VALUE}) {
+        for (int value : new int[]{11, 12, 2, -77, 0, 77, Integer.MIN_VALUE, Integer.MAX_VALUE}) {
             var event = event(word(n, 24, value), RECEIPT);
             assertEquals(value, event.tick().wireObservation().fields().indexChangeRaw());
             assertEquals(new BigDecimal("20.01"), cache.toQuoteSnapshot(event).changePercent());
