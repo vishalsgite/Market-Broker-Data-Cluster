@@ -74,7 +74,7 @@ final class QuoteRecovery {
                 || shape==Capability.DERIVATIVE && fields==4 && q.evidence().exchangeTime()!=null && q.openInterest()==null;
     }
 
-    record Bound(BigDecimal receipt, BigDecimal floor, Delivery delivery) {
+    record Bound(BigDecimal receipt, BigDecimal floor, Delivery delivery, long version) {
         boolean allows(QuoteSnapshot q) {
             var next=q.evidence().delivery();
             if (receipt.compareTo(nanos(q.lastUpdated()))>0) return false;
@@ -89,17 +89,17 @@ final class QuoteRecovery {
 
     static Bound pending(JdbcTemplate db,UUID id) {
         return db.query("""
-                SELECT receipt_ns,exchange_floor_ns,source_generation,frame,packet,component
+                SELECT receipt_ns,exchange_floor_ns,source_generation,frame,packet,component,incidents
                 FROM kite_quote_recovery WHERE canonical_instrument_id=? AND repaired_at IS NULL FOR UPDATE
                 """,r-> r.next()?new Bound(r.getBigDecimal(1),r.getBigDecimal(2),
-                        new Delivery("KITE",r.getObject(3,UUID.class),r.getLong(4),r.getInt(5),r.getInt(6))):null,id);
+                        new Delivery("KITE",r.getObject(3,UUID.class),r.getLong(4),r.getInt(5),r.getInt(6)),r.getLong(7)):null,id);
     }
 
-    static void repaired(JdbcTemplate db,UUID id,long revision) {
+    static void repaired(JdbcTemplate db,UUID id,long revision,Bound expected) {
         if (db.update("""
                 UPDATE kite_quote_recovery SET repaired_at=clock_timestamp(), repaired_revision=?
-                WHERE canonical_instrument_id=? AND repaired_at IS NULL
-                """,revision,id)!=1) throw new IllegalStateException("Changed quote recovery obligation");
+                WHERE canonical_instrument_id=? AND repaired_at IS NULL AND incidents=?
+                """,revision,id,expected.version())!=1) throw new IllegalStateException("Changed quote recovery obligation");
     }
 
     static boolean record(JdbcTemplate db, KiteMappingAuthority mapping, QuoteSnapshot q,long owner,Outcome reason) {
@@ -109,7 +109,9 @@ final class QuoteRecovery {
         if (binding==null) return false;
         db.execute("SET LOCAL synchronous_commit=on");
         var d=e.delivery();
-        db.update("""
+        // withQuotePin owns this transaction. A rejected conflict still locks the row
+        // through the independent bound update below. Never claim a no-op was recorded.
+        if (db.update("""
                 INSERT INTO kite_quote_recovery AS old(canonical_instrument_id,failed_token,failed_activation,
                     gateway_generation,source_generation,frame,packet,component,receipt_ns,exchange_floor_ns,reason)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)
@@ -121,10 +123,26 @@ final class QuoteRecovery {
                     receipt_ns=greatest(old.receipt_ns,excluded.receipt_ns),
                     exchange_floor_ns=greatest(old.exchange_floor_ns,excluded.exchange_floor_ns),
                     repaired_at=NULL,repaired_revision=NULL
-                WHERE old.receipt_ns<=excluded.receipt_ns
+                WHERE old.gateway_generation<=excluded.gateway_generation AND
+                    ((old.source_generation=excluded.source_generation AND
+                      (old.frame,old.packet,old.component)<(excluded.frame,excluded.packet,excluded.component))
+                     OR (old.source_generation<>excluded.source_generation AND old.receipt_ns<excluded.receipt_ns))
                 """,binding.canonical(),q.instrumentToken(),binding.activation(),owner,d.generation(),d.frame(),
-                d.packet(),d.component(),nanos(q.lastUpdated()),nanos(e.exchangeFloor()),reason.name());
-        return true;
+                d.packet(),d.component(),nanos(q.lastUpdated()),nanos(e.exchangeFloor()),reason.name())==1) return true;
+
+        // Older positions can carry stronger clocks. Join these without replacing the
+        // identity that must be passed. Incidents counts changes, never missing ticks.
+        var receipt=nanos(q.lastUpdated());
+        var floor=nanos(e.exchangeFloor());
+        return db.update("""
+                UPDATE kite_quote_recovery SET
+                    receipt_ns=greatest(receipt_ns,?),
+                    exchange_floor_ns=greatest(exchange_floor_ns,?),
+                    last_seen=clock_timestamp(), incidents=incidents+1,
+                    repaired_at=NULL,repaired_revision=NULL
+                WHERE canonical_instrument_id=? AND gateway_generation<=?
+                    AND (receipt_ns<? OR coalesce(exchange_floor_ns,-1)<?)
+                """,receipt,floor,binding.canonical(),owner,receipt,floor)==1;
     }
 
     static boolean exact(QuoteSnapshot q,QuoteSnapshot old) {

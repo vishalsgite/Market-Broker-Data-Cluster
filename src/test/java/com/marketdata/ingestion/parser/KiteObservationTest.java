@@ -301,4 +301,66 @@ public class KiteObservationTest {
             assertEquals(json.valueToTree(changed), json.valueToTree(restored));
         }
     }
+
+    @org.junit.jupiter.api.Test
+    void mixedPacketLedgerWithUnsupportedNeighbourAndReplay() throws Exception {
+        var master=new java.util.UUID(12,34);
+        var generation=new java.util.UUID(56,78);
+        int[] widths={32,28,44,184,184,184,188,8};
+        int[] tokens={265,521,257,258,514,770,1026,514};
+        var types=List.of(InstrumentType.INDEX,InstrumentType.INDEX,InstrumentType.EQ,InstrumentType.FUT,
+                InstrumentType.CE,InstrumentType.PE,InstrumentType.CE,InstrumentType.CE);
+        var lines=new java.util.ArrayList<String>();
+        lines.add("provider,generation,frame,packet,component,master,token,width,scale,price,ltq,avg,volume,buy,sell,oi,oiHigh,oiLow,open,high,low,close,change,extension,exchange,lastTrade,receiptNs,clock,depth");
+        var json=new JacksonConfig().objectMapper();
+        var random=new java.util.Random(20261224);
+        for (int i=1;i<=1250;i++) {
+            var b=ByteBuffer.allocate(1600).putShort((short)9);
+            for (int j=0;j<8;j++) {
+                if (j==4) b.putShort((short)12).put(new byte[12]);
+                int length=widths[j];
+                var bytes=ByteBuffer.wrap(frame(length));
+                bytes.putInt(4,tokens[j]).putInt(8,12000+random.nextInt(12));
+                if (length>=44) bytes.putInt(20,i%11==0?0:i+100);
+                if (length>=184) bytes.putInt(52,i%7==0?0:1400+j);
+                b.put(bytes.array(),2,length+2);
+            }
+            var in=new RawPacketEnvelope(b.array(),0,b.position(),i,RECEIPT.plusNanos(i),"offline",
+                    new com.marketdata.observation.Delivery.Capture(generation,i));
+            var quotes=DECODER.decode(in);
+            assertEquals(8,quotes.size());
+            assertTrue(DECODER.decode(new RawPacketEnvelope(b.array(),0,b.position()-1,i,RECEIPT,"offline")).isEmpty());
+            var again=DECODER.decode(in);
+            for (int j=0;j<8;j++) {
+                var instrument=new Instrument(tokens[j],master,1,"SYN"+tokens[j],"SYN",BigDecimal.ZERO,
+                        new BigDecimal("0.05"),1,types.get(j),j<2?"INDICES":j==2?"NSE":j==3?"NFO-FUT":"NFO-OPT",
+                        j<3?"NSE":"NFO",true);
+                var t=MAPPER.mapToNormalizedEvent(quotes.get(j),instrument,in.ingressTimestamp()).tick();
+                // Depth levels are arrays. Record.equals compares their object identities.
+                var replayed=MAPPER.mapToNormalizedEvent(again.get(j),instrument,in.ingressTimestamp()).tick();
+                assertArrayEquals(json.writeValueAsBytes(t),json.writeValueAsBytes(replayed));
+                var evidence=t.wireObservation();
+                var d=evidence.delivery();
+                assertEquals(i,d.frame());
+                assertEquals(j<4?j:j+1,d.packet());
+                assertEquals(tokens[j],t.instrumentToken());
+                assertEquals(master,evidence.masterVersion());
+                assertEquals(in.ingressTimestamp(),t.systemIngressTimestamp());
+                var w=evidence.fields();
+                var depth=new java.util.StringJoiner("/");
+                if (t.marketDepth()!=null) for(var side:List.of(t.marketDepth().bids(),t.marketDepth().asks()))
+                    for(var level:side)depth.add(level.quantity()+":"+level.price()+":"+level.orderCount());
+                Object[] row={d.provider(),d.generation(),d.frame(),d.packet(),d.component(),evidence.masterVersion(),
+                        t.instrumentToken(),w.packetLength(),w.divisorPowerOfTen(),t.lastPrice(),t.lastTradedQuantity(),
+                        t.averagePrice(),t.totalVolume(),t.totalBuyQuantity(),t.totalSellQuantity(),t.openInterest(),
+                        t.oiDayHigh(),t.oiDayLow(),w.dayOpen(),w.dayHigh(),w.dayLow(),w.close(),w.indexChangeRaw(),
+                        w.extensionRaw(),w.exchangeSeconds(),w.lastTradeSeconds(),t.systemIngressTimestamp().getNano(),
+                        t.timestampSource(),depth};
+                lines.add(java.util.Arrays.stream(row).map(String::valueOf).collect(java.util.stream.Collectors.joining(",")));
+            }
+        }
+        assertEquals(10001,lines.size());
+        java.nio.file.Files.write(java.nio.file.Path.of("target","custody-packets.csv"),lines);
+        System.out.println("D2 KITE frames=1250 packets=11250 unsupported=1250 valid=10000 replay=10000 truncated=1250");
+    }
 }

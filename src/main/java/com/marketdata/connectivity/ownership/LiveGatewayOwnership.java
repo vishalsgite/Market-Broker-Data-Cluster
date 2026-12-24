@@ -79,6 +79,9 @@ public class LiveGatewayOwnership implements HealthIndicator {
     private volatile long checkedAt;
     private volatile long lastConfirmedMillis;
     private volatile long predecessorObligations;
+    // Sticky for this execution. Admission and connection liveness cannot certify coverage.
+    private volatile boolean localGap;
+    public void coverageLost() { localGap=true; }
     private final java.util.concurrent.atomic.LongAdder failures = new java.util.concurrent.atomic.LongAdder();
     private final java.util.concurrent.atomic.LongAdder rejections = new java.util.concurrent.atomic.LongAdder();
 
@@ -245,12 +248,14 @@ public class LiveGatewayOwnership implements HealthIndicator {
                 if (!lockRegistration()) return false;
                 var source = local;
                 var sample = source == null ? null : source.get();
+                if (sample!=null && (sample.gap() || sample.quarantined()>0)) coverageLost();
+                Boolean coverage=localGap ? Boolean.TRUE : sample==null ? null : Boolean.FALSE;
                 if (jdbc.update("""
                         UPDATE gateway_execution SET last_observed_at=clock_timestamp(),
                             local_pending=?, unconfirmed=?, quarantined=?, local_gap=CASE WHEN local_gap THEN true ELSE ? END
                         WHERE owner_id=? AND generation=? AND fenced_at IS NULL
                         """, sample == null ? null : sample.pending(), sample == null ? null : sample.unconfirmed(),
-                        sample == null ? null : sample.quarantined(), sample == null ? null : sample.gap(),
+                        sample == null ? null : sample.quarantined(), coverage,
                         ownerId, generation) != 1) return false;
                 predecessorObligations = unresolved(generation);
                 return true;
@@ -282,6 +287,8 @@ public class LiveGatewayOwnership implements HealthIndicator {
                 .withDetail("authorityRemainingMs", valid ? Math.max(0, remainingNanos() / 1_000_000) : 0)
                 .withDetail("coordinationErrors", failures.sum()).withDetail("rejected", rejections.sum())
                 .withDetail("unresolvedPredecessors", predecessorObligations)
+                .withDetail("marketCoverage", localGap || predecessorObligations>0 ? "UNRESOLVED" : "UNKNOWN")
+                .withDetail("unrecordedQuoteFailures", quoteOrder.outcomes().getOrDefault(QuoteOrder.Outcome.UNRECORDED,0L))
                 .withDetail("lastConfirmedMillis", lastConfirmedMillis == 0 ? "UNKNOWN" : lastConfirmedMillis)
                 .withDetail("bssSession", "UNKNOWN").withDetail("acquisitionPermission", valid ? "REQUIRES_PROVIDER_AUTHORITY" : "DENIED")
                 .withDetail("brokerClosure", "UNKNOWN").withDetail("marketFreshness", "UNKNOWN").build();

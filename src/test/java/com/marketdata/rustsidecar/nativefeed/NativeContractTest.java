@@ -334,4 +334,113 @@ class NativeContractTest {
             System.out.println("SEGMENT physical=6 offset=6 sql=3 typed=3 pending=0 duplicates=3");
         } finally {broker.destroy();}
     }
+
+    private static void consumeAcrossCrash(NativeSettings s, String brokers, JdbcTemplate jdbc, String point) {
+        var json=new ObjectMapper().findAndRegisterModules();
+        var inbox=new NativeInbox(jdbc,new ObservationJournal(jdbc,json),s,Clock.systemUTC());
+        var partition=new TopicPartition(s.topic(),0);
+        try(var consumer=new org.apache.kafka.clients.consumer.KafkaConsumer<String,String>(
+                Map.of("bootstrap.servers",brokers,"group.id",s.group(),"enable.auto.commit","false",
+                        "auto.offset.reset","earliest","isolation.level","read_committed","max.poll.records",1),
+                new org.apache.kafka.common.serialization.StringDeserializer(),
+                new org.apache.kafka.common.serialization.StringDeserializer())) {
+            consumer.assign(List.of(partition));
+            assertNull(consumer.committed(Set.of(partition)).get(partition));
+            long start=System.nanoTime();
+            for(int n=0;n<2;) {
+                assertTrue(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(20));
+                for (var record:consumer.poll(Duration.ofMillis(500))) {
+                    assertEquals(n++,record.offset());
+                    if (point.equals("J")) Runtime.getRuntime().halt(74);
+                    var result=inbox.accept(record);
+                    if (point.equals("K")) {
+                        assertEquals(NativeInbox.Result.JOURNALED,result);
+                        Runtime.getRuntime().halt(75);
+                    }
+                    assertEquals(NativeInbox.Result.DUPLICATE,result);
+                }
+            }
+            consumer.commitSync();
+            assertEquals(2,consumer.committed(Set.of(partition)).get(partition).offset());
+        }
+    }
+
+    public static class ConsumerCrash {
+        public static void main(String[] args) throws Exception {
+            var test=new NativeContractTest();
+            test.dir=Path.of(args[0]);
+            var cfg=test.settings(10,0);
+            String point=args[1];
+            var db=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                    "jdbc:postgresql://127.0.0.1:"+Integer.parseInt(args[3])+"/postgres","postgres",""));
+            if (point.equals("H")) {
+                var disk=new NativeSpool(cfg);
+                assertTrue(disk.admit(frame(cfg,1,oi(105))));
+                Runtime.getRuntime().halt(72);
+            }
+            if (point.equals("I") || point.equals("recover")) {
+                try(var producer=new org.apache.kafka.clients.producer.KafkaProducer<String,String>(
+                        Map.of("bootstrap.servers",args[2],"acks","all"),
+                        new org.apache.kafka.common.serialization.StringSerializer(),
+                        new org.apache.kafka.common.serialization.StringSerializer());
+                    var disk=new NativeSpool(cfg)) {
+                    assertEquals(1,disk.pending());
+                    assertTrue(disk.step(f->{
+                        assertEquals(frame(cfg,1,oi(105)),f);
+                        var result=AdmissionContinuityTest.receipt(f);
+                        var p=result.results().getFirst().evidence();
+                        var wire=new ObjectMapper().findAndRegisterModules().writeValueAsString(p);
+                        var ack=producer.send(new org.apache.kafka.clients.producer.ProducerRecord<>(cfg.topic(),p.key(),wire));
+                        producer.flush();
+                        // The broker has appended. The application has not observed the result.
+                        if (point.equals("I")) Runtime.getRuntime().halt(73);
+                        try {assertEquals(1,ack.get(15,TimeUnit.SECONDS).offset());}
+                        catch (java.util.concurrent.ExecutionException|java.util.concurrent.TimeoutException ex) {
+                            throw new IOException(ex);
+                        }
+                        return result;
+                    }));
+                    assertEquals(0,disk.pending());
+                    assertTrue(disk.coverageGap());
+                }
+                return;
+            }
+            consumeAcrossCrash(cfg,args[2],db,point);
+        }
+    }
+
+    @Test void childProcessRecoveryBeforeAndAfterKafkaAndSql() throws Exception {
+        var s=settings(10,0);
+        var broker=new EmbeddedKafkaKraftBroker(1,1,s.topic());
+        broker.afterPropertiesSet();
+        try (var pg=EmbeddedPostgres.builder().setServerConfig("fsync","on").start()) {
+            var jdbc=new JdbcTemplate(pg.getPostgresDatabase());
+            for(String v:List.of("V51__typed_market_observations","V53__native_market_evidence"))
+                jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration/"+v+".sql")));
+            var cp=dir.resolve("cp");
+            Files.writeString(cp,"-classpath \""+System.getProperty("java.class.path").replace((char)92,'/')+"\"");
+            var points=List.of("H","I","recover","J","K");
+            int[] status={72,73,0,74,75};
+            for (int i=0;i<points.size();i++) {
+                var out=dir.resolve("child-"+i);
+                var child=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                        "@"+cp,ConsumerCrash.class.getName(),dir.toString(),points.get(i),
+                        broker.getBrokersAsString(),""+pg.getPort()).redirectErrorStream(true).redirectOutput(out.toFile()).start();
+                try {
+                    assertTrue(child.waitFor(60,TimeUnit.SECONDS));
+                    if (child.exitValue()!=status[i]) System.err.println(Files.readString(out).lines()
+                            .filter(l->l.startsWith("Exception") || l.startsWith("Caused by:")).toList());
+                    assertEquals(status[i],child.exitValue(),points.get(i));
+                } finally { if (child.isAlive()) child.destroyForcibly(); }
+                int sql=jdbc.queryForObject("SELECT count(*) FROM native_market_evidence",Integer.class);
+                assertEquals(i==4?1:0,sql);
+                System.out.printf("D2 MESSAGE %s exit=%d sql=%d%n",points.get(i),status[i],sql);
+            }
+            consumeAcrossCrash(s,broker.getBrokersAsString(),jdbc,"final");
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM native_market_evidence",Integer.class));
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM typed_market_observations",Integer.class));
+            assertEquals("105",jdbc.queryForObject("SELECT evidence#>>'{fields,OI}' FROM native_market_evidence",String.class));
+            System.out.println("D2 DELIVERY physical=2 offset=2 raw=1 typed=1 oi=105 duplicateRaw=0");
+        } finally {broker.destroy();}
+    }
 }

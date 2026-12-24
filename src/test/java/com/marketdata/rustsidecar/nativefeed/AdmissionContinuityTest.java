@@ -445,4 +445,180 @@ class AdmissionContinuityTest {
             System.out.println("R2 IO "+failure+" recovered=1 confirmedFailed=0 gap=true");
         }
     }
+
+    @Test void identicalCaptureRefusalHasOneDurableCoordinateAcrossOwners() throws Exception {
+        var cfg=small(50);
+        var same=frame(cfg,90,oi(90));
+        for(int run=0;run<2;run++)try(var disk=new NativeSpool(cfg)) {
+            disk.lost(same,"STORAGE_UNAVAILABLE");
+            disk.lost(same,"STORAGE_UNAVAILABLE");
+            assertTrue(disk.coverageGap());
+        }
+        var lines=java.nio.file.Files.readAllLines(dir.resolve("coverage.refusals"));
+        System.out.printf("D2 REFUSAL attempts=4 identities=1 rows=%d%n",lines.size());
+        assertEquals(1,lines.size());
+        assertTrue(JSON.readTree(lines.getFirst()).path("missingTicks").isNull());
+    }
+
+    @Test void sameCaptureConflictingRefusalIsRetainedWithoutDoubleCounting() throws Exception {
+        var cfg=small(50);
+        var first=frame(cfg,90,oi(90));
+        try(var disk=new NativeSpool(cfg)) {
+            disk.lost(first,"STORAGE_UNAVAILABLE");
+            var conflict=new Frame(first.capture(),Base64.getEncoder().encodeToString(oi(91)));
+            disk.lost(conflict,"ADMISSION_REJECTED");
+            disk.lost(conflict,"ADMISSION_REJECTED");
+            assertFalse(disk.coverageDetailFailed());
+        }
+        var rows=java.nio.file.Files.readAllLines(dir.resolve("coverage.refusals"));
+        assertEquals(2,rows.size());
+        var other=JSON.readTree(rows.getLast());
+        assertEquals(0,other.path("receivedFrames").intValue());
+        assertTrue(other.path("identityConflict").asBoolean());
+        assertEquals(NativeWire.digest(oi(91)),other.path("payloadSha256").asText());
+    }
+
+    /** Stop only a disposable child, at a source-matched bytecode location in the unmodified spool. */
+    public static class CustodyChild {
+        public static void main(String[] args) throws Exception {
+            var cfg=settings(Path.of(args[0]));
+            var disk=new NativeSpool(cfg);
+            var ack=disk.defer(frame(cfg,1,oi(1))).toCompletableFuture().get(15,SECONDS);
+            if (!ack) throw new IllegalStateException();
+            disk.step(AdmissionContinuityTest::receipt);
+            throw new AssertionError("Missing interruption");
+        }
+    }
+
+    private static void terminateAt(Path data, String sourcePoint) throws Exception {
+        var lines=java.nio.file.Files.readAllLines(Path.of(
+                "src/main/java/com/marketdata/rustsidecar/nativefeed/NativeSpool.java"));
+        var match=java.util.stream.IntStream.range(0,lines.size()).filter(i->lines.get(i).contains(sourcePoint)).boxed().toList();
+        assertEquals(1,match.size(),sourcePoint);
+        int line=match.getFirst()+1;
+        var connector=com.sun.jdi.Bootstrap.virtualMachineManager().listeningConnectors().stream()
+                .filter(c->c.name().equals("com.sun.jdi.SocketListen")).findFirst().orElseThrow();
+        var args=connector.defaultArguments();
+        args.get("localAddress").setValue("127.0.0.1");
+        args.get("timeout").setValue("15000");
+        String address=connector.startListening(args);
+        Process child=null;
+        try {
+            var cp=data.resolveSibling("worker.args");
+            java.nio.file.Files.writeString(cp,"-classpath \""+System.getProperty("java.class.path").replace((char)92,'/')+"\"");
+            child=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                    "-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address="+address,
+                    "@"+cp,CustodyChild.class.getName(),data.toString())
+                    .redirectErrorStream(true).redirectOutput(data.resolveSibling("worker.log").toFile()).start();
+            var vm=connector.accept(args);
+            var events=vm.eventRequestManager();
+            var load=events.createClassPrepareRequest();
+            load.addClassFilter(NativeSpool.class.getName());
+            load.enable();
+            for (;;) {
+                var set=vm.eventQueue().remove(15000);
+                assertNotNull(set,sourcePoint);
+                for (var e:set) {
+                    if (e instanceof com.sun.jdi.event.ClassPrepareEvent loaded) {
+                        events.createBreakpointRequest(loaded.referenceType().locationsOfLine(line).getFirst()).enable();
+                    } else if (e instanceof com.sun.jdi.event.BreakpointEvent stop) {
+                        assertEquals(line,stop.location().lineNumber());
+                        child.destroyForcibly();
+                        assertTrue(child.waitFor(15,SECONDS));
+                        return;
+                    } else if (e instanceof com.sun.jdi.event.VMDeathEvent) fail(sourcePoint);
+                }
+                set.resume();
+            }
+        } finally {
+            if (child!=null && child.isAlive()) child.destroyForcibly().waitFor(15,SECONDS);
+            connector.stopListening(args);
+        }
+    }
+
+    @Test void realProcessTerminationAtSealingAndRetirement() throws Exception {
+        var sites=List.of("return writer.submit(frame)","authorizeGroup.run()", "PathTiming.start(SERIALIZE, position)",
+                "stream.force(true)", "forceNanos.add(", "long moving=", "bytes+=length", "Files.delete(path)");
+        for (int n=0;n<sites.size();n++) {
+            String point="ABCDEFGM".substring(n,n+1);
+            var location=dir.resolve(point);
+            terminateAt(location,sites.get(n));
+            long recoverable=n<6?0:1;
+            var cfg=settings(location);
+            try(var restarted=new NativeSpool(cfg)) {
+                assertTrue(restarted.coverageGap(),point);
+                assertEquals(recoverable,restarted.pending(),point);
+                assertEquals(n>=3 && n<6?1:0,restarted.quarantineCount(),point);
+                if (recoverable>0) assertTrue(restarted.step(frame->{
+                    assertEquals(frame(cfg,1,oi(1)),frame);
+                    return receipt(frame);
+                }));
+                System.out.printf("D2 KILL %s replay=%d quarantine=%d pending=%d gap=%s%n",
+                        point,recoverable,restarted.quarantineCount(),restarted.pending(),restarted.coverageGap());
+            }
+            try(var next=new NativeSpool(cfg)) {
+                assertTrue(next.coverageGap());
+                assertEquals(0,next.pending());
+            }
+        }
+    }
+
+    @Test void boundedAdmissionsAndConcurrentReplay() throws Exception {
+        for (int rate:List.of(300,700,1000,0)) {
+            int count=rate==0?300:rate;
+            var cfg=settings(dir.resolve("load-"+rate));
+            var expected=new ArrayList<Frame>();
+            for (int i=1;i<=count;i++) expected.add(Frame.of(cfg,"dhan","lane-"+(i%2),oi(i%17),
+                    new com.marketdata.observation.Delivery.Capture(new UUID(3,rate),i),RECEIPT.plusNanos(i),i));
+            // An interrupted sender leaves one sealed group. It must precede the live tail.
+            try(var spool=new NativeSpool(cfg)) {
+                var acks=new ArrayList<CompletableFuture<Boolean>>();
+                for (var f:expected.subList(0,GROUP)) acks.add(spool.defer(f).toCompletableFuture());
+                for (var ack:acks) assertTrue(ack.get(10,SECONDS));
+                assertThrows(IOException.class,()->spool.stepGroup(group->{throw new IOException("lost reply");}));
+                assertEquals(GROUP,spool.pending());
+            }
+            try(var disk=new NativeSpool(cfg);var pool=Executors.newSingleThreadExecutor()) {
+                var index=new AtomicInteger();
+                var stop=new AtomicBoolean();
+                var done=new AtomicInteger();
+                var replay=pool.submit(()->{
+                    long timeout=System.nanoTime()+SECONDS.toNanos(30);
+                    while (!stop.get() || disk.pending()>0) {
+                        if (System.nanoTime()>timeout) throw new AssertionError("replay did not drain");
+                        int retired=disk.stepGroup(group->group.stream().map(f->{
+                            int i=index.getAndIncrement();
+                            assertEquals(expected.get(i),f);
+                            assertEquals((i+1)%17,value(f));
+                            return receipt(f);
+                        }).toList());
+                        done.addAndGet(retired);
+                        if (retired==0) java.util.concurrent.locks.LockSupport.parkNanos(500000);
+                    }
+                    return index.get();
+                });
+                int during;
+                var admitted=new ArrayList<CompletableFuture<Boolean>>();
+                try {
+                    long start=System.nanoTime();
+                    for (int i=GROUP;i<count;i++) {
+                        if (rate>0) {
+                            long target=start+(i-GROUP)*1000000000L/rate;
+                            while (target>System.nanoTime()) java.util.concurrent.locks.LockSupport.parkNanos(target-System.nanoTime());
+                        }
+                        admitted.add(disk.defer(expected.get(i)).toCompletableFuture());
+                    }
+                    during=done.get();
+                    for (var ack:admitted) assertTrue(ack.get(10,SECONDS));
+                } finally {stop.set(true);}
+                assertEquals(count,replay.get(30,SECONDS));
+                assertEquals(count,disk.verifiedReceipts());
+                assertEquals(count,done.get());
+                assertEquals(0,disk.pending());
+                assertFalse(disk.coverageGap());
+                System.out.printf("D2 LOAD rate=%d total=%d old=%d live=%d byLastOffer=%d tail=%d pending=0 gap=false%n",
+                        rate,count,GROUP,count-GROUP,during,count-during);
+            }
+        }
+    }
 }

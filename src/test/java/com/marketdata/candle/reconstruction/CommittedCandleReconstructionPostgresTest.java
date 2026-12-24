@@ -259,4 +259,43 @@ class CommittedCandleReconstructionPostgresTest {
     private long count(String relation) {
         return jdbc.queryForObject("SELECT count(*) FROM " + relation, Long.class);
     }
+
+    @Test
+    void highSurvivesDuplicateDelayedDeliveryAndReconstructionRestart() {
+        for (boolean delayed:List.of(false,true)) {
+            resetDisposableFixture();
+            var rebuild=worker(outbox);
+            var prices=List.of(100,102,105,103,104);
+            var inputs=IntStream.range(0,5).mapToObj(i->tick(1,10+i,START.plusSeconds(71+i),
+                    prices.get(i),102+i*2L,500+i)).toList();
+            persist(List.of(tick(0,59,START.plusSeconds(60),99,100,499)));
+            assertThat(rebuild.rebuildNext()).isTrue();
+            var high=inputs.get(2);
+            persist(delayed?List.of(inputs.get(0),inputs.get(1),inputs.get(3),inputs.get(4)):inputs);
+            assertThat(rebuild.rebuildNext()).isTrue();
+            String query="SELECT * FROM market_candles_1m WHERE timeframe='1m' AND bucket='2026-12-15 04:31Z'";
+            if (delayed) {
+                assertThat((BigDecimal)jdbc.queryForMap(query).get("high_price")).isEqualByComparingTo("104");
+                persist(List.of(high));
+                assertThat(worker(outbox).rebuildNext()).isTrue();
+            }
+            persist(List.of(high));
+            assertThat(worker(outbox).rebuildNext()).isFalse();
+            var row=jdbc.queryForMap(query);
+            assertThat((BigDecimal)row.get("open_price")).isEqualByComparingTo("100");
+            assertThat((BigDecimal)row.get("high_price")).isEqualByComparingTo("105");
+            assertThat((BigDecimal)row.get("low_price")).isEqualByComparingTo("100");
+            assertThat((BigDecimal)row.get("close_price")).isEqualByComparingTo("104");
+            assertThat(row.get("tick_count")).isEqualTo(5);
+            assertThat(row.get("volume")).isEqualTo(10L);
+            assertThat(row.get("open_interest")).isEqualTo(504L);
+            assertThat(row.get("canonical_instrument_id")).isEqualTo(CANONICAL);
+            assertThat(count("market_ticks")).isEqualTo(6);
+            assertThat(count("candle_corrections")).isEqualTo(delayed?1:0);
+            assertThat(row.get("correction_sequence")).isEqualTo(delayed?1:0);
+            assertThat(((java.sql.Timestamp)row.get("source_updated_at")).toInstant()).isEqualTo(KNOWN_AT);
+            System.out.printf("D2 BAR delayed=%s duplicate=1 count=5 ohlc=100/105/100/104 vol=10 oi=504 revision=%s known=%s%n",
+                    delayed,row.get("correction_sequence"),KNOWN_AT);
+        }
+    }
 }

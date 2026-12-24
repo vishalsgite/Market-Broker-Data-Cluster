@@ -48,6 +48,8 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
         accept(payload, offset, length, connectionId, ingressNanos, receivedAt, com.marketdata.observation.Delivery.accept());
     }
 
+    @Override public void deliveryInterrupted() { ownership.coverageLost(); }
+
     @Override
     public void handleCapturedFrame(byte[] payload, String connectionId, long ingressNanos, java.time.Instant receivedAt,
                                     com.marketdata.observation.Delivery.Capture capture) {
@@ -78,7 +80,9 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
         // Enqueue into lock-free ring buffer
         boolean queued = ringBuffer.offer(envelope);
         if (!queued) {
-            metrics.recordPacketCorrupt("RING_BUFFER_DROPPED");
+            // The buffer reports an overflow. This is an uninspected frame,
+            // not evidence of malformed provider data.
+            deliveryInterrupted();
         }
     }
 

@@ -39,6 +39,7 @@ public class WebSocketFrameListener implements WebSocket.Listener {
     private final ByteArrayOutputStream fragmentBuffer = new ByteArrayOutputStream(4096);
     // A3 remediation: see DhanWebSocketFrameListener for rationale.
     private boolean discardingOversizedMessage = false;
+    private WebSocket fragmentOwner;
 
     public WebSocketFrameListener(
             WebSocketConnection connection,
@@ -105,6 +106,7 @@ public class WebSocketFrameListener implements WebSocket.Listener {
         log.info("WebSocket transport channel OPENED for {}", connection.getConnectionId());
         synchronized (connection) {
             if (sessionUsable.getAsBoolean()) {
+                if (fragmentOwner!=webSocket) discardPartial(false);
                 connection.setSocket(webSocket);
                 heartbeatMonitor.recordActivity(connection.getConnectionId());
             }
@@ -114,6 +116,28 @@ public class WebSocketFrameListener implements WebSocket.Listener {
 
     @Override
     public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
+        // The socket check, fragment state and handoff share the same per-connection
+        // fence as replacement. Request additional demand outside that fence.
+        synchronized (connection) {
+            receive(webSocket,data,last);
+        }
+        webSocket.request(1);
+        return null;
+    }
+
+    private void interrupted() {
+        if (ingestionService instanceof com.marketdata.ingestion.service.ReceivedFrameSink sink)
+            sink.deliveryInterrupted();
+    }
+
+    private void discardPartial(boolean unclean) {
+        if (unclean || fragmentBuffer.size()!=0 || discardingOversizedMessage) interrupted();
+        fragmentBuffer.reset();
+        discardingOversizedMessage=false;
+        fragmentOwner=null;
+    }
+
+    private void receive(WebSocket webSocket, ByteBuffer data, boolean last) {
         if (connection.getSocket() != webSocket) {
             // Guards against a delayed/in-flight binary frame from an old, superseded socket
             // (e.g. one whose close/abort is still propagating) being processed after a reconnect
@@ -121,14 +145,15 @@ public class WebSocketFrameListener implements WebSocket.Listener {
             // ingestion, must not update heartbeat/activity, and must not affect connection state.
             log.debug("Ignoring binary frame from a stale, superseded socket on [{}]", connection.getConnectionId());
             // Continue receiving so a retired transport can still observe a peer Close.
-            webSocket.request(1);
-            return null;
+            return;
         }
+        if (fragmentOwner!=null && fragmentOwner!=webSocket) discardPartial(false);
+        fragmentOwner=last ? null : webSocket;
         if (!sessionUsable.getAsBoolean()) {
+            interrupted();
             fragmentBuffer.reset();
             discardingOversizedMessage = !last;
-            webSocket.request(1);
-            return null;
+            return;
         }
         byte[] single = null;
         int length = data.remaining();
@@ -146,6 +171,7 @@ public class WebSocketFrameListener implements WebSocket.Listener {
                     metrics.incrementOversizedFramesRejected(PROVIDER_ID, "size_limit_exceeded");
                 }
                 fragmentBuffer.reset();
+                interrupted();
                 discardingOversizedMessage = true;
             } else {
                 if (last && fragmentBuffer.size() == 0) {
@@ -190,9 +216,6 @@ public class WebSocketFrameListener implements WebSocket.Listener {
                 }
             }
         }
-
-        webSocket.request(1);
-        return null;
     }
 
     @Override
@@ -237,9 +260,9 @@ public class WebSocketFrameListener implements WebSocket.Listener {
     @Override
     public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
         log.info("WebSocket close on [{}]: status={}", connection.getConnectionId(), statusCode);
-        fragmentBuffer.reset();
-        discardingOversizedMessage = false;
-        // A locally reported 1006 can come from EOF without a peer Close frame.
+        synchronized (connection) {
+            if (connection.getSocket()==webSocket || fragmentOwner==webSocket) discardPartial(statusCode != WebSocket.NORMAL_CLOSURE);
+        }
         terminated.accept(webSocket, statusCode != ABNORMAL_CLOSURE);
         return null;
     }
@@ -247,8 +270,9 @@ public class WebSocketFrameListener implements WebSocket.Listener {
     @Override
     public void onError(WebSocket webSocket, Throwable error) {
         log.warn("WebSocket transport error occurred on channel [{}]", connection.getConnectionId());
-        fragmentBuffer.reset();
-        discardingOversizedMessage = false;
+        synchronized (connection) {
+            if (connection.getSocket()==webSocket || fragmentOwner==webSocket) discardPartial(true);
+        }
         terminated.accept(webSocket, false);
     }
 }

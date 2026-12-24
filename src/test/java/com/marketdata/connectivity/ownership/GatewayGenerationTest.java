@@ -244,4 +244,35 @@ public class GatewayGenerationTest {
             assertEquals(1L,next.health().getDetails().get("unresolvedPredecessors"));
         }
     }
+
+    @Test void rejectedFrameIsCoverageUncertaintyEvenAfterDrainAndReplacement() throws Exception {
+        try (var pg=EmbeddedPostgres.builder().start()) {
+            var db=database(pg,true);
+            var owner=gateway(db);
+            owner.initialize();
+            var props=mock(ApplicationProperties.class,RETURNS_DEEP_STUBS);
+            when(props.ingestion().ringBufferSize()).thenReturn(1);
+            var metrics=mock(com.marketdata.ingestion.metrics.IngestionMetricsRecorder.class);
+            var buffer=new com.marketdata.ingestion.buffer.BoundedQueueIngestionBuffer(props,metrics);
+            var service=new com.marketdata.ingestion.service.MarketDataIngestionServiceImpl(buffer,metrics,owner);
+            var frame=com.marketdata.ingestion.parser.KiteObservationTest.frame(184);
+            service.handleIncomingBinaryFrame(frame,"synthetic");
+            service.handleIncomingBinaryFrame(frame,"synthetic");
+            assertEquals(1,buffer.droppedCount());
+            assertEquals(1,buffer.drainTo(new java.util.ArrayList<>(),1));
+            owner.checkRegistration();
+            owner.checkRegistration();
+            var gap=db.queryForObject("SELECT local_gap FROM gateway_execution",Boolean.class);
+            String state=String.valueOf(owner.health().getDetails().get("marketCoverage"));
+            assertEquals(1,fence(db,id(db),owner.generation()));
+            var next=gateway(db);
+            next.initialize();
+            var inherited=next.health().getDetails().get("marketCoverage");
+            System.out.printf("D2 RING offers=2 refused=1 queued=%d persisted=%s current=%s inherited=%s%n",
+                    buffer.size(),gap,state,inherited);
+            assertEquals(Boolean.TRUE,gap);
+            assertEquals("UNRESOLVED",state);
+            assertEquals("UNRESOLVED",inherited);
+        }
+    }
 }

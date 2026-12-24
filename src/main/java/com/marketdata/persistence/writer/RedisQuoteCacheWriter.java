@@ -348,8 +348,7 @@ public class RedisQuoteCacheWriter {
                 VALUES(?,?,?,clock_timestamp()+? * interval '1 second')
                 ON CONFLICT (canonical_instrument_id) DO UPDATE SET receipt_ns=excluded.receipt_ns,
                     exchange_floor_ns=excluded.exchange_floor_ns,valid_until=excluded.valid_until
-                WHERE prior.valid_until<=clock_timestamp() OR
-                     (excluded.receipt_ns>=prior.receipt_ns AND (prior.exchange_floor_ns IS NULL OR
+                WHERE (excluded.receipt_ns>=prior.receipt_ns AND (prior.exchange_floor_ns IS NULL OR
                        excluded.exchange_floor_ns>=prior.exchange_floor_ns))
                 """,java.util.UUID.fromString(quote.canonicalInstrumentId()),nanos(quote.lastUpdated()),
                 nanos(quote.evidence().exchangeFloor()),QUOTE_TTL.toSeconds())==1;
@@ -387,9 +386,12 @@ public class RedisQuoteCacheWriter {
         if (sourceChange && !incoming.generation().equals(com.marketdata.observation.Delivery.generationInProcess()))
             return new Result(Outcome.IDENTITY_CONFLICT);
         var pending=id==null ? null : QuoteRecovery.pending(jdbc,id);
+        // gateway_execution is committed before admission, even if a crash prevents
+        // V57 recording. An expired or evicted head is not evidence of a clean start.
+        boolean successor=id!=null && rotate && (old!=null || gateway.generation()>1);
         if (gap!=null && !gap.repairs(input,shape,id!=null)
                 || pending!=null && (!shape.complete(input) || !pending.allows(input))
-                || (sourceChange || id!=null && rotate && old!=null) && !shape.complete(input))
+                || (sourceChange || successor) && !shape.complete(input))
             return new Result(Outcome.UNRESOLVED_PREDECESSOR);
         if (rebind || sourceChange) {
             if (!input.lastUpdated().isAfter(prior.lastUpdated())) return new Result(Outcome.STALE);
@@ -436,7 +438,7 @@ public class RedisQuoteCacheWriter {
                     """,activation,token,proof.revision())!=1)
                 throw new IllegalStateException("Conflicting activation receipt");
         }
-        if (pending!=null) QuoteRecovery.repaired(jdbc,id,proof.revision());
+        if (pending!=null) QuoteRecovery.repaired(jdbc,id,proof.revision(),pending);
         return new Result(selected,Outcome.COMMITTED);
     }
 

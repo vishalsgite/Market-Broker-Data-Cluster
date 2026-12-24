@@ -173,4 +173,24 @@ class WebSocketFrameListenerTest {
         org.junit.jupiter.api.Assertions.assertEquals(0, connection.getTotalFramesReceived(),
                 "a stale socket's binary frame must not be recorded as activity on the current connection");
     }
+
+    @Test void aReplacementSocketNeverCompletesAnotherSocketsPartialMessage() {
+        var connection=new WebSocketConnection(ConnectionIdentifier.primary());
+        var old=mock(WebSocket.class);
+        var replacement=mock(WebSocket.class);
+        var ingestion=mock(MarketDataIngestionService.class);
+        var listener=new WebSocketFrameListener(connection,ingestion,mock(HeartbeatMonitor.class),
+                mock(WebSocketLivenessHealthIndicator.class),()->{});
+        listener.onOpen(old);
+        listener.onBinary(old,ByteBuffer.wrap(new byte[]{9}),false);
+        listener.onOpen(replacement);
+        listener.onBinary(replacement,ByteBuffer.wrap(new byte[]{1}),false);
+        listener.onClose(old,1006,"synthetic");
+        listener.onBinary(old,ByteBuffer.wrap(new byte[]{8}),true);
+        listener.onBinary(replacement,ByteBuffer.wrap(new byte[]{2}),true);
+        var frame=org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(ingestion).handleIncomingBinaryFrame(frame.capture(),any());
+        System.out.println("D2 SOCKET bytes="+java.util.Arrays.toString(frame.getValue()));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[]{1,2},frame.getValue());
+    }
 }

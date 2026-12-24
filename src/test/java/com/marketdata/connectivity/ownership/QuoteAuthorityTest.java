@@ -98,6 +98,7 @@ class QuoteAuthorityTest {
         volatile boolean lose,offline;
         volatile org.springframework.data.redis.core.RedisCallback<?> saved;
         volatile Runnable barrier;
+        volatile Runnable afterMutation;
         Intercept(RedisTemplate<String,Object> real) {
             setConnectionFactory(real.getConnectionFactory());
             setValueSerializer(real.getValueSerializer());
@@ -109,6 +110,7 @@ class QuoteAuthorityTest {
             saved=callback;
             if (barrier!=null)barrier.run();
             T result=super.execute(callback);
+            if (afterMutation!=null) afterMutation.run();
             if (lose) throw new org.springframework.dao.QueryTimeoutException("reply withheld after mutation");
             return result;
         }

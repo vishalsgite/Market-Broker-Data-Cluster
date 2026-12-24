@@ -95,11 +95,33 @@ final class CoverageEpoch {
                 if (dhan) id.put("segment",Byte.toUnsignedInt(b.get(b.position()+3)));
                 b.position(b.position()+length);
             }
-            append(item);
+            if (!alreadyRecorded(frame.capture(),item)) append(item);
         } catch (IOException | RuntimeException error) {
             detailFailed=true;
         }
     }
+    // Only on refusal, under the directory lease and epoch monitor. Stream the
+    // quota-bounded ledger so retries after restart need no resident identity set.
+    private boolean alreadyRecorded(NativeWire.Capture capture,
+                                    com.fasterxml.jackson.databind.node.ObjectNode item) throws IOException {
+        if (Files.notExists(gaps,NOFOLLOW_LINKS)) return false;
+        try (var input=Files.newInputStream(gaps,READ,NOFOLLOW_LINKS);
+             var rows=json.readerFor(com.fasterxml.jackson.databind.JsonNode.class)
+                     .<com.fasterxml.jackson.databind.JsonNode>readValues(input)) {
+            while (rows.hasNextValue()) {
+                var row=rows.nextValue();
+                if (!row.hasNonNull("capture")) continue; // connection interval
+                var prior=json.treeToValue(row.get("capture"),NativeWire.Capture.class);
+                if (!prior.id(0,0).equals(capture.id(0,0))) continue;
+                if (capture.equals(prior) && item.get("payloadSha256").equals(row.get("payloadSha256"))) return true;
+                // Same delivery, conflicting evidence. Retain both without asserting
+                // a second received frame or silently picking either representation.
+                item.put("receivedFrames",0).put("identityConflict",true);
+            }
+        }
+        return false;
+    }
+
     synchronized void disconnect(String connection,String reason) {
         if (ended || !lease.valid() || detailFailed) { detailFailed=true; return; }
         try {
