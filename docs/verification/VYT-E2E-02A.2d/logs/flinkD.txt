@@ -1,0 +1,19 @@
+C1 SQL 0,d1bec4ca-ec95-3ba6-9b7e-bf1ab0ed23d9,published,generation2
+C1 SQL 1,8f8a82b3-0be9-3d95-990f-446229c623a7,published,generation2
+C1 SQL 2,a9895ace-b30d-36fb-872e-add27136f4d0,published,generation2
+C1 BROKER 8,5-regular,2-conflicting,1-impossible
+C1 TIMEOUT lost-reply,2,1,published
+C1 ICE [conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict, conflict]
+C1 CHECKPOINT interrupted,restarted,1
+A2 ICEBERG COMMITTED_2,ABORTED_1,SOURCE_SYSTEM,KNOWN_NS,INGESTED
+C1 ROW 0,00000000-0000-0004-0000-000000000000,04:31:02.123456789,100
+C1 ROW 0,00000000-0000-0004-0000-000000000000,04:31:02.123456789,100
+C1 ROW 1,00000000-0000-0004-0000-000000000001,04:35:00,102
+C1 ROW 1,00000000-0000-0004-0000-000000000001,04:35:00,102
+C1 ROW 2,00000000-0000-0004-0000-000000000002,04:40:00,101
+C1 QUERY 7,5,3,2,1,101,CONFLICT,DLQ_1
+C1 VALIDATE Optional[invalid completed candle chronology]
+[INFO] Tests run: 111, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  23.915 s
+[INFO] Finished at: 2026-12-24T10:59:38+05:30

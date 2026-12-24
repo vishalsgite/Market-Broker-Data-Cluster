@@ -1,0 +1,5 @@
+D2 SOCKET bytes=[1, 2]
+[INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  21.072 s
+[INFO] Finished at: 2026-12-24T10:33:18+05:30

@@ -1,0 +1,6 @@
+D2 RING offers=2 refused=1 queued=0 persisted=null current=UNKNOWN inherited=UNRESOLVED
+D2 SOCKET bytes=[2]
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  26.745 s
+[INFO] Finished at: 2026-12-24T10:30:40+05:30

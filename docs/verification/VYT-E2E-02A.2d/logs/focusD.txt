@@ -1,0 +1,44 @@
+R23 SUCCESSOR IDLE,true
+R23 CONFLICT ZERO,LOST_REPLY,PARTIAL_WITHHELD,DUPLICATE,STALE,REPAIRED
+R23 ABA REBOUND,PRIOR_ABSENT,OLD_WITHHELD,PROCESS_SOURCE,DELAYED_REJECTED
+R23 MAP 67711a02-a470-32a7-a6af-0abea6e1f2e7,67711a02-a470-32a7-a6af-0abea6e1f2e7,103.00,1000,200,2025-06-12T04:30:02Z,IDLE,0
+R23 PRICES 103.00,105.00
+A2 QUOTE_MAPPING 4,3,3,3,GZIP_FIELDS
+R23 KAFKA 3,4,3,3,COMMITTED,REPLAYED
+R23 TOKEN SAME_MASTER_CONTENT,MOVED,SPEC_CHANGE,FUTURE_OI_ZERO,NO_HISTORY
+R23 DEPENDENCY CannotGetJdbcConnectionException,WITHHELD,REPAIRED
+R23 DEPENDENCY QueryTimeoutException,WITHHELD,REPAIRED
+R23 DEPENDENCY TransientDataAccessResourceException,WITHHELD,REPAIRED
+R23 FAMILY 60001,IDLE,true
+R23 FAMILY 60002,IDLE,true
+R23 FAMILY 60003,IDLE,true
+D2 HALT mapping expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT mapping expired=true exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT queued expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT queued expired=true exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+R23 CALLBACK stable,100,IDLE,true
+R23 CALLBACK index,100,IDLE,true
+R23 CALLBACK master,0,UNCERTAIN,false
+R23 CALLBACK new,0,UNCERTAIN,false
+R23 CALLBACK generation,0,UNCERTAIN,false
+D2 BOUNDS receipt=2.000000002 floor=5 position=2/1/2 staleRepair=0 committed=106
+D2 V57 older=false retry=false lower=false {frame=2, incidents=1}
+R23 BARRIER MISSING,UNAVAILABLE,CONFLICT,RECOVERED_3
+R23 RESTART PENDING,OLD_FENCED,REGRESSION_WITHHELD,REPAIRED
+INLINE callback=native-demand drops=0 durable=4
+R2 IO create recovered=1 confirmedFailed=0 gap=true
+R2 IO permission recovered=1 confirmedFailed=0 gap=true
+R2 IO write recovered=1 confirmedFailed=0 gap=true
+R2 IO partial recovered=1 confirmedFailed=0 gap=true
+R2 IO force recovered=1 confirmedFailed=0 gap=true
+R2 IO close recovered=1 confirmedFailed=0 gap=true
+R2 IO rename recovered=1 confirmedFailed=0 gap=true
+R2 CRASH durable=1 replayed=1 unconfirmed=3 pending=0 gap=true
+SATURATION socket held=32 queue=512 additional=236 next=1 refused=0 recovered=781 unique=781 last=781 gap=false stallNs=1512183400
+HARD received=4 queued=2 refused=1 drained=3 retained=1 owners=3
+SATURATION direct held=32 queue=512 additional=236 next=1 refused=0 recovered=781 unique=781 last=781 gap=false stallNs=809868000
+D2 REFUSAL attempts=4 identities=1 rows=1
+[INFO] Tests run: 31, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  03:34 min
+[INFO] Finished at: 2026-12-24T10:25:58+05:30

@@ -1,0 +1,16 @@
+case,unit,physical_or_offered,valid,logical,sql,typed,recovered,pending,refused,known_missing,incorrect,quarantine,unknown,basis
+original R1,scheduled frame,927000,unknown,926764 represented,individual unavailable,unknown,unknown,unknown,236 inferred,unknown,unknown,unknown,236 confirmations,05
+original R2,volatile and durable frames,4,4,1 durable,NA,NA,1,0 after replay,unknown,unknown,unknown,unknown,3 volatile,06
+two-owner refusal retry,attempt,4,1 identity,1 received credit,NA,NA,0,NA,one coordinate,unknown,NA,NA,missing tick count,D2 REFUSAL
+Java ring overflow,frame,2,not inspected,one enqueued,NA,NA,0,0 after drain,1,one refused handoff,NA,NA,packet count,D2 RING
+direct saturation,frame,781,781,781,NA,NA,781,0,0,0,0,0,none local,SATURATION direct
+socket saturation,frame,781,781,781,NA,NA,781,0,0,0,0,0,none local,SATURATION socket
+deadline reached,frame,4,4,3 admitted,NA,NA,3 drained,0,1,one refused handoff,0 admitted,0,coverage open,HARD
+Kite multi-packet,packet,11250,10000,10000,NA,NA,separate 10000 exact replay,0,0,0 eligible,0,0,1250 unsupported separately classified,observed.csv
+Kite truncation,separate malformed frame,1250,0,0,NA,NA,0,0,NA,NA,0 false valid,NA,payload incomplete,D2 KITE
+native integrated,Kafka record,12,12,9,9,8,three physical repeats,0,0,0 expected,0 tested,NA,shadow only,six frames in CUSTODY
+native I J K,Kafka record,2,2,1,1,1,1,0,0,0,0,0,epoch retained,D2 DELIVERY
+R2.3 mapping incident,Kafka record,4,4,3,3,NA,one duplicate transport,0,0,0,0,NA,scoped,R23 KAFKA
+committed high bridge,Kafka record,7,7,6,6,NA,one delayed high,0,0,0,0,0,execution gap retained,one predecessor plus five target ticks
+historical ledger,submission,10000,10000,7500,7500,NA,2500 exact duplicates,0,0,0,0,NA,synthetic,A2 LEDGER
+archive integration,Kafka record,8,5 regular,3 regular revisions,3 valid versions,NA,two valid retries,NA,NA,0 valid,0 selected,one DLQ,two conflicting records,C1 QUERY

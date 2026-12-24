@@ -1,0 +1,14 @@
+scenario,route,evidence,scope,verdict
+old close and delayed old frame,Kite,aReplacementSocketNeverCompletesAnotherSocketsPartialMessage,shared listener fixture,PASS
+superseded socket,Kite,binaryFrameFromAStaleSupersededSocketIsIgnoredAndNeverReachesIngestion,current socket check,PASS
+partial transmission,Dhan,incompleteMessageCannotBeCountedAsAnExactRefusal,connection interval with unknown count,PASS
+fragmentation,Dhan,reassemblesFragmentsBeforeForwarding,correct bytes,PASS
+oversize rejection,both,oversizedFragmentedMessageIsRejectedAndTrailingFragmentsNeverReassembled,trailing fragments cannot become new messages,PASS
+provider control,Dhan,feedDisconnectIsHandledAsControlAndNeverForwarded,no quote conversion,PASS
+authentication failure,Dhan,DhanWebSocketConnectionManagerTest,synthetic feed disconnect. no real authentication,PARTIAL
+session rotation,Kite,rotationWhileOldHandshakeIsPendingConnectsOnlyTheLatestAndReplaysOnce,subscription replay not history,PASS
+owner loss,Kite,ownershipLossDuringHandshakeNeverConnectsQueuedGenerationOrReplays,synthetic handshake,PASS
+network or upgrade interruption,Kite,KiteTransportRecoveryTest,isolated transport slots,PARTIAL
+two connection labels and live tail,Dhan native,boundedAdmissionsAndConcurrentReplay,same writer. no provider socket claim,PARTIAL
+duplicate first economic event on a new session,both,fresh capture identity may be legitimate,provider retransmission lacking stable identity,UNVERIFIED
+live subscription roster continuity,both,no live acquisition authorized,unknown coverage,BLOCKED

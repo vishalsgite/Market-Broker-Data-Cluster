@@ -1,0 +1,10 @@
+stage,component,stimulus,baseline_observed,corrected_observed,reachability,test
+beforeD,KI-87,mapping lost before durable V57 with fresh head,0 of 4 reads,0 of 4 reads,existing guard protected predecessor,abruptOwnerLossCannotAuthorizePartialAfterExpiry
+beforeD,KI-87,mapping lost then both SQL TTLs expired and aliases removed,4 of 4 price 103 prior null,0 of 4 reads,managed SQL and Redis after child halt,abruptOwnerLossCannotAuthorizePartialAfterExpiry
+beforeD,KI-87,halt before worker with fresh head,0 of 4 reads,0 of 4 reads,existing guard protected predecessor,abruptOwnerLossCannotAuthorizePartialAfterExpiry
+beforeD,KI-87,halt before worker then expiry,4 of 4 price 103 prior null,0 of 4 reads,managed SQL and Redis after child halt,abruptOwnerLossCannotAuthorizePartialAfterExpiry
+beforeD,V57,older receipt,true on zero rows,false,direct actual record inside owner pin,delayedFailureCannotMoveTheRecoveryFrontierBack
+beforeD,V57,same receipt retry then lower frame,frame 1 incidents 3,frame 2 incidents 1,actual PostgreSQL,delayedFailureCannotMoveTheRecoveryFrontierBack
+beforeD,coverage,four reports one capture two epochs,four rows,one row,real spool and directory lease,identicalCaptureRefusalHasOneDurableCoordinateAcrossOwners
+ringBefore,Java admission,refuse then drain then sample,local_gap null current UNKNOWN inherited UNRESOLVED,true UNRESOLVED UNRESOLVED,intermediate build before Java ingress change,rejectedFrameIsCoverageUncertaintyEvenAfterDrainAndReplacement
+ringBefore,Kite fragment,reuse listener old close between new fragments,only 2,1 and 2,intermediate listener harness. normal client creates a new listener,aReplacementSocketNeverCompletesAnotherSocketsPartialMessage

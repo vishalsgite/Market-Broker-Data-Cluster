@@ -1,0 +1,14 @@
+suite,passed,failed,ignored,measured,filtered,seconds
+angel-decoder/unittests src/lib.rs,5,0,0,0,0,0.00
+angel-decoder/tests/packets.rs,12,0,0,0,0,0.00
+data-plane/unittests src/lib.rs,59,0,0,0,0,0.04
+data-plane/unittests src/bin/publish_demo.rs,0,0,0,0,0,0.00
+dhan-decoder/unittests src/lib.rs,4,0,0,0,0,0.00
+dhan-decoder/tests/packets.rs,11,0,0,0,0,0.00
+kite-decoder/unittests src/lib.rs,0,0,0,0,0,0.00
+kite-decoder/tests/parity.rs,12,0,0,0,0,0.00
+sidecar/unittests src/main.rs,19,0,0,0,0,0.02
+Doc-tests angel_decoder,0,0,0,0,0,0.00
+Doc-tests data_plane,0,0,0,0,0,0.00
+Doc-tests dhan_decoder,0,0,0,0,0,0.00
+Doc-tests kite_decoder,0,0,0,0,0,0.00

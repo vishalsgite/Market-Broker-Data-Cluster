@@ -2,6 +2,12 @@
 
 ## Current release boundary
 
+### VYT-E2E-02A.2d acquisition boundary
+
+A successor gateway with no valid quote head now requires a fresh capability-complete baseline for managed Kite quotes. V57 recovery changes are ordered and repairs must match the observed obligation version. Java reception gaps are sticky in the current gateway and sampled into V54. Repeated native refusal evidence no longer adds a received frame for the same capture. These are local safety controls. The original 236 unconfirmed captures and three separate memory obligations remain unresolved.
+
+See the [custody contract](../verification/VYT-E2E-02A.2d/04-CUSTODY-STATE-CONTRACT.md) and [qualification limits](../verification/VYT-E2E-02A.2d/24-REMAINING-GAPS.md). A sealed file, Kafka receipt, database commit, available quote and complete market coverage are independent claims. Keep live and shadow release gates unchanged.
+
 ### VYT-E2E-02A.2c-R1 completed candle and outbox corrections
 
 [Historical integrity review](../verification/VYT-E2E-02A.2c-R1/01-EXECUTIVE-VERDICT.md) covers completed-bar eligibility, generation-fenced archive delivery, conflicting revisions and bounded recovery. The earlier one-second close fixture is invalid. A declared clock before the bucket end is ineligible. SQL original-availability reconstruction and the latest Iceberg snapshot answer different questions. V59 requires coordinated dispatcher replacement. Historical completeness and production activation remain blocked.

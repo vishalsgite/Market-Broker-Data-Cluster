@@ -1,0 +1,11 @@
+# Remaining release gates
+
+**No production release.** The controls establish recovery properties under particular cuts. They do not establish continuous exchange coverage or end-to-end certification of every candle.
+
+* The original 236 unconfirmed coordinates and three volatile obligations remain separate and unresolved. Never mark them recovered from the synthetic reruns. Pre-callback provider gaps are of unknown cardinality.
+* KI-87 is partially contained. The independent successor rule needs retained gateway history. It cannot prove the lost maximum clock of an unrecorded observation. There is no atomic cross-service commit. An unavailable V57 store leaves coarser execution evidence. A full replacement restores the projection alone.
+* KI-96, KI-97 and KI-99 have direct local controls. KI-98 still needs a complete quality association from interrupted acquisition to each dependent consumer. V54 cannot identify the contents of a lost Java frame. The Java ring, queued socket work and async publication have volatile intervals. An unresolved interval blocks completeness claims even if the local data is internally consistent.
+* A late broker redelivery with a new source identity can be economically indistinguishable from a legitimate identical trade. No deduplication based on price and clock alone. Neither reconnect nor aggregate backfill proves original depth and transitions.
+* Owner fencing and transport availability are separate. The independent-host, database rollback to an earlier backup, physical media, machine power loss, production-scale backlog, real broker history and external storage recovery gates remain unverified. Process termination and injected I/O are not a physical power-failure test.
+* Retain G04, G16, G24, G25, open portions of KI-69 through KI-75, the inherited performance failures, legacy vintage uncertainty, live provider qualifications, native shadow restrictions and complete DhanHQ Pro readiness. The earlier archive writer and consumer assumptions still require coordinated deployment. New tests cannot amend those prior verdicts.
+* The chronological ledger exercises synthetic data. Test prices and account-free contract metadata do not establish coverage of the actual market. Physical retries, database rows, materialized results and economic effects remain separate counts.

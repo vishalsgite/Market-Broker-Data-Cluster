@@ -1,0 +1,20 @@
+route,field,evidence,interpretation,scope
+Kite,provider generation frame packet component,observed.csv and frames.csv,"10,000 exact keys and component zero. packet 4 reserved for unsupported neighbour",decoder through mapper
+Kite,master and token,00000000-0000-000c-0000-000000000022 plus seven input tokens,explicit fixture bindings. 514 appears twice per frame,mapper
+Kite,contract expiry strike CE PE,bindings.csv and MasterOverlapTest,fixture metadata from reference data. separate mapping controls,no invented packet contract fields
+Kite,venue and segment,Instrument and V56 qualified binding tests,supplied to price normalization and scoped quote,not intrinsic to LTP
+Kite,LTP and scale,price and scale,two decimals for these fixtures. repeated prices allowed,all 8 shapes
+Kite,last quantity average price cumulative volume,ltq avg volume,quote and full including volume zero. absent on index and LTP,explicit null
+Kite,buy and sell,buy sell,300 and 301 where supported,quote and full
+Kite,daily fields and previous close,open high low close,110 130 90 100. index wire ordering differs from tradable,absent on LTP
+Kite,OI OI high OI low,oi oiHigh oiLow,snapshot zero versus absent. 1800 and 1400 supplied,full only
+Kite,signed raw change and extension,change extension,-77 on indexes and -17 on 188. separate from return,wire fields
+Kite,price quantity order count and rank,depth,ordered first five bids then five asks in quantity:price:orders form,full only
+Kite,wire clocks,exchange lastTrade clock,seconds 1749999999 and 1749999988 where present. MISSING otherwise,no fallback as genuine
+Kite,receipt,receiptNs,epoch second 1750000000 plus captured nanoseconds. full Instant checked in Java,system ingress not availability
+Kite,canonical ID and active master,QuoteRecoveryTest and QuoteActivationTest,provider registration and rotation outside the raw wire shape,separate integration
+Dhan,security segment coordinates raw quantities,NativeContractTest,OI and prior components checked independently including unsigned 4294967295. no clock on OI,native shadow
+Dhan,typed component cardinality and known-at,ObservationJournal and NativeInbox,one packet may yield multiple components. cuts before and at admission,as-of journal
+Dhan,ordinary packet depth and numeric fields,Dhan decoder and semantic fixtures,synthetic layouts only,no specialist depth or provider qualification
+Candle,OHLC cumulative volume OI count,D2 BAR,100 105 100 104. delta 10. last OI 504. count 5,committed 1m bucket
+Archive,completion correction and ingestion,C1 EDGE and A2 LEDGER,"7,500 logical versions. 22-field comparison in preceding package",no underlying tick reconstruction

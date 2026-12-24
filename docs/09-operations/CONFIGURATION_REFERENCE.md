@@ -1,5 +1,11 @@
 # Configuration Reference
 
+## VYT-E2E-02A.2d custody and coverage
+
+No new deployment switch or migration. Preserve the gateway authority history, live scope restrictions and configuration-selected native mode. A deferred submission may wait in memory until the forced group is closed and renamed. Keep the default synchronous handoff where a volatile queue is unsuitable. Never count queue admission as a storage confirmation.
+
+The existing live authority check samples a sticky execution gap into V54. The gateway health details include marketCoverage and unrecordedQuoteFailures. UNRESOLVED requires assessment. UNKNOWN does not certify completeness. A successor may withhold quotes on LTP-only subscriptions until a qualified independent baseline becomes available. Do not reduce TTL or clear clock rows to bypass this requirement.
+
 ## VYT-E2E-02A.2c-R1 archive ownership
 
 V59 adds a per-row claim generation. The historical archive dispatcher uses the existing two-minute database lease, checks it before each send and conditions completion on its unexpired generation. Keep the configured publish acknowledgement deadline within the lease. A timeout or lease expiry can require redelivery. The broker does not enforce the SQL fence. Coordinate the cutover using [the recovery runbook](RUNBOOKS.md).

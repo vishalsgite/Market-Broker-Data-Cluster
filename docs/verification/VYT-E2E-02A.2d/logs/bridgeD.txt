@@ -1,0 +1,7 @@
+D2 BRIDGE stage=0 physical=5 offset=5 sql=5 ticks=4 high=104.00 vol=10 oi=504 coverage=UNRESOLVED
+D2 BRIDGE stage=1 physical=7 offset=7 sql=6 ticks=5 high=105.00 vol=10 oi=504 coverage=UNRESOLVED
+D2 VIEW nanoseconds=-1 status=BEFORE_KNOWLEDGE high=null
+D2 VIEW nanoseconds=0 status=AVAILABLE high=104
+D2 VIEW nanoseconds=59999999999 status=AVAILABLE high=104
+D2 VIEW nanoseconds=60000000000 status=AVAILABLE high=105
+D2 CLOCK evicted=6 expiredHead=true expiredClock=true rejected=99 price=105 oi=2500 vol=500 prior=null

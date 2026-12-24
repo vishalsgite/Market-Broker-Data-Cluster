@@ -1,0 +1,12 @@
+subject,seed,inputs,expected,observed,result,qualification
+Kite packet multiset,20261224,1250 frames of 9 packets,10000,10000,PASS,one unsupported ordinal per frame
+redelivery,20261224,same frame and capture,10000 equal events,10000 serialized matches,PASS,no broker inference
+truncated input,20261224,last byte missing,1250 empty decodes,1250 empty decodes,PASS,no partial recovery inferred
+field comparison,20261224,29 columns,0 discrepancies,0,PASS,29 includes depth ranks in one column
+frame receipts,20261224,1250 expected hashes,1250 identical,1250,PASS,field hashes include membership and order
+reference metadata controls,offline,CE PE and expiry substitutions,2 detected,2,PASS,fixture join capability only
+delivery mutation controls,offline,remove duplicate substitute price OI volume time depth absence,9 detected,9,PASS,packet multiset
+custody mutation controls,offline,duplicate contributor premature retirement erased gap,3 detected,3,PASS,independent negative ledger
+incident bitmap,prior trace,34087 spans,926764 represented,926764,PASS,236 still unresolved
+historical ledger,20261224,10000 submissions,7500 versions,7500 identical,PASS,22 fields per revision
+current raw history,none,real provider observations,unknown,unknown,UNVERIFIED,no live authority

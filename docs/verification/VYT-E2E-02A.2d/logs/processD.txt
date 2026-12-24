@@ -1,0 +1,16 @@
+D2 HALT mapping expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT mapping expired=true exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT queued expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT queued expired=true exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT mutated expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT mutated expired=true exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 MESSAGE H exit=72 sql=0
+D2 MESSAGE I exit=73 sql=0
+D2 MESSAGE recover exit=0 sql=0
+D2 MESSAGE J exit=74 sql=0
+D2 MESSAGE K exit=75 sql=1
+D2 DELIVERY physical=2 offset=2 raw=1 typed=1 oi=105 duplicateRaw=0
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  01:37 min
+[INFO] Finished at: 2026-12-24T10:30:00+05:30

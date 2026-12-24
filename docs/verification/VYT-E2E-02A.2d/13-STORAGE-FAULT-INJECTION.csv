@@ -1,0 +1,16 @@
+fault,type,evidence,expected disposition,limit
+create permission write partial force close rename,isolated Java I/O injection over temporary files,storageFailureKeepsEarlierEvidenceAndNeverConfirms,seven failed seals never confirm and preserve earlier evidence,no host permission or space change
+reserve and capacity,configured limits,diskLimitsOwnershipAndTornCaptureIsolation,reject before confirmation,no full physical disk
+torn writing member,real kill at D E F,realProcessTerminationAtSealingAndRetirement,quarantine remaining file with gap,no power cut
+bad digest or ambiguous binding,temporary file,quarantineAndMappingFencePreserveBytes,bytes retained for disposition,no repair inference
+missing ready file,removed fixture,missingReadyFileCannotBeReplayedFromAdmissionMemory and related controls,no in-memory substitution,see inventory for exact name
+damaged cursor,synthetic on-disk corruption,corruptPartialCursorPreservesSealedEvidence,no lost retained evidence,no production media
+cursor operation failure,controlled I/O,cursorFailureAndRecovery,recover from surviving member,no concurrent external modification
+lease or witness damage,controlled on disk,legacyAndDamagedWitnessesAreNeverAdopted,no unsupported clearance,local filesystem only
+writer shutdown while full,controlled barrier,cancellationWakesBlockedProducersAndPreservesHeldGroup,wake waiters and preserve gap,no host suspension
+incomplete refusal detail,disposable detail file,missingDetailCannotEraseAnOpenWitness,detail failure fences safe admission,no volume loss
+retry with changed bytes,disposable spool,sameCaptureConflictingRefusalIsRetainedWithoutDoubleCounting,two evidence rows one credited frame,unknown missing effects
+Kafka offline then unconfirmed reply,controlled send failure and real child restart,compiledProcessLostReplyRestartCommittedOffsetsSqlAndAsOf,same capture replay,no external cluster
+SQL failure,injected rollback,tickRollbackLeavesNoWorkAndCorrectionOutboxFailureRollsBackEveryAffectedFrame,no partial bar publication,no independent host failover
+Redis restart,disposable container,commandOutcomeFencingAndPopulatedUpgrade,verify current confirmed state only,no managed Redis service
+database reopen,retained test directory,ArchiveReplayTest,historical cuts agree,not a loss of authority history

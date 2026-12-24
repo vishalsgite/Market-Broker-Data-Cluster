@@ -1,0 +1,10 @@
+D2 HALT mapping expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT mapping expired=true exit=87 v57=0 reads=[true, true, true, true] price=103.00 prior=null
+D2 HALT queued expired=false exit=87 v57=0 reads=[false, false, false, false] price=null prior=null
+D2 HALT queued expired=true exit=87 v57=0 reads=[true, true, true, true] price=103.00 prior=null
+D2 V57 older=true retry=true lower=true {frame=1, incidents=3}
+D2 REFUSAL attempts=4 identities=1 rows=4
+[ERROR] Tests run: 3, Failures: 3, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  01:12 min
+[INFO] Finished at: 2026-12-24T10:20:44+05:30

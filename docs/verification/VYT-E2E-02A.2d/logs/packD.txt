@@ -1,0 +1,18 @@
+D2 BAR delayed=false duplicate=1 count=5 ohlc=100/105/100/104 vol=10 oi=504 revision=0 known=2026-12-15T04:46:00Z
+D2 BAR delayed=true duplicate=1 count=5 ohlc=100/105/100/104 vol=10 oi=504 revision=1 known=2026-12-15T04:46:00Z
+D2 LOAD rate=300 total=300 old=32 live=268 byLastOffer=283 tail=17 pending=0 gap=false
+D2 LOAD rate=700 total=700 old=32 live=668 byLastOffer=670 tail=30 pending=0 gap=false
+D2 LOAD rate=1000 total=1000 old=32 live=968 byLastOffer=949 tail=51 pending=0 gap=false
+D2 LOAD rate=0 total=300 old=32 live=268 byLastOffer=0 tail=300 pending=0 gap=false
+D2 KILL A replay=0 quarantine=0 pending=0 gap=true
+D2 KILL B replay=0 quarantine=0 pending=0 gap=true
+D2 KILL C replay=0 quarantine=0 pending=0 gap=true
+D2 KILL D replay=0 quarantine=1 pending=0 gap=true
+D2 KILL E replay=0 quarantine=1 pending=0 gap=true
+D2 KILL F replay=0 quarantine=1 pending=0 gap=true
+D2 KILL G replay=1 quarantine=0 pending=0 gap=true
+D2 KILL M replay=1 quarantine=0 pending=0 gap=true
+[ERROR] Tests run: 4, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  41.256 s
+[INFO] Finished at: 2026-12-24T10:26:50+05:30

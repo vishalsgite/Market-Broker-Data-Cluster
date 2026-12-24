@@ -1,0 +1,8 @@
+token,kind,expiry,strike,fixture
+265,INDEX,,,NIFTY Spot shape
+521,INDEX,,,India VIX shape
+257,EQ,,,configured constituent shape
+258,FUT,2025-06-26,,NIFTY futures shape
+514,CE,2025-06-19,25000,call
+770,PE,2025-06-19,25000,put
+1026,CE,2025-06-26,25000,second expiry

@@ -1,0 +1,5 @@
+D2 KITE frames=1250 packets=11250 unsupported=1250 valid=10000 replay=10000 truncated=1250
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  16.428 s
+[INFO] Finished at: 2026-12-24T10:27:18+05:30

@@ -1,0 +1,9 @@
+# Coverage is a separate decision
+
+The gateway health component reports local authority separately from marketCoverage. UNRESOLVED means a known local interruption or an undisposed predecessor. UNKNOWN supplies no affirmative coverage proof. Neither a healthy socket nor the gate being up means full history. Coverage is conservatively execution-scoped, not a list of definitely missing instruments.
+
+The Kite listener now reports abnormal current transport termination, partial assembly discontinuity, oversized rejection or expired session when the production sink is present. An uninspected queue overflow already has a capacity metric. It now also latches uncertainty instead of recording packet corruption. The registry check merges the sticky indicator with local custody into V54 local_gap. If the check cannot run or the JVM dies before it samples the bit, the pre-existing execution still awaits explicit disposition. That interval can be wider than the incident. There is no atomic claim for each Java raw frame.
+
+Native relay readiness independently includes ownership, worker, writer availability, uncertainty, quarantine, stalls, receipt and retirement evidence. Check pending, unconfirmed and withheld separately. A missing receipt is not equivalent to a refused frame. A torn detail file disables safe new native admissions. Subscriber availability, exact tick gaps and external recovery remain distinct.
+
+A gateway coverage warning must travel with any assessment of data from that interval. A candle over committed inputs may exist while coverage is unresolved. The current standalone candle schema cannot certify lossless provider coverage, and does not expose a complete per-bucket missing-delivery list. Withhold completeness claims and analytics admission for affected periods pending an independent audit. A later complete quote may restore **current** service without reconciling historical depth or transitions.

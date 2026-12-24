@@ -1,5 +1,9 @@
 # Runbooks
 
+## VYT-E2E-02A.2d acquisition recovery
+
+Use the [execution and custody procedure](../verification/VYT-E2E-02A.2d/21-OPERATIONAL-RECOVERY-RUNBOOK.md). Preserve gateway history, leases, unresolved coverage files, failure bounds, raw evidence and committed offsets together. Compare identities and original clocks before allowing dependent activity. A clean reconnect or successful repair of a current quote cannot certify an earlier candle or a missing depth transition. The previous archive owner fencing procedure remains in effect.
+
 ## VYT-E2E-02A.2c-R1 archive recovery
 
 1. Pause archive dispatchers and wait for old sends to finish. Preserve the outbox, origin and conflict tables, old payloads, consumer offsets and Iceberg snapshots. Apply V59 and start only upgraded dispatchers. Never mix old unconditional completion with fenced writes.

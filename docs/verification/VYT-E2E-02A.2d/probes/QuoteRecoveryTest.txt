@@ -1,0 +1,120 @@
+    private static QuoteSnapshot currentSource(int n) {
+        var q=expected(TOKEN,n,n==3?8:184);
+        var e=q.evidence();
+        return new QuoteSnapshot(TOKEN,q.lastPrice(),null,q.volume(),q.openInterest(),q.highPrice(),q.lowPrice(),
+                q.openPrice(),q.closePrice(),receipt(n),MasterOverlapTest.expected(1).toString(),
+                new QuoteSnapshot.Evidence(MasterOverlapTest.roster(1).versionId(),e.exchangeTime(),e.source(),
+                        new Delivery("KITE",Delivery.generationInProcess(),n,0,0),null,null,false,"NFO","NFO-OPT"),null);
+    }
+
+    public static class InterruptedOwner {
+        public static void main(String[] args) throws Exception {
+            var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                    "jdbc:postgresql://127.0.0.1:"+Integer.parseInt(args[0])+"/postgres","postgres","");
+            var m=new MasterOverlapTest.Run(ds);
+            var owner=GatewayGenerationTest.gateway(m.db);
+            owner.initialize();
+            var factory=new LettuceConnectionFactory("127.0.0.1",Integer.parseInt(args[1]));
+            factory.afterPropertiesSet();
+            var template=new com.marketdata.config.redis.RedisConfig().redisTemplate(factory,new JacksonConfig().objectMapper());
+            var jobs=new ArrayDeque<Runnable>();
+            var writer=QuoteAuthorityTest.cache(template,jobs::add,owner);
+            ReflectionTestUtils.setField(writer,"mapping",m.authority);
+            writer.updateQuoteCache(currentSource(1));
+            jobs.remove().run();
+            assertEquals(500L,writer.getLatestQuote(TOKEN).orElseThrow().openInterest());
+            writer.updateQuoteCache(currentSource(2));
+            assertEquals(1,jobs.size());
+            if ("mapping".equals(args[2])) {
+                m.db.execute("ALTER TABLE kite_activation_binding RENAME TO hidden_binding");
+                jobs.remove().run();
+                assertEquals(1L,owner.quoteOrder().outcomes().get(QuoteOrder.Outcome.UNRECORDED));
+                assertTrue(writer.getLatestQuote(TOKEN).isEmpty());
+            }
+            Runtime.getRuntime().halt(87);
+        }
+    }
+
+    @Test void abruptOwnerLossCannotAuthorizePartialAfterExpiry(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+        var exposed=new ArrayList<String>();
+        for (var point:List.of("mapping","queued")) try(var f=new Lab()) {
+            f.db.execute("UPDATE kite_master_activation SET requested_at='2025-06-12 04:23Z', mapped_at='2025-06-12 04:24Z', applied_at='2025-06-12 04:25Z'");
+            QuoteAuthorityTest.revoke(f.db,f.owner);
+            var cp=temp.resolve("cp");
+            java.nio.file.Files.writeString(cp,"-classpath \""+System.getProperty("java.class.path").replace((char)92,'/')+"\"");
+            var out=temp.resolve("child-"+point);
+            var child=new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                    "@"+cp,InterruptedOwner.class.getName(),""+f.pg.getPort(),""+f.redis.getMappedPort(6379),point)
+                    .redirectErrorStream(true).redirectOutput(out.toFile()).start();
+            try {
+                assertTrue(child.waitFor(75,TimeUnit.SECONDS));
+                if (child.exitValue()!=87) System.err.println(java.nio.file.Files.readString(out).lines()
+                        .filter(l->l.startsWith("Exception") || l.startsWith("Caused by:")).toList());
+                assertEquals(87,child.exitValue());
+            } finally { if (child.isAlive()) child.destroyForcibly(); }
+            if ("mapping".equals(point)) f.db.execute("ALTER TABLE hidden_binding RENAME TO kite_activation_binding");
+            assertEquals(0,f.db.queryForObject("SELECT count(*) FROM kite_quote_recovery",Integer.class));
+            for(boolean expire:List.of(false,true)) {
+                if (expire) {
+                    f.db.execute("UPDATE gateway_quote_head SET valid_until=clock_timestamp()-interval '1 s'");
+                    f.db.execute("UPDATE kite_quote_clock SET valid_until=clock_timestamp()-interval '1 s'");
+                    for (String key:List.of("mds:quote:token:"+TOKEN,"mds:quote:"+MasterOverlapTest.expected(1)))
+                        f.template.delete(List.of(key,key+":ts",key+":authority"));
+                }
+                var id=f.db.queryForObject("select owner_id from live_gateway_ownership",UUID.class);
+                assertEquals(1,GatewayGenerationTest.fence(f.db,id,expire?3:2));
+                var owner=GatewayGenerationTest.gateway(f.db);
+                owner.initialize();
+                var cache=QuoteAuthorityTest.cache(f.template,Runnable::run,owner);
+                ReflectionTestUtils.setField(cache,"mapping",f.m.authority);
+                assertTrue(cache.getLatestQuote(TOKEN).isEmpty());
+                cache.updateQuoteCache(currentSource(3));
+                var scope=new com.marketdata.observation.MarketObservation.Scope("KITE",Delivery.generationInProcess(),
+                        "NFO","NFO-OPT",TOKEN,MasterOverlapTest.expected(1),MasterOverlapTest.roster(1).versionId(),
+                        LocalDate.of(2025,6,12),com.marketdata.observation.MarketObservation.Role.LIVE);
+                var cold=QuoteAuthorityTest.cache(f.template,Runnable::run,owner);
+                ReflectionTestUtils.setField(cold,"mapping",f.m.authority);
+                var visible=cache.getLatestQuote(TOKEN);
+                var reads=List.of(visible.isPresent(),cache.getBoundQuote(scope).isPresent(),
+                        cache.getAllL1Quotes().containsKey((long)TOKEN),cold.getLatestQuote(TOKEN).isPresent());
+                System.out.printf("D2 HALT %s expired=%s exit=87 v57=0 reads=%s price=%s prior=%s%n",point,expire,reads,
+                        visible.map(QuoteSnapshot::lastPrice).orElse(null),visible.map(QuoteSnapshot::prior).orElse(null));
+                if (reads.contains(true)) exposed.add(point+":"+expire);
+                if (expire) {
+                    cache.updateQuoteCache(currentSource(5));
+                    var recovery=cache.getLatestQuote(TOKEN).orElseThrow();
+                    assertEquals(px(105),recovery.lastPrice());
+                    assertEquals(2500L,recovery.openInterest());
+                    assertNull(recovery.prior());
+                }
+            }
+        }
+        assertTrue(exposed.isEmpty(),exposed.toString());
+    }
+
+    private static boolean failure(Lab f,QuoteSnapshot q) throws Exception {
+        var type=Class.forName("com.marketdata.persistence.writer.QuoteRecovery");
+        return f.owner.withQuotePin(j->ReflectionTestUtils.<Boolean>invokeMethod(type,"record",j,f.m.authority,
+                q,f.owner.generation(),QuoteOrder.Outcome.RETRYABLE));
+    }
+
+    @Test void delayedFailureCannotMoveTheRecoveryFrontierBack() throws Exception {
+        try(var f=new Lab();var pool=Executors.newVirtualThreadPerTaskExecutor()) {
+            f.db.execute("UPDATE kite_master_activation SET requested_at='2025-06-12 04:23Z', mapped_at='2025-06-12 04:24Z', applied_at='2025-06-12 04:25Z'");
+            var first=currentSource(1);
+            var second=currentSource(2);
+            var ready=new CountDownLatch(1);
+            var late=pool.submit(()->{assertTrue(ready.await(10,TimeUnit.SECONDS));return failure(f,first);});
+            assertTrue(failure(f,second));
+            ready.countDown();
+            boolean older=late.get(10,TimeUnit.SECONDS);
+            boolean retry=failure(f,second);
+            boolean equal=failure(f,variant(first,first.evidence().delivery(),receipt(2),first.evidence().masterVersion(),
+                    first.canonicalInstrumentId(),"NFO","NFO-OPT",100L,500L));
+            var state=f.db.queryForMap("SELECT frame,incidents FROM kite_quote_recovery");
+            System.out.printf("D2 V57 older=%s retry=%s lower=%s %s%n",older,retry,equal,state);
+            assertAll(()->assertFalse(older),()->assertFalse(retry),()->assertFalse(equal),
+                    ()->assertEquals(2L,state.get("frame")),()->assertEquals(1L,state.get("incidents")));
+        }
+    }
+}

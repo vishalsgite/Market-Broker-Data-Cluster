@@ -1,0 +1,14 @@
+    @Test void identicalCaptureRefusalHasOneDurableCoordinateAcrossOwners() throws Exception {
+        var cfg=small(50);
+        var same=frame(cfg,90,oi(90));
+        for(int run=0;run<2;run++)try(var disk=new NativeSpool(cfg)) {
+            disk.lost(same,"STORAGE_UNAVAILABLE");
+            disk.lost(same,"STORAGE_UNAVAILABLE");
+            assertTrue(disk.coverageGap());
+        }
+        var lines=java.nio.file.Files.readAllLines(dir.resolve("coverage.refusals"));
+        System.out.printf("D2 REFUSAL attempts=4 identities=1 rows=%d%n",lines.size());
+        assertEquals(1,lines.size());
+        assertTrue(JSON.readTree(lines.getFirst()).path("missingTicks").isNull());
+    }
+}

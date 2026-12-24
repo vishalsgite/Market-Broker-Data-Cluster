@@ -1,0 +1,11 @@
+route,evidence,memory_stage,durable_stage,refusal_or_interruption,qualification
+Gateway,gateway_execution and live_gateway_ownership,before initialization no admission,synchronous V54 generation claim,unresolved execution until disposition,PASS for local authority
+Kite Java,Delivery.Capture plus owned frame,ingestion ring and TickCustody,Kafka ack or successfully stored fallback as applicable,V54 interval and explicit ring refusal. pre-ack RAM loss possible,PARTIAL
+Dhan Java,per-attempt fragment buffer,complete message dispatched to bridge,no Java price journal on this route,truncation or unforwarded signal and native interval if enabled,PARTIAL
+Native deferred,captured frame and pending future,writer admission and bounded group,valid sealed ready file with successful completion,epoch or refusal detail. writing remnants quarantined,PASS for process cuts
+Native synchronous,capture and caller,before seal returns,same file contract,failed seal leaves uncertainty,PASS for tested scope
+Native Kafka,matched receipt,IPC and send,broker receipt before retirement,lost receipt replays same delivery,PASS for synthetic test
+Consumer,packet coordinate,poll and transaction,raw and typed commit before offset,repeat after lost offset,PASS for synthetic test
+Quote,token lane and V57 if recorded,queued projection,current SQL revision with matching Redis aliases,no raw custody inference,PARTIAL
+Candle,contributor delivery,in-memory aggregate,committed source and derived reconstruction,late revision retains original cutoff,PARTIAL
+Archive,logical version,pre-intent,outbox transaction,claim fencing and replay do not certify Iceberg commit,PARTIAL

@@ -1,0 +1,12 @@
+test,boundary,expected,scope
+GatewayGenerationTest,claim and rotation,ten contenders and hundred fenced rotations,local coordination
+independentJvmDeathDoesNotAuthorizeTakeover,unplanned termination,replacement blocked until explicit fence,local SQL
+rejectedFrameIsCoverageUncertaintyEvenAfterDrainAndReplacement,lost Java handoff,old gap true and successor unresolved,V54
+revokedBatchNeverLeaksThroughAnyReader,48 queued and 24 authorized,0 queued visible and 0 revoked or successor exposure,managed Redis
+abruptOwnerLossCannotAuthorizePartialAfterExpiry,restart after failed material predecessor,expired missing head does not admit LTP,managed V56
+delayedFailureCannotMoveTheRecoveryFrontierBack,older or duplicate callback,no changed row and no increment,V57
+independentBoundsAndStaleRepairRace,stale repair version,reject update then full 106 repairs current revision,V57
+qualifiedReassignmentRepairsOnlyNewContract,token reused,independent baseline with no old prior,local mapping
+masterRollbackAndTrustedSourceReplacement,A B A plus source change,clock and binding checks,managed projection
+GatewayCustodyTest,fenced intake and poll,no unauthorized insert,synthetic
+operator replacement on independent hosts,provider socket and filesystem,external exclusion and observation needed,UNVERIFIED

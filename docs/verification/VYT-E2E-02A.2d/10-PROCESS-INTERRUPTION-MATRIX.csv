@@ -1,0 +1,15 @@
+point,controlled_stop,technique,recoverable,quarantined,remaining,anchor
+A,before writer submission,forced child stop,0,0,open interval,D2 KILL A
+B,after capacity check before seal authorization returns,forced child stop,0,0,open interval,D2 KILL B
+C,group serialization begins,forced child stop,0,0,open interval,D2 KILL C
+D,written before file force,forced child stop,0,1,open interval. writing remnant,D2 KILL D
+E,forced before close,forced child stop,0,1,open interval. writing remnant,D2 KILL E
+F,closed before rename,forced child stop,0,1,open interval. writing remnant,D2 KILL F
+G,renamed before index and completion,forced child stop,1,0,replayed. interval still open,D2 KILL G
+H,after admission before send,child halt 72,1,0,reopened at I,D2 MESSAGE H
+I,producer flushed before application reads acknowledgement,child halt 73,1,0,two physical records. broker client may already have received response,D2 MESSAGE I
+J,consumer poll before SQL,child halt 74,Kafka,0,zero SQL before restart,D2 MESSAGE J
+K,SQL committed before offset,child halt 75,Kafka and SQL,0,one typed effect. two offsets consumed,D2 MESSAGE K
+L,after Redis command before SQL commit,child halt 87,no V57 for failed update,NA,withheld through expiry. no raw assertion,D2 HALT mutated
+M,before removal after receipt validation,forced child stop,1,0,replayed. interval still open,D2 KILL M
+N,incumbent active and contender blocked,forced owner stop,gateway generation survives,NA,explicit fence still required. mid-operator transaction kill unverified,independentJvmDeathDoesNotAuthorizeTakeover

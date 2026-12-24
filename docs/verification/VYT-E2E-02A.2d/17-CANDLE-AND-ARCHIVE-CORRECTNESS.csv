@@ -1,0 +1,9 @@
+test,stage,offers_or_offset,sql_including_seed,bucket_count,open,high,low,close,volume,oi,revision,knowledge,coverage
+D2 BAR,ordered plus duplicate high,6 target,6,5,100,105,100,104,10,504,0,2026-12-15T04:46:00Z,fixture only
+D2 BAR,delayed plus duplicate high,6 target,6,5,100,105,100,104,10,504,1,2026-12-15T04:46:00Z,fixed worker clock
+D2 BRIDGE,before high arrives,5,5,4,100,104,100,104,10,504,0,2026-12-15T04:46:00Z,UNRESOLVED
+D2 BRIDGE,owner replaced and high redelivered,7,6,5,100,105,100,104,10,504,1,2026-12-15T04:47:00Z,UNRESOLVED
+D2 VIEW,before initial availability,NA,NA,NA,NA,unavailable,NA,NA,NA,NA,NA,04:45:59.999999999Z,UNRESOLVED
+D2 VIEW,at initial availability,NA,NA,NA,NA,104,NA,NA,NA,NA,0,04:46:00Z,UNRESOLVED
+D2 VIEW,before correction,NA,NA,NA,NA,104,NA,NA,NA,NA,0,04:46:59.999999999Z,UNRESOLVED
+D2 VIEW,at correction,NA,NA,NA,NA,105,NA,NA,NA,NA,1,04:47:00Z,UNRESOLVED

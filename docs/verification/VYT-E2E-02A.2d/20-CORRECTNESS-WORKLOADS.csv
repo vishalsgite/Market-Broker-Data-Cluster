@@ -1,0 +1,5 @@
+rate,total,retained,offered,received,valid,admitted,durable,during,after,recovered,pending,refused,missing,incorrect,duplicate,gap
+300,300,32,268,268,268,268,268,286,14,32,0,0,0,0,0,0
+700,700,32,668,668,668,668,668,669,31,32,0,0,0,0,0,0
+1000,1000,32,968,968,968,968,968,961,39,32,0,0,0,0,0,0
+0,300,32,268,268,268,268,268,0,300,32,0,0,0,0,0,0

@@ -1,0 +1,12 @@
+boundary,physical,expected_logical,observed_logical,additional_effect,basis,limit
+Dhan OI replay,2,1,1,0,raw and typed SQL plus offset 2,fixture packet serialization
+native shadow,12,9,9,0,three repeats and eight typed components,not nine LTP events
+Kite admission replay,4,3,3,0,R23 KAFKA,synthetic active mapping
+Kite mixed frames,20000 valid decodes,10000 repeated keys,10000 keys,NA,serialized values identical,no consumer in that case
+Java committed tick bridge,7,6,6,0,same delivery of high twice,one seed outside bucket
+Java target minute,6 target deliveries,5,5,0,volume 10 and final OI 504,one delayed correction
+historical replay,10000,7500,7500,0,matched all fixture rows,source assertions
+archive valid records,5,3,3,0,one visible value per cutoff,local SQL and Iceberg
+archive conflict,2,0 eligible,0 eligible,0,ambiguous input withheld,both physical records exist
+refusal ledger,4 notices,1 capture,1 capture,0,D2 REFUSAL,no claim about number of missing ticks
+new connection duplicate economic value,unknown,unknown,unknown,unverified,delivery coordinates determine replay,no exchange sequence inference

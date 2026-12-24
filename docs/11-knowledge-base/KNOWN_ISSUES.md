@@ -1,5 +1,13 @@
 # Known Issues
 
+## VYT-E2E-02A.2d acquisition findings
+
+* **KI-87 follow-up**. With retained head evidence the reviewed stale prior was withheld. After expiry, a successor could expose a partial quote lacking its required history. Managed replacements now need a complete fresh baseline. Earlier raw bytes and unrecorded economic clocks remain unproven. See the [crash evidence](../verification/VYT-E2E-02A.2d/07-KI87-ROOT-CAUSE-AND-REMEDIATION.md).
+* **KI-96**. Earlier V57 callbacks could report success on an unchanged row or move a tied position backwards. Monotonic bounds and versioned repair cover the local cases. Incidents count accepted changes to the aggregate.
+* **KI-97**. Repeated native refusal reports could count a received frame repeatedly. New appends compare the existing bounded ledger. Reconcile legacy entries by identity. Never infer original tick counts.
+* **KI-98**. A Java ring refusal could leave gateway coverage unspecified after drain. The current gateway now reports the gap and persists it at the next successful check. Without that sample an execution remains the coarser witness. A known gap can coexist with an otherwise valid committed candle. An independently complete per-instrument coverage certificate is still unavailable.
+* **KI-99**. Reusing one Kite listener could lose a fragment on a retired socket close. An isolated regression exercises replacement and delayed callbacks. The normal Java client creates distinct listeners. Physical network continuity remains unqualified.
+
 ## VYT-E2E-02A.2c-R1 review
 
 * **KI-93**. A premature completed close was readable in reconstructed history and passed stream validation. The new guards reject impossible clocks. Survey legacy payloads and preserve questionable evidence for review. Earlier availability claims remain unqualified.

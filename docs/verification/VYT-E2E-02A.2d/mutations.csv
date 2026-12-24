@@ -1,0 +1,15 @@
+mutation,detected,basis
+absence,yes,packet multiset
+depth,yes,packet multiset
+duplicate,yes,packet multiset
+duplicate_contribution,yes,offline custody
+erased_gap,yes,offline custody
+expiry,yes,reference fixture
+oi,yes,packet multiset
+option_side,yes,reference fixture
+premature_retirement,yes,offline custody
+price,yes,packet multiset
+remove,yes,packet multiset
+replace_id,yes,packet multiset
+timestamp,yes,packet multiset
+volume,yes,packet multiset
