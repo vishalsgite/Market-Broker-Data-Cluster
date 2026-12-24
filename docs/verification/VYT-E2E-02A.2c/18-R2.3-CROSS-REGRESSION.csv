@@ -1,0 +1,14 @@
+case,entry or control,observation,scope,verdict
+outage after validation,QuoteRecoveryTest.interruptedSecondLookupAfterValidation,103 has prior OI 1000 volume 200 OHLC 101/106/92/100 floor 10:00:02,same quote fixture,PASS
+price 99 then 105,QuoteRecoveryTest,regressive price rejected then valid price accepted,economic guard,PASS
+archive recovered projection inputs,CommittedTickPersistenceTest.reconcile,4 Kafka physical 3 SQL 3 replay and 3 matched GZIP identities including provenance,ticks archived separately from cache,PASS
+repeated identical physical tick,same fixture,no duplicate SQL tick and 3 aggregator callbacks,complete joint candle not established,PARTIAL
+index absent OI and volume,QuoteRecoveryTest.instrumentFamiliesThroughManagedCache,index VIX and equity baseline recover,index summary cannot invent absent volume,PASS
+derivative explicit zero,CandleCorrectionEngineTest and ArchiveReplayTest,zero distinct from prior and from null,independent corrections and SQL replay,PASS
+old contract during reassignment and rollback,ArchiveVintageTest and QuoteActivationTest,PE does not overwrite CE history and active price floor protected on return,replayed stale quote may be withheld,PASS
+source and owner replacement,QuoteRecoveryTest,unproved successors withheld and qualified baselines independently gated,no distributed takeover proof,PASS
+mapping before and during gap request,HistoricalDataServiceImplTest,missing or changed proof suppresses write,controlled data provider,PASS
+publication interval changes,ArchiveVintageTest,mixed mapping refused,active provider not switched,PASS
+recovered tick original knowledge,CommittedTickPersistenceTest and ArchiveReplayTest,tick receipt preserved and declared revision clocks unchanged,no single complete original knowledge proof across destinations,PARTIAL
+historical gaps,R1 and R2,236 receipt coordinates and 3 memory obligations open,retained uncertainty,BLOCKED
+mapping outage at archive insert after C,ArchiveEdges,original PE recovered with OI zero and no active token,KRaft and PostgreSQL,PASS

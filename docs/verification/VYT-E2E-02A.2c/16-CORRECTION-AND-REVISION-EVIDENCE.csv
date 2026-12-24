@@ -1,0 +1,11 @@
+obligation,test,observation,status,boundary
+late tick without OI,partialTickWithoutOpenInterestPreservesPersistedCandleOpenInterest,prior 15 remains,PASS,correction engine unit
+late tick with zero OI,explicitZeroOpenInterestReplacesPersistedValue,15 becomes 0,PASS,correction engine unit
+revision numbering,propagatesAppliedCorrectionSequenceFromRepositoryIntoPublishedRecord,repository sequence propagated,PASS,engine callback
+correction write rollback,correctionAuditRollsBackWhenCandleUpsertFails,transaction rollback and no success event,PASS,controlled transaction
+original provider,claimMustRetainTheRecordedProvider,KITE read from original payload,PASS,disposable PostgreSQL
+mandatory archive outage,archiveFailureMustLeaveARecoverableCorrection,status retryable after receipt,PASS,controlled publisher
+out-of-order arrival,ArchiveReplayTest,0 2 1 1 stores 0 1 2,PASS,2500 synthetic buckets
+revision query,ArchiveRevisionHistory.liveAt,100 then 102 then 101 by original knowledge,PASS,direct SQL on declared clocks
+earlier data without time evidence,ArchiveReplayTest,UNKNOWN_KNOWLEDGE,PASS,legacy never assigned a retroactive time
+true provider replacement between correction and dispatch,LiveMarketDataProvider fixed Kite,cause not reachable under active default,UNVERIFIED,no provider activation

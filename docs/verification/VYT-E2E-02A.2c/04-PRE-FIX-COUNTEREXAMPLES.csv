@@ -1,0 +1,8 @@
+risk,attempt,production entry,control and observed output,finding,corrected check,scope
+01,redVintage,HistoricalArchiveEventPublisher.publishCandleOrThrow,AMBIGUOUS_MULTIPLE_IDENTITIES false 1,FAIL,mixed interval refused and zero rows,Spring mapping and PostgreSQL outbox with isolated dispatcher
+02,redEvidence,JdbcCandleCorrectionOutboxRepository.claim,PROVIDER null,FAIL,recorded KITE retained,fixed current Kite made an actual switch unproved
+03,redVintage,JdbcHistoricalArchiveOutboxRepository.insertPending,0 conflicts and 1 row,FAIL,4 conflicts and 1 unchanged row,real PostgreSQL financial and token conflicts
+04,redVintage,CandleCorrectionOutboxDispatcher.dispatchNow,claimById then markPublished,FAIL,markFailed on absent archive effect,real dispatcher with controlled receipt and repository
+05,redEvidence,CanonicalInstrumentIdResolver.captured,LEGACY false KITE,PASS,legacy remains unavailable,managed resolver without original wire proof
+06,redVintage,DhanHistoricalClient.fetchCandles,DHAN false 1,FAIL,expired window denied with 0 HTTP calls,synthetic adapter transport
+07,redVintage,StalePartitionReprocessingScheduler,only findPendingReprocess,FAIL,beginReprocessing after qualified session,collaborators controlled and scheduler real

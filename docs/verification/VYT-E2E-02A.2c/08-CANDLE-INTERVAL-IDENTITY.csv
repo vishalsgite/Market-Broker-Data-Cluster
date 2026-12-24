@@ -1,0 +1,13 @@
+case,observed,boundary,verdict,evidence
+10:00 to 10:05 with 10:02:30 reassignment,AMBIGUOUS_MULTIPLE_IDENTITIES refused zero intents,publisher plus SQL,PASS,ArchiveVintageTest
+end exactly at reassignment,CE only,half-open interval,PASS,ArchiveVintageTest
+start exactly at reassignment,PE only,half-open interval,PASS,ArchiveVintageTest
+end 1ns past reassignment,refused,KiteMappingAuthority and Dhan historical coverage,PASS,ArchiveVintageTest
+activation unavailable during first second of B,refused despite previous successful publication,publisher,PASS,ArchiveVintageTest
+same UUID contiguous qualified intervals,coverage union may qualify and single-activation guard can still withhold,two distinct policies,PARTIAL,CanonicalInstrumentMappingServiceImpl and KiteMappingAuthority
+pre-open installation after midnight,session claim attempted,controlled calendar,PASS,StalePartitionReprocessingSchedulerTest
+holiday or missing session,no eligible session unless matching configured segment,code only,UNVERIFIED,sessionIdentity
+provider changed during gap recovery,mismatched provider not eligible on live path,service collaborators,PASS,HistoricalDataServiceImplTest
+mixed bucket already assembled,withhold when full coverage unavailable,archive test and publisher checks only,PARTIAL,no contract splitting or integrated live rollover
+correction days after close,same original provider and entire interval required,dispatcher plus repository evidence,PARTIAL,no real provider switch
+calendar-spanning daily or closed-market intervals,may stay pending across a coverage gap,fail closed,PARTIAL,no inference from inactive hours

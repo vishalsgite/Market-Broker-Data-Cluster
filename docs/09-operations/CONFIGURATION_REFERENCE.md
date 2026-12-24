@@ -1,5 +1,11 @@
 # Configuration Reference
 
+## VYT-E2E-02A.2c historical archive
+
+Install V58 after V57. Retain V38, the master/contract history, the correction outbox and all manifests. Use the existing `marketdata.historical.archive.outbox` settings. The defaults are 10 maximum attempts, batches of 200, a 15000 ms sweep interval and 10 seconds for `publish-ack-timeout-seconds`. The latter also bounds acknowledgement waits on historical stream and legacy archive spool replay. An elapsed timeout leaves publication uncertain.
+
+Fixed-contract history requires one qualified historical interval. V10 chart identity must predate the requested Dhan period and agree with both mapping histories. The configured trading calendar determines reprocessing eligibility. New Iceberg metadata fields are optional and need table schema evolution permission. No provider, product, authentication or BANKNIFTY setting is enabled by this change. Keep live acquisition and automatic failover disabled.
+
 ## R5A-R2.3 derived quote authority
 
 Apply additive V57 during a coordinated stop. The existing queue capacity and Redis TTL still bound admission and cache life. Neither sets a recovery deadline. Repair uses canonical instrument class, delivery evidence and the pinned activation. No new provider toggle. The gateway diagnostic snapshot includes fixed quote outcome counters. A missing mapping or outstanding obligation is a reason to investigate even with zero queue depth.

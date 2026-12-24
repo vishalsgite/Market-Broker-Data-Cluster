@@ -1,0 +1,59 @@
+group,field,origin,evidence store,control,limit
+identity,provider,direct or adapter-pinned,V38 and Iceberg,ArchiveReplayTest plus DataLakeArchiveJobIntegrationTest,Dhan archive token is local lookup coordinate
+identity,providerInstrumentToken,direct or adapter-pinned,V38 and Iceberg,ArchiveReplayTest plus DataLakeArchiveJobIntegrationTest,Dhan archive token is local lookup coordinate
+identity,Dhan security ID,configured chart binding,V10 and validated native composite,ArchiveVintageTest,missing immutable per-bar V10 binding in archive
+identity,Dhan exchange segment,configured chart binding,V10 and validated native composite,ArchiveVintageTest,missing immutable per-bar V10 binding in archive
+identity,exchange,canonical reference,V38 and historical table,ArchiveReplayTest,legacy entries need independent evidence
+identity,segment,canonical reference,V38 and historical table,ArchiveReplayTest,legacy entries need independent evidence
+identity,trading symbol,canonical reference,V38 and historical table,ArchiveReplayTest,legacy entries need independent evidence
+identity,canonical instrument ID,canonical reference,V38 and historical table,ArchiveReplayTest,legacy entries need independent evidence
+identity,master version,capture and V56 decision,wire master where present and V56 SQL bindings,ArchiveVintageTest and MasterOverlapTest,no embedded per-summary activation history
+identity,mapping version,capture and V56 decision,wire master where present and V56 SQL bindings,ArchiveVintageTest and MasterOverlapTest,no embedded per-summary activation history
+identity,activation generation,capture and V56 decision,wire master where present and V56 SQL bindings,ArchiveVintageTest and MasterOverlapTest,no embedded per-summary activation history
+identity,underlying,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+identity,instrument type,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+identity,expiry,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+identity,strike,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+identity,option type,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+identity,lot size,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+identity,tick size,authoritative instrument references,contract and master snapshots,MasterOverlapTest and DhanHistoricalClientTest,full vintage not independently recoverable if SQL evidence is missing
+market,open,acquired or aggregated,SQL JSON decimal and Iceberg decimal(18 4),ArchiveReplayTest and ArchiveRecordValidator,reject unsupported decimal precision
+market,high,acquired or aggregated,SQL JSON decimal and Iceberg decimal(18 4),ArchiveReplayTest and ArchiveRecordValidator,reject unsupported decimal precision
+market,low,acquired or aggregated,SQL JSON decimal and Iceberg decimal(18 4),ArchiveReplayTest and ArchiveRecordValidator,reject unsupported decimal precision
+market,close,acquired or aggregated,SQL JSON decimal and Iceberg decimal(18 4),ArchiveReplayTest and ArchiveRecordValidator,reject unsupported decimal precision
+market,volume,acquired or aggregated cumulative transition,64-bit summary and optional raw tick,ArchiveReplayTest and ArchiveRecordDeserializationSchemaTest,summary requires supplied quantity even for index. No manufactured zero
+market,open interest,provider if supplied,nullable V38 and Iceberg and optional raw tick,ArchiveReplayTest and CandleCorrectionEngineTest,absent OI preserved separately from zero
+market,previous close,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,OI day high,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,OI day low,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,last traded price,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,last traded quantity,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,average traded price,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,total buy quantity,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,total sell quantity,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,bid depth,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,ask depth,where supplied on real-time form,applicable TickEntity and provenance in SQL and GZIP,CommittedTickPersistenceTest and QuoteRecoveryTest,excluded from summary. Not every optional field populated by integration fixture
+market,index-change raw value,provider wire where acquired,wire evidence if retained,KI-70 and existing packet tests,unverified end-to-end archive survival across all routes
+market,implied volatility,requested rolling response,separate rolling contract,DhanRollingOptionClientTest and RollingOptionIngestionPostgresTest,full external series parity unverified
+market,underlying price,requested rolling response,separate rolling contract,DhanRollingOptionClientTest and RollingOptionIngestionPostgresTest,full external series parity unverified
+market,actual relative-series strike,requested rolling response,separate rolling contract,DhanRollingOptionClientTest and RollingOptionIngestionPostgresTest,full external series parity unverified
+time,exchange event,tick and wire clock,tick SQL and GZIP plus provenance,CommittedTickPersistenceTest,unavailable from ordinary summary where not provided
+time,last trade,tick and wire clock,tick SQL and GZIP plus provenance,CommittedTickPersistenceTest,unavailable from ordinary summary where not provided
+time,system receipt,tick and wire clock,tick SQL and GZIP plus provenance,CommittedTickPersistenceTest,unavailable from ordinary summary where not provided
+time,provider publication time,unavailable on tested bars,no substitution,archive contract inspection,provider clock unknown
+time,original known-at,declared live producer availability or unknown,V38 optional JSON and Iceberg known_at_iso,checkClock and DataLakeArchiveJobIntegrationTest,not equivalent to receipt or physical database commit
+time,archive ingestion,writer Instant,V38 JSON and typed Iceberg timestamp plus exact ISO,ArchiveReplayTest and DataLakeArchiveJobIntegrationTest,typed timestamp alone has limited precision
+time,database persistence,storage and operation clocks,outbox created_at and execution result,source inspection,exact transaction commit or first queryable instant not measured
+time,replay time,storage and operation clocks,outbox created_at and execution result,source inspection,exact transaction commit or first queryable instant not measured
+time,bucket start,contract interval,V38 payload and Iceberg timestamp,ArchiveReplayTest and ArchiveVintageTest,microsecond index. Exact JSON comparison. Finer lake buckets rejected
+time,bucket end,contract interval,V38 payload and Iceberg timestamp,ArchiveReplayTest and ArchiveVintageTest,microsecond index. Exact JSON comparison. Finer lake buckets rejected
+origin,source job,producer evidence,V38 and Iceberg plus V58 origin,ArchiveReplayTest and HistoricalArchiveOutboxPostgresTest,V58 duplicate job links stay in SQL
+origin,source chunk,producer evidence,V38 and Iceberg plus V58 origin,ArchiveReplayTest and HistoricalArchiveOutboxPostgresTest,V58 duplicate job links stay in SQL
+origin,source system,producer evidence,V38 and Iceberg plus V58 origin,ArchiveReplayTest and HistoricalArchiveOutboxPostgresTest,V58 duplicate job links stay in SQL
+origin,record ID,producer evidence,V38 and Iceberg plus V58 origin,ArchiveReplayTest and HistoricalArchiveOutboxPostgresTest,V58 duplicate job links stay in SQL
+origin,archive sequence,producer evidence,V38 and Iceberg plus V58 origin,ArchiveReplayTest and HistoricalArchiveOutboxPostgresTest,V58 duplicate job links stay in SQL
+origin,delivery identity,wire observation,tick and native evidence stores,CommittedTickPersistenceTest and historical native controls,excluded from OHLCV job record
+origin,packet position,wire observation,tick and native evidence stores,CommittedTickPersistenceTest and historical native controls,excluded from OHLCV job record
+origin,revision,corrected event,correction intent and archive source sequence and knownAt,CandleCorrectionOutboxDispatcherTest and ArchiveReplayTest,no invented time on legacy versions
+origin,correction identity,corrected event,correction intent and archive source sequence and knownAt,CandleCorrectionOutboxDispatcherTest and ArchiveReplayTest,no invented time on legacy versions
+origin,correction availability,corrected event,correction intent and archive source sequence and knownAt,CandleCorrectionOutboxDispatcherTest and ArchiveReplayTest,no invented time on legacy versions

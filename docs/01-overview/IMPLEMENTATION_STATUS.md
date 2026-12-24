@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-02A.2c historical identity and replay
+
+[Evidence and limits](../verification/VYT-E2E-02A.2c/01-EXECUTIVE-VERDICT.md) cover full-interval archive qualification, original correction identity, explicit conflict retention, SQL version cutoffs and local Flink round trips. V58 is additive. Run the migration and coordinate the archive consumers before a controlled deployment. ArchiveRevisionHistory.liveAt is a repository query over live-origin versions with producer-asserted availability. An absent known-at stays unknown. A broker receipt alone does not establish an Iceberg commit or historical completeness. Fixed-contract chart requests cannot accept continuous futures. The provider, native, independent-host, G24 and production gates remain open.
+
 ### R5A-R2.3 quote recovery
 
 [Recovery evidence](../verification/VYT-E2E-DHAN-02C-R5A-R2.3/01-EXECUTIVE-VERDICT.md) covers the admitted canonical identity, mapping failures after validation and independently qualified quote baselines. V57 retains material failure bounds where the database and mapping proof are available. Derived availability is separate from tick custody. Live qualification and historical gaps remain open.

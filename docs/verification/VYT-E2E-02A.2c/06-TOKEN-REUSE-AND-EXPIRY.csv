@@ -1,0 +1,15 @@
+case,expected,observed,verdict,control
+A at 10:00 IST during B,Kite 50001 NIFTY 25000 CE 2027-01-05 lot 70 tick 0.05,independent CE UUID retained,PASS,ArchiveVintageTest and MasterOverlapTest.roster(1)
+B at 10:02:30 IST,Kite 50001 NIFTY 25500 PE 2027-01-12 lot 65 tick 0.10,independent PE UUID selected,PASS,exactBoundariesLateInstallationAndRollbackPreserveCapture
+B queried during return to A,B capture retains PE,B binding and archive UUID unchanged,PASS,same case
+A B A,new decision separate from file ID,original CE and PE entries remain in order,PASS,same case and MasterOverlapTest.activationOrderRollbackFailureAndRestart
+missing master or wrong vintage,no active fallback,empty,PASS,ArchiveVintageTest
+later mapping,10:02:31 first supported cutoff,minus 1ns withheld and exact eligible for captured proof,PASS,original capture separate from interval test
+retired contract missing from active roster,past identity still attributable,old CE survives reassignment to PE,PASS,ArchiveVintageTest
+Dhan and Kite numerical 50001,full local and composite identity required,NSE_FNO matches equivalent option only during A,PASS,dhanChartNeedsEffectiveNativeCompositeAndLocalVintage
+Dhan security 50001 in NSE_EQ,no inherited derivative,refused,PASS,same test
+missing or conflicting derivative specification,do not infer from symbol,composite checks plus registration exceptions for changed lot and tick,PARTIAL,DhanHistoricalClientTest and MasterOverlapTest
+same strike opposite option sides,distinct keys,independent UUID slots 4 and 5 and relative series guards,PARTIAL,ArchiveReplayTest and RollingOptionIngestionPostgresTest
+original mapping before V56,no fabricated qualified interval,legacy no-wire rejected and original V38 retained with unknown knowledge,PARTIAL,ArchiveVintageTest and ArchiveReplayTest
+C removal after A and B,previous identities addressable and token absent,CE and PE proofs retained and PE published after C with local gap denied,PASS,ArchiveEdges and edges.log.txt
+activation during an in-flight external replay,original evidence must survive race,replay pin mismatch rejected in publisher test,PARTIAL,no synchronized activation in live connector

@@ -1,0 +1,14 @@
+IST cutoff,expected,observed,lifecycle,test,status
+10:00:00,unavailable,BEFORE_KNOWLEDGE,initial restart replay,ArchiveReplayTest,PASS
+10:00:00.999999999,unavailable,no value,all three,checkClock,PASS
+10:00:01 and plus 1 ns,revision 0,revision 0,all three,checkClock,PASS
+10:02:00,100,100,all three,checkClock,PASS
+10:04:59.999999999,revision 0,revision 0,all three,checkClock,PASS
+10:05:00 and plus 1 ns,revision 1,revision 1,all three,checkClock,PASS
+10:06:00,102,102,all three,checkClock,PASS
+10:09:59.999999999,revision 1,revision 1,all three,checkClock,PASS
+10:10:00 and plus 1 ns,revision 2,revision 2,all three,checkClock,PASS
+10:11:00,101,101,all three,checkClock,PASS
+unknown original knowledge,unavailable,UNKNOWN_KNOWLEDGE,populated migration,ArchiveReplayTest,PASS
+equal availability across distinct revisions,highest authorized eligible revision,100 then 101 then 101 at offsets -1 0 +1 ns,order 2 0 1,ArchiveEdges,PASS
+physical first visibility,separate from declared availability,unmeasured,none,database clocks,UNVERIFIED

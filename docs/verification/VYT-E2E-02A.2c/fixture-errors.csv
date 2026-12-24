@@ -1,0 +1,7 @@
+Suite,Failure,SQL state,Database report
+com.marketdata.historical.rollingoption.RollingOptionIngestionPostgresTest,Migration V58__archive_origin_and_conflict.sql failed,SQL State  : 42P01,"Message    : ERROR: relation ""historical_archive_outbox"" does not exist"
+com.marketdata.instrument.contractspec.JdbcInstrumentContractSpecHistoryRepositoryPostgresTest,Migration V58__archive_origin_and_conflict.sql failed,SQL State  : 42P01,"Message    : ERROR: relation ""historical_archive_outbox"" does not exist"
+com.marketdata.referencedata.corporateaction.JdbcCorporateActionRepositoryPostgresTest,Migration V58__archive_origin_and_conflict.sql failed,SQL State  : 42P01,"Message    : ERROR: relation ""historical_archive_outbox"" does not exist"
+com.marketdata.referencedata.indexcatalog.JdbcReferenceIndexCatalogRepositoryPostgresTest,Migration V58__archive_origin_and_conflict.sql failed,SQL State  : 42P01,"Message    : ERROR: relation ""historical_archive_outbox"" does not exist"
+com.marketdata.referencedata.indexconstituent.JdbcIndexConstituentRepositoryPostgresTest,Migration V58__archive_origin_and_conflict.sql failed,SQL State  : 42P01,"Message    : ERROR: relation ""historical_archive_outbox"" does not exist"
+com.marketdata.referencedata.rate.JdbcRiskFreeRateRepositoryPostgresTest,Migration V58__archive_origin_and_conflict.sql failed,SQL State  : 42P01,"Message    : ERROR: relation ""historical_archive_outbox"" does not exist"

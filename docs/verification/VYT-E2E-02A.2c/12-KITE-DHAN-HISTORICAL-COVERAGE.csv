@@ -1,0 +1,16 @@
+product or scenario,evidence,scope and disposition,verdict
+Kite minute chart,KiteHistoricalClientImplTest,synthetic SDK timestamps and local OHLCV plus omitted non-requested OI,PASS
+Kite futures options OI,KiteHistoricalClientImplTest,requested derivative sample 9876 preserved,PASS
+Kite continuous futures,KiteHistoricalClientImpl.fetchCandles,refuse continuous=true before permit and session access because fixed-contract DTO lacks series identity,PASS
+Kite expired contracts,ArchiveVintageTest,retained CE and PE bindings distinct after reassignment. Availability of expired broker history unproved,PARTIAL
+Kite equity index,HistoricalDataServiceImplTest and ArchiveReplayTest,qualified gap and indexed SQL states. No real coverage or missing-volume interpretation proof,PARTIAL
+Dhan intraday,DhanHistoricalClientTest,synthetic POST shapes and configured endpoint filtering including 90 day chunks,PASS
+Dhan daily OI,DhanHistoricalClientTest,daily serialization and array length checks. Availability and calendar gaps unverified,PARTIAL
+Dhan expiry,requestMustNotOutliveTheIdentifiedContract,denied invalid request with zero HTTP calls,PASS
+Dhan provider mapping,ArchiveVintageTest and DhanInstrumentMappingResolver,versioned segment security and local activation must agree. Historical V10 retention limited,PARTIAL
+Dhan rolling,DhanRollingOptionClientTest and RollingOptionIngestionPostgresTest,relative series stays separate. Requested array presence and distinct strike and option side keys,PASS
+Dhan expired option rollover,RollingOptionHistoricalQueryServiceTest,query and optional-field controls only. No full broker roll through all expiries,PARTIAL
+Absent provider bars,HistoricalCoverageGapDetectionServiceTest and BackfillWorkerTest,request and gap controls do not prove zero missing market data,PARTIAL
+Duplicates and overlaps,ArchiveReplayTest and HistoricalArchiveOutboxPostgresTest,idempotent logical SQL versions including reused jobs. No full overlapping live broker requests,PARTIAL
+Endpoint semantics,DhanHistoricalClientTest,configured inclusive last second or exclusive end then response filter,PASS
+Provider historical ticks or depth,ordinary chart adapters,unavailable from tested OHLCV contract. No tick reconstruction,BLOCKED

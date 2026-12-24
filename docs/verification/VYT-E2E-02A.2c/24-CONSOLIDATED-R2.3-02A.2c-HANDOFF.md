@@ -1,0 +1,13 @@
+# Consolidated handoff
+
+## R5A-R2.3
+
+[Implementation b0c200e4](https://github.com/vishalsgite/Market-Broker-Data-Cluster/commit/b0c200e4cf11032088f72628d8969db6f64bc6d8) and [publication 5a0e52fb](https://github.com/vishalsgite/Market-Broker-Data-Cluster/tree/5a0e52fb016dcc8b79e0c02ca937030626a40c99/docs/verification/VYT-E2E-DHAN-02C-R5A-R2.3) passed the verified integrity and scoped execution checks. The prior package has 1,501 cumulative cases and 178 decisions. The 103 observation keeps the correct prior 1000/200 and 101/106/92/100 with a 10:00:02 IST floor. Price 99 cannot regress it. Price 105 can succeed. Qualified family and replacement baselines recover independently. The quote marker cannot bridge every crash or establish full raw custody.
+
+## VYT-E2E-02A.2c
+
+This package starts at the R2.3 publication. The [implementation 2f5b3080](https://github.com/vishalsgite/Market-Broker-Data-Cluster/commit/2f5b30807aacde1197a5a24ab869b20d6614bc73) matches the 1,143-entry input manifest with fingerprint `7177befa8fb59a2218bfc64a2e61d683fa5f92eafbd6f86af27d4e5c7e83b87b`. Its direct evidence child is the exact review revision. Verify the full Git ancestry before reading test claims. There are 1,521 distinct suite, name and occurrence entries, 20 additions, zero missing historical entries and no disabled or skipped entries in the final inventory. The unchanged 122 Rust cases are retained. The freshly executed main plus Flink count is 1,399. Both corrected admission controls account for 781/781 each. These controls do not settle the separate 236 missing receipt confirmations or three unconfirmed memory obligations.
+
+Review reports 04?10 for the failing baseline, clock and identity decisions. The two broker messages produced by one induced failed status write carry one logical ID. Inspect the committed SQL payload and independent claim evidence before considering an external deduplication guarantee. Reports 11?18 separate direct assertions from intentionally absent data and open faults. Report 20 retains all decisions and adds 36, of which 14 are PASS, 20 PARTIAL and 2 UNVERIFIED. Test success does not close those gaps.
+
+Use report 23 from the exact publication to execute integrity, execution and production modes. The expected production result is BLOCKED. For independent review prioritize historical source authority, the absence of evidence on unqualified legacy rows, raw sink deduplication after a lost reply, failed claims, calendar coverage, complete origin-to-query reconciliation and contract-reference retention. No new phase, provider activation or production migration is authorized by these results.

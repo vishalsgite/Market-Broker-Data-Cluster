@@ -1,0 +1,30 @@
+failure,durable evidence,actual outcome,retry and multiplicity,scope,status
+insert archive failure in candle transaction,none after rollback,no minute without matching intent,0 committed,UpsertWithArchiveIntentAtomicityPostgresTest,PASS
+atomic backfill failure,job and chunk state,failed chunk kept visible,no false success,BackfillWorkerTest,PASS
+commit before dispatch,V38 pending intent,stale claim reclaimable,bounded sweep,HistoricalArchiveOutboxPostgresTest,PASS
+query gap before acquisition and changed result after,no eligible gap,no repository write,one valid later attempt,HistoricalDataServiceImplTest,PASS
+identity conflict,V38 winner plus V58 original and rejection,four competing claims refused,one dispatch row,HistoricalArchiveOutboxPostgresTest,PASS
+archive missing after correction publication,correction intent,markFailed instead of markPublished,retry may physically repeat,CandleCorrectionOutboxDispatcherTest,PASS
+missing canonical or original provider,uncertain correction pending or failed,no substitution from configuration,manual investigation,dispatcher source and DAO roundtrip,PARTIAL
+unknown stream acknowledgement,original replay evidence,request fails before reporting success,two calls one confirmed,candleReplayRequiresDurableBindingAndAnActualReceipt,PASS
+malformed archived JSON line,local spool,two neighbours acknowledged and damaged line retained,one retry no extra good sends,damagedEntryDoesNotEraseNeighboursOrDisappearOnRetry,PASS
+spool append error,caller still responsible,false on disk failure,no acknowledgement,HistoricalArchiveSpoolerTest,PASS
+spool send fails,line remains on disk,no deletion before receipt,retry requires caller,HistoricalArchiveSpoolReplayEngineTest,PASS
+cut through compressed member or final spool write,unknown physical tail,malformed line and changed file protected separately,no crash proof,no process kill,UNVERIFIED
+database restart,V38 plus V58,7500 versions retained,7500 JSON reinsertions and 0 extra versions,ArchiveReplayTest,PASS
+legacy clock absent,original payload exists,UNKNOWN_KNOWLEDGE,no backdating,ArchiveReplayTest,PASS
+missing staged member,failed manifest,upload blocked,0 remote calls,GarageRemoteArchivePromoterTest,PASS
+same-length corruption,failed manifest,digest mismatch before upload,0 remote calls,GarageRemoteArchivePromoterTest,PASS
+remote readback mismatch,manifest failed and local retained,no verified status,mock S3,GarageRemoteArchivePromoterTest,PASS
+retry same trading day,earlier GZIP retained,new path and identical original bytes,two staging calls,CommittedTickPersistenceTest.reconcile,PASS
+valid and malformed Kafka messages,source records,good row plus DLQ,gated modes,DataLakeArchiveJobIntegrationTest,PASS
+aborted transaction,Kafka isolation,aborted record excluded,two committed rows,archivePreservesCommittedVersionsAndExcludesAbortedCorrection,PASS
+uncertain derived snapshot commit,Iceberg snapshot operation ID,repeated replacement no-op,no second snapshot effect,IcebergRowDeltaWriterTest,PASS
+during Flink checkpoint,unobserved,no runtime kill,unknown,external drill,UNVERIFIED
+partition job submission error,pending reprocess,claim released,retry later,StalePartitionReprocessingSchedulerTest,PASS
+process interruption during SQL commit or filesystem rename,unknown,ordinary restart and rollback separately,unproven,external drill,UNVERIFIED
+serializer failure at every handoff,raw invalid and legacy cases only,bad inputs retained or rejected,partial coverage,spool and DLQ tests,PARTIAL
+mapping missing at archive publication,old PE activation after removal,0 inserts during SQL outage then 1 after restoration,1 original intent,ArchiveEdges,PASS
+broker ack before database status update,V38 pending with attempt 1,2 physical records with identical payload and logical ID,1 successful retry and no new send from completed claim,ArchiveEdges real KRaft plus PostgreSQL trigger,PASS
+changed or missing canonical during transaction,rollback,0 candle rows and 0 intents,2 refusals,changingIdentityBetweenSqlAndArchiveForcesRollback,PASS
+partial schema below V58,missing prerequisite in six isolated suites,first attempt 6 errors then 66 focused tests green,real V38 loaded for V39 and V40 baselines,fixture-errors.csv,PASS

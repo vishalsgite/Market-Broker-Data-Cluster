@@ -1,0 +1,14 @@
+case,result,business effects,authority,status
+A exact duplicate,one version per key,0 extra SQL versions,ArchiveReplayTest,PASS
+B close 100.5 to 105,recorded conflict,original retained,differentPayloadCannotBeAnOrdinaryRetry,PASS
+C missing OI to 1500,recorded conflict,original retained,same fixture,PASS
+D volume 1000 to 7000,recorded conflict,original retained,same fixture,PASS
+E provider token changed,recorded conflict,original retained,same fixture,PASS
+E missing master or segment evidence,no full historical origin comparison in v2,unknown,archived contract cannot reconstruct missing vintage,PARTIAL
+F correction,separate revisions 0 1 2,three per key,ArchiveReplayTest,PASS
+G scale,100.500 equals 100.5,no new dispatch row,differentPayloadCannotBeAnOrdinaryRetry,PASS
+H equivalent other job,source retained in V58,four eligible source jobs on one winning event,concurrentClaimsPreserveOneWinnerAndAllEquivalentSourceJobs,PASS
+I eight concurrent inserts across two closes,1 winner 3 equivalent 4 conflicts,1 dispatchable row,same test,PASS
+same count substitution,missing 1 extra 1,detected,verify.py execution,PASS
+same key downstream after ambiguous Kafka acknowledgement,physical duplicate possible,external sink-wide uniqueness unproved,reconcile by key and payload,UNVERIFIED
+post-ack status fault,two identical deliveries for one logical ID,one confirmed SQL effect,ArchiveEdges,PASS

@@ -1,5 +1,15 @@
 # Known Issues
 
+## VYT-E2E-02A.2c review
+
+* **KI-88**. A bucket spanning token reassignment could be archived under its initial contract. Full-interval coverage and pinned replay checks now withhold this case. Unqualified legacy intervals, missing versioned Dhan bindings, spec history gaps and constituent-level reconstruction remain open under G24.
+* **KI-89**. The SQL archive outbox treated a same-key financial change as an ordinary retry. V58 retains rejected payloads and equivalent acquisition origins separately. Check logical multiplicity after ambiguous Kafka acknowledgement. Cross-sink exactly-once behaviour remains unverified.
+* **KI-90**. Correction retrieval could lose provider evidence and finish after a missing archive effect. The managed dispatcher retains original proof and fails unresolved work. Investigate previous completed corrections without matching intents. A late broker acknowledgement can still lead to a second physical delivery.
+* **KI-91**. Historical coverage can be absent between midnight and the applicable session. The managed reprocessing scheduler now uses calendar sessions. Missing reference evidence and closed days cannot establish resolved coverage. Daily buckets and inter-session continuity still need separate proof.
+* **KI-92**. Cold staging could replace a previous file and promotion did not verify local content before upload. Retry uses a distinct staging path and promotion checks length and digest. Real object-store reconciliation, spool interruption and in-flight checkpoint failure remain open.
+
+See the [historical review](../verification/VYT-E2E-02A.2c/21-REMAINING-GAPS.md).
+
 ## R5A-R2.3 review
 
 * **KI-84**. A second mapping lookup could omit a validated FULL from SQL identity and quote history. The admitted envelope now supplies the listener identity. Failed mapping pins hold dependent quotes.

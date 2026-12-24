@@ -1,5 +1,25 @@
 # Runbooks
 
+## VYT-E2E-02A.2c archive reconciliation
+
+1. Preserve input bytes, exact caller window, provider, correction ID, job/chunk, versioned bindings, local spool and all file generations. Never edit the original row to hide a conflict. Work on an isolated copy. Restrict investigation to authorized operators.
+2. Check source classification, applicable session, token, exchange segment, canonical UUID, effective date, expiry, lot/tick and activation knowledge. A mapping installed after the cutoff cannot repair that historical view. Escalate ambiguity or an external history gap separately from internal rejection.
+3. Inspect aggregate counts locally. Retain restricted payloads in the evidence store. Do not export provider data to logs, metric tags or reports.
+
+```sql
+SELECT status, count(*), min(created_at), max(attempt_count)
+FROM historical_archive_outbox GROUP BY status;
+SELECT count(*) AS conflicts, min(detected_at) AS earliest FROM historical_archive_conflict;
+SELECT count(*) AS origins_without_intent FROM historical_archive_origin o
+LEFT JOIN historical_archive_outbox x USING (logical_event_id)
+WHERE x.logical_event_id IS NULL;
+SELECT status, count(*) FROM archive_manifests GROUP BY status;
+```
+
+4. Compare the exact version and decimal payload at each boundary. Follow job origins, correction status, Kafka partition/offset, destination snapshot, source sequence and query result. Expect possible repeated physical delivery after an uncertain status update. A correction with an unproved origin, an unmatched obligation or a rejected payload needs authorized reconciliation before release.
+5. Use the existing dispatcher leases and bounded retries. Investigate exhausted rows, unreadable local files and partial stages in place. Restore a verified copy to isolated staging, compare byte count and digest, then validate all identities before any approved replay. Never infer a missing tick from a candle or delete a damaged member to clear pending work.
+6. Compare cutoff views before and after recovery. Unknown evidence stays unavailable. See [verification and recovery instructions](../verification/VYT-E2E-02A.2c/23-REPRODUCTION-INSTRUCTIONS.md) and retain prior receipt uncertainty.
+
 ## R5A-R2.3 unavailable quote
 
 1. Keep acquisition eligibility restricted. Compare gateway status, active and applied activation, queue uncertainty and bounded quote outcomes. Check pending rows with `SELECT reason,count(*) FROM kite_quote_recovery WHERE repaired_at IS NULL GROUP BY reason`.

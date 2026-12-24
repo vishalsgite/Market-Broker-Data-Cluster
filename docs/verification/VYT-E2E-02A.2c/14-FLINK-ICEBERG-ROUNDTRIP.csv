@@ -1,0 +1,15 @@
+stage,input,actual,control,status
+Gated suite,test bootstrap via isolated KRaft,105 passed,flink.log.txt,PASS
+Committed versions,normal and correction with aborted competing record,2 committed values and no aborted row,DataLakeArchiveJobIntegrationTest.archivePreservesCommittedVersionsAndExcludesAbortedCorrection,PASS
+Source system,s1-live-normal and s1-live-correction,both retained,same test,PASS
+Knowledge precision,123ns fractional instant,ISO column checked at consumer,same test,PASS
+Ingestion precision,two source instants,typed time plus exact ISO text,same test,PASS
+Invalid records,good and malformed Kafka messages,valid reaches table and invalid reaches DLQ,DataLakeArchiveJobIntegrationTest both modes,PASS
+Absent quantities and lossy decimal,unrepresentable archive fields,reject instead of defaulting or rounding,ArchiveRecordDeserializationSchemaTest,PASS
+Schema upgrade,legacy IDs and pre-existing custom optional field,retained after additive evolution,IcebergCatalogBootstrapTest,PASS
+Derived conflicts,equal sequence with differing data or provider,ambiguous rejected,IcebergRowDeltaWriterTest,PASS
+Retried derived replacement,same operation after uncertain result,no second business replacement,IcebergRowDeltaWriterTest,PASS
+Raw ingestion duplicate on unknown ack,potential duplicate stream delivery,sink-wide uniqueness not independently established,external reconciliation required,UNVERIFIED
+Failure mid-checkpoint,no induced process kill in runtime checkpoint,no inference from abort test,open,UNVERIFIED
+Rolling pipeline,independent model and existing job tests,not an end-to-end expiry rollover,rolling route only,PARTIAL
+Stale XML control,7 scratch debug XML files dated December 9 including one old error,none named in December 24 Maven run and none in tracked test sources,16 actual suites match 105 XML cases and Maven summary,PASS
