@@ -6,9 +6,9 @@ package com.marketdata.historical.coverage;
  * detection) — see {@code docs/service-1-audit/FUTURE_CAPABILITY_RECOMMENDATIONS.md}.
  */
 public enum CoverageStatus {
-    /** Persisted candle count meets or exceeds the expected-completeness threshold for the session. */
+    /** Each expected closed bucket is present exactly once. No assertion of trade completeness. */
     COMPLETE,
-    /** At least one candle is present, but fewer than the expected-completeness threshold. */
+    /** Coordinate evidence is missing or inconsistent. */
     PARTIAL,
     /** No candles persisted at all for a trading day that was expected to have data. */
     MISSING

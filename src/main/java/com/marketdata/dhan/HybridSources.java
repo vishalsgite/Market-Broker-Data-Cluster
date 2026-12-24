@@ -131,12 +131,13 @@ record HybridSources(DhanGateway gateway, DhanStore store, WebSocketConnectionMa
         if (starts.size()!=1) return Inputs.EMPTY;
         var since = Collections.max(List.of(from,origin.since(),starts.getFirst()));
         var values = new ArrayList<MarketObservation>();
-        // One most recent non-regressive packet per shape. Arrival order is meaningful only
+        // Keep both the last receipt per shape and the strongest price witness. Arrival order is meaningful only
         // within this single installed connection. Reference and REST responses never compete.
         var docs = db.queryForList("""
                 WITH packets AS (
-                  SELECT admission,product,last_trade,evidence,
-                    max(last_trade) OVER (ORDER BY admission) AS trade_floor
+                  SELECT admission,evidence,
+                    row_number() OVER (PARTITION BY product ORDER BY admission DESC) AS receipt_rank,
+                    row_number() OVER (ORDER BY last_trade DESC NULLS LAST,admission DESC) AS price_rank
                   FROM dhan_acquisition d
                   WHERE gateway=? AND master=? AND canonical=? AND source_id=? AND received_at>=?
                     AND product IN ('FULL','QUOTE','LAST_PRICE','OI_ONLY','DEPTH')
@@ -144,9 +145,7 @@ record HybridSources(DhanGateway gateway, DhanStore store, WebSocketConnectionMa
                     AND admission > coalesce((SELECT max(admission) FROM dhan_acquisition
                         WHERE source_id=? AND product='QUARANTINE'),0)
                 )
-                SELECT evidence::text FROM (SELECT DISTINCT ON (product) * FROM packets
-                   WHERE last_trade IS NULL OR last_trade=trade_floor
-                   ORDER BY product,last_trade DESC NULLS LAST,admission DESC) winners ORDER BY admission DESC
+                SELECT evidence::text FROM packets WHERE receipt_rank=1 OR price_rank=1 ORDER BY admission DESC
                 """,String.class,owner,origin.roster(),b.canonical(),origin.source(),Timestamp.from(since),
                 origin.connection(),origin.source());
         for (String text : docs) {

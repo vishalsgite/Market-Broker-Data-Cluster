@@ -18,6 +18,16 @@ final class DhanRoster {
     }
 
     final UUID master = UUID.randomUUID();
+    private RestrictedDhanGrant grant;
+    void qualify(RestrictedDhanGrant authorization) {
+        if (authorization==null || authorization.digest()==null) return;
+        authorization.check(this,all.keySet());
+        grant=authorization;
+    }
+    boolean permitted() { return grant==null || grant.approved(); }
+    void requireAuthorized(Collection<DhanInstrumentKey> selection) {
+        if (grant!=null) grant.check(this,selection);
+    }
     final LocalDate day;
     final DhanSettings config;
     final Set<LocalDate> expiries = new TreeSet<>();

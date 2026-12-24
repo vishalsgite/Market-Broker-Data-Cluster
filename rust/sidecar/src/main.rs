@@ -12,6 +12,7 @@
 //! Observe is the only Kite/Dhan frame path. Each packet has a separate custody result.
 //! Legacy batch counters apply only to the other decoder and the synthetic test command.
 mod evidence;
+mod shadow_producer;
 mod protocol;
 mod timing;
 #[cfg(test)]

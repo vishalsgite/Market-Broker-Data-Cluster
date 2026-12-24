@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use data_plane::mapping::{InMemoryInstrumentMapper, InstrumentMapper};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::time::Duration;
+use crate::shadow_producer::ShadowProducer;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -311,8 +311,8 @@ fn uuid(value: &str) -> bool {
 
 pub struct Route {
     destination: Option<(String, String, u64)>,
-    producer: Option<kafka::producer::Producer>,
-    bootstrap: Option<std::thread::JoinHandle<Option<kafka::producer::Producer>>>,
+    producer: Option<ShadowProducer>,
+    bootstrap: Option<std::thread::JoinHandle<Option<ShadowProducer>>>,
 }
 impl Route {
     pub fn configured() -> Self {
@@ -332,16 +332,10 @@ impl Route {
         }
     }
 
-    fn connect(hosts: &str, timeout: u64) -> Option<kafka::producer::Producer> {
-        kafka::producer::Producer::from_hosts(hosts.split(',').map(str::to_owned).collect())
-            .with_required_acks(kafka::client::RequiredAcks::All)
-            .with_ack_timeout(Duration::from_millis(timeout))
-            .create()
-            .ok()
+    fn connect(hosts: &str, timeout: u64) -> Option<ShadowProducer> {
+        ShadowProducer::connect(hosts, timeout)
     }
 
-    // Overlap cold metadata discovery with roster and consumer setup. No records
-    // are sent here. Keep at most one speculative connector across IPC reconnects.
     pub fn prime(&mut self) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static CONNECTING: AtomicBool = AtomicBool::new(false);
@@ -390,46 +384,10 @@ impl Route {
             return "DECODED";
         }
         let producer = self.producer.as_mut().unwrap();
-        let Some(count) = producer
-            .client()
-            .topics()
-            .partitions(topic)
-            .map(|p| p.len() as u32)
-        else {
-            self.producer = None;
-            return "RETRYABLE";
-        };
-        if count == 0 {
-            self.producer = None;
-            return "RETRYABLE";
-        }
-        // Match kafka 0.10 DefaultPartitioner for non-empty keys. Require a positive
-        // confirmation for each partition sent, even on a nominally successful call.
-        let mut awaiting = std::collections::BTreeSet::new();
-        let records: Vec<_> = data
-            .iter()
-            .map(|(key, bytes)| {
-                use std::hash::Hasher;
-                let mut h = kafka::producer::DefaultHasher::default();
-                h.write(key.as_bytes());
-                let partition = ((h.finish() as u32) % count) as i32;
-                awaiting.insert(partition);
-                kafka::producer::Record::from_key_value(topic, key.as_bytes(), bytes.as_slice())
-                    .with_partition(partition)
-            })
-            .collect();
         if let Some(interval) = timing {
             interval.sending();
         }
-        if producer.send_all(&records).is_ok_and(|confirmations| {
-            confirmations.into_iter().all(|confirm| {
-                confirm.topic == topic
-                    && confirm
-                        .partition_confirms
-                        .into_iter()
-                        .all(|p| p.offset.is_ok_and(|n| n >= 0) && awaiting.remove(&p.partition))
-            }) && awaiting.is_empty()
-        }) {
+        if producer.send(topic, data) {
             "ACKNOWLEDGED"
         } else {
             self.producer = None;

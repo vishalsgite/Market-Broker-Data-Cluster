@@ -123,6 +123,7 @@ final class DhanSpecialists {
         Listener(Channel channel,DhanRoster master) { this.channel=channel; this.master=master; }
 
         void open() {
+            master.requireAuthorized(channel.subscriptions.stream().map(DhanRoster.Binding::key).toList());
             String url = switch(channel.depth) {
                 case 20 -> "wss://depth-api-feed.dhan.co/twentydepth?";
                 case 200 -> "wss://full-depth-api.dhan.co/?";
@@ -139,6 +140,7 @@ final class DhanSpecialists {
 
         synchronized void close() {
             if (ended) return;
+            if (fragments.size()>0) owner.coverageLost();
             channel.retry = Instant.now().plusSeconds(10);
             ended = true;
             if (socket != null) socket.abort();
@@ -146,7 +148,7 @@ final class DhanSpecialists {
         }
 
         @Override public synchronized void onOpen(WebSocket ws) {
-            if (ended || !owner.acceptsLiveWork()) { ws.abort(); return; }
+            if (ended || !owner.acceptsLiveWork() || !master.permitted()) { ws.abort(); return; }
             socket = ws;
             try {
                 ws.sendText(store.mapper().writeValueAsString(channel.request()),true)
@@ -158,11 +160,11 @@ final class DhanSpecialists {
         @Override public void onError(WebSocket ws,Throwable failure) { close(); }
 
         @Override public synchronized CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
-            if (ended || socket!=ws || !owner.acceptsLiveWork() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
+            if (ended || socket!=ws || !owner.acceptsLiveWork() || !master.permitted() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
                 close();
                 return null;
             }
-            if (data.remaining() > 1_048_576-fragments.size()) { close(); return null; }
+            if (data.remaining() > 1_048_576-fragments.size()) { owner.coverageLost(); close(); return null; }
             byte[] part = new byte[data.remaining()];
             data.get(part);
             fragments.writeBytes(part);
@@ -171,9 +173,18 @@ final class DhanSpecialists {
                 fragments.reset();
                 Instant now = Instant.now();
                 long frame = ++position;
+                List<DhanStore.Sample> batch;
                 try {
-                    var batch = parse(master,channel,source,frame,now,raw);
-                    store.save(master,batch);
+                    batch = parse(master,channel,source,frame,now,raw);
+                } catch (RuntimeException invalid) {
+                    owner.coverageLost();
+                    close();
+                    store.save(master,List.of(new DhanStore.Sample(source+"/"+frame+"/error",source,now,
+                            "QUARANTINE",null,Map.of("depth",channel.depth),raw,List.of())));
+                    return null;
+                }
+                try {
+                    if (!store.save(master,batch)) { close(); return null; }
                     for (var s : batch) if (s.data() instanceof Side side)
                         latest.computeIfAbsent(s.binding().key(),k -> new HashMap<>()).put(side.side(),s);
                     for (var s : batch) if (s.product().equals("SPECIAL_DISCONNECT")) {
@@ -182,10 +193,10 @@ final class DhanSpecialists {
                         channel.suspended = DhanFeedDisconnect.isNonRetryable(reason);
                         close();
                     }
-                } catch (RuntimeException invalid) {
+                } catch (RuntimeException failure) {
+                    owner.coverageLost();
                     close();
-                    store.save(master,List.of(new DhanStore.Sample(source+"/"+frame+"/error",source,now,
-                            "QUARANTINE",null,Map.of("depth",channel.depth),raw,List.of())));
+                    throw failure;
                 }
             }
             if (!ended) ws.request(1);

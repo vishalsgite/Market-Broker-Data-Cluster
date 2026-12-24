@@ -92,6 +92,8 @@ public class HybridAuthority {
             // One serial transition for each economic instrument, independent of token reuse.
             db.query("SELECT pg_advisory_xact_lock(hashtextextended(?,7))",r -> { r.next(); return true; },canonical.toString());
             var cut=Instant.now();
+            if (owner.companion()!=null && !owner.companion().valid(cut))
+                throw withheld("Restricted hybrid authorization expired");
             var day=cut.atZone(IST_ZONE_ID).toLocalDate();
             var proof=contracts.at(ProviderName.KITE,token,cut,cut.plusNanos(1),cut)
                     .filter(s -> s.bindings().size()==1 && s.bindings().getFirst().activation()==active.activation()
@@ -118,6 +120,8 @@ public class HybridAuthority {
                     .put("policy",policy.version()).put("gateway",owner.generation()).put("token",token)
                     .put("session",day.toString()).put("continuity","UNPROVEN").put("analyticsEligible",false)
                     .put("candleEligible",false).put("priceEligible",selection.selected().containsKey(Product.PRICE));
+            if (owner.companion()!=null && owner.companion().digest()!=null)
+                data.put("companionManifest",owner.companion().digest());
             data.set("contract",json.valueToTree(proof));
             data.set("rule",json.valueToTree(rule));
             data.set("kiteSession",json.valueToTree(a));

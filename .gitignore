@@ -37,3 +37,6 @@ build/
 infra/garage/garage.toml
 infra/garage/meta/
 infra/garage/data/
+
+# Durable Dhan JVM admission evidence and local lease
+/data/dhan/jvm-receipts/

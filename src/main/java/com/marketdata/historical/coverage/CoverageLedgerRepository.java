@@ -19,7 +19,7 @@ public interface CoverageLedgerRepository {
     /** Ledger rows with status other than {@link CoverageStatus#COMPLETE} within the given window. */
     List<CoverageLedgerEntry> findGaps(long instrumentToken, TimeFrame timeframe, LocalDate from, LocalDate to);
 
-    /** Candle count, earliest and latest bucket persisted for one instrument/timeframe/trading-day cell. */
+    /** Observed closed, non-synthetic bucket coordinates and bounds for one instrument/timeframe/trading-day cell. */
     CandleDayCount countCandlesForDay(long instrumentToken, TimeFrame timeframe, LocalDate tradingDate);
 
     /**

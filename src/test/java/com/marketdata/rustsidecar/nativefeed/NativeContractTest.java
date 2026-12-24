@@ -274,6 +274,37 @@ class NativeContractTest {
                     SELECT count(*) FROM native_market_evidence WHERE evidence#>>'{fields,INDEX_CHANGE}' IN ('-77','12')
                     """,Integer.class));
             System.out.println("CUSTODY frames=6 physical=12 duplicate=3 sql=9 components=8 offset=12 pending=0");
+
+            // IPC v3 keeps wide books as original evidence. The independent JVM
+            // live path can publish a typed v2 book without granting shadow authority.
+            var wide=ByteBuffer.allocate(162).order(ByteOrder.LITTLE_ENDIAN);
+            wide.put((byte)8).putShort((short)162).put((byte)2).putInt(1).putFloat(101.5f);
+            wide.position(62);
+            for (int i=0;i<5;i++) wide.putInt(i==4 ? -1 : i+1).putInt(20+i)
+                    .putShort((short)2).putShort((short)3).putFloat(101-i).putFloat(102+i);
+            var again=start(s,props);
+            try (var spool=new NativeSpool(s)) {
+                spool.admit(frame(s,101,wide.array()));
+                assertTrue(spool.step(again::observe));
+                assertEquals(0,spool.pending());
+            } finally {again.stop();}
+            try (var reader=new org.apache.kafka.clients.consumer.KafkaConsumer<String,String>(
+                    Map.of("bootstrap.servers",broker.getBrokersAsString(),"enable.auto.commit","false",
+                            "isolation.level","read_committed"),
+                    new org.apache.kafka.common.serialization.StringDeserializer(),
+                    new org.apache.kafka.common.serialization.StringDeserializer())) {
+                var part=new TopicPartition(s.topic(),0);
+                reader.assign(List.of(part));
+                reader.seek(part,12);
+                var record=reader.poll(Duration.ofSeconds(20)).records(part).getFirst();
+                var book=mapper.readValue(record.value(),Packet.class);
+                assertEquals("DEPTH_WIDTH",book.quality());
+                assertEquals(4294967295L,book.fields().at("/BIDS/4/0").longValue());
+                assertArrayEquals(wide.array(),Base64.getDecoder().decode(book.raw()));
+                assertEquals(NativeInbox.Result.EVIDENCE_ONLY,inbox.accept(record));
+                assertEquals(NativeInbox.Result.DUPLICATE,inbox.accept(record));
+                assertEquals(8,jdbc.queryForObject("SELECT count(*) FROM typed_market_observations",Integer.class));
+            }
         } finally {broker.destroy();}
     }
 
@@ -300,6 +331,7 @@ class NativeContractTest {
             var mapper = new ObjectMapper().findAndRegisterModules();
             var journal = new ObservationJournal(jdbc,mapper);
             var inbox=new NativeInbox(jdbc,journal,s,Clock.systemUTC());
+            long earliestSend = System.currentTimeMillis();
             var group=List.of(frame(s,1,oi(0)),frame(s,2,oi(1001)),frame(s,3,oi(1002)));
             var first=start(s,props);
             try (var disk=new NativeSpool(s)) {
@@ -318,6 +350,30 @@ class NativeContractTest {
                 assertEquals(3,disk.stepGroup(second::observeGroup));
                 assertEquals(0,disk.pending());
             } finally {second.stop();}
+            var partition=new TopicPartition(s.topic(),0);
+            try (var readback=new org.apache.kafka.clients.consumer.KafkaConsumer<String,String>(
+                    Map.of("bootstrap.servers",broker.getBrokersAsString(),"enable.auto.commit","false",
+                           "isolation.level","read_committed"),
+                    new org.apache.kafka.common.serialization.StringDeserializer(),
+                    new org.apache.kafka.common.serialization.StringDeserializer())) {
+                readback.assign(List.of(partition));
+                readback.seek(partition,0);
+                var deliveries=new java.util.HashMap<String,Integer>();
+                long end=System.nanoTime()+Duration.ofSeconds(20).toNanos();
+                for (int i=0;i<6;) {
+                    assertTrue(System.nanoTime()<end);
+                    for (var row:readback.poll(Duration.ofMillis(500))) {
+                        assertEquals(i++,row.offset());
+                        assertEquals(org.apache.kafka.common.record.TimestampType.CREATE_TIME,row.timestampType());
+                        assertTrue(row.timestamp()>=earliestSend && row.timestamp()<=System.currentTimeMillis());
+                        var p=mapper.readValue(row.value(),NativeWire.Packet.class);
+                        assertEquals(RECEIPT,p.capture().receipt());
+                        deliveries.merge(p.delivery(),1,Integer::sum);
+                    }
+                }
+                assertEquals(3,deliveries.size());
+                assertTrue(deliveries.values().stream().allMatch(count->count==2));
+            }
             var registry=new SimpleMeterRegistry();
             var listener=new NativeConfiguration().nativeListener(s,props,inbox,registry);
             listener.start();

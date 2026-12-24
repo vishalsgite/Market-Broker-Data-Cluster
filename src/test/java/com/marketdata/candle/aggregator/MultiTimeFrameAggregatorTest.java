@@ -1,6 +1,10 @@
 package com.marketdata.candle.aggregator;
 
 import com.marketdata.candle.builder.TimeFrameBucketResolver;
+import com.marketdata.calendar.model.MarketSegment;
+import com.marketdata.historical.derivation.DerivationSessionBoundaryResolver;
+import com.marketdata.historical.derivation.DerivationSessionBoundaryResolver.SessionBoundary;
+import static org.mockito.Mockito.*;
 import com.marketdata.candle.model.CandleBar;
 import com.marketdata.candle.model.TimeFrame;
 import org.junit.jupiter.api.Test;
@@ -120,5 +124,36 @@ class MultiTimeFrameAggregatorTest {
                 TOKEN, start, start.plusSeconds(60), TimeFrame.ONE_MINUTE,
                 open, high, low, close, volume, null, 1, true, false, Instant.now()
         );
+    }
+
+    @Test void tenMinuteWindowsStartAtSessionOpen() {
+        var bars=new java.util.ArrayList<CandleBar>();
+        var aggregator=new MultiTimeFrameAggregator(new TimeFrameBucketResolver(),e -> bars.add((CandleBar)e),"10m");
+        var open=Instant.parse("2026-12-15T03:45:00Z");
+        for (int i=0;i<10;i++) {
+            var p=BigDecimal.valueOf(100+i);
+            aggregator.onClosedOneMinuteBar(oneMinuteBar(open.plusSeconds(i*60L),p,p,p,p,1));
+        }
+        assertEquals(1,bars.size());
+        assertEquals(open,bars.getFirst().bucketStartTime());
+        assertEquals(open.plusSeconds(600),bars.getFirst().bucketEndTime());
+        assertFalse(bars.getFirst().isSynthetic());
+        assertEquals(10,bars.getFirst().volume());
+        assertEquals(BigDecimal.valueOf(109),bars.getFirst().high());
+    }
+
+    @Test void specialSessionsDoNotMixPreOpenAuctionOrTruncatedTail() {
+        var sessions=mock(DerivationSessionBoundaryResolver.class);
+        var resolver=new TimeFrameBucketResolver(sessions);
+        var day=java.time.LocalDate.of(2026,12,15);
+        var opening=Instant.parse("2026-12-15T12:45:00Z");
+        var window=java.util.Optional.of(new SessionBoundary(opening,opening.plusSeconds(45*60)));
+        assertTrue(resolver.rollupStart(opening,TimeFrame.THIRTY_MINUTE).isEmpty());
+        when(sessions.resolve(day,MarketSegment.NSE_EQUITY)).thenReturn(window);
+        assertTrue(resolver.rollupStart(opening,TimeFrame.THIRTY_MINUTE).isEmpty());
+        when(sessions.resolve(day,MarketSegment.NSE_FNO)).thenReturn(window);
+        assertEquals(opening,resolver.rollupStart(opening.plusSeconds(29*60),TimeFrame.THIRTY_MINUTE).orElseThrow());
+        for (int m : new int[]{-1,30,44,45,46})
+            assertTrue(resolver.rollupStart(opening.plusSeconds(m*60L),TimeFrame.THIRTY_MINUTE).isEmpty());
     }
 }

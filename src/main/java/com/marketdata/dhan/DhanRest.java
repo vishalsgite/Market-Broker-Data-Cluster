@@ -149,6 +149,7 @@ final class DhanRest {
 
     void execute(DhanRoster r, Request job) throws Exception {
         if (active != r) return;
+        r.requireAuthorized(job.bindings().stream().map(DhanRoster.Binding::key).toList());
         if (job.product()==EXPIRIES) available = Set.of();
         if (job.product()==CHAIN && !available.contains(LocalDate.parse(job.parameters().get("Expiry").toString())))
             throw new IllegalArgumentException("Unconfirmed Dhan expiry");
@@ -161,7 +162,13 @@ final class DhanRest {
         if (response.statusCode()!=200) throw new IllegalStateException("Dhan HTTP unavailable");
         var receipt = Instant.now();
         UUID capture = UUID.randomUUID();
-        var tree = store.mapper().readTree(response.body());
+        com.fasterxml.jackson.databind.JsonNode tree;
+        try {
+            tree = store.mapper().readTree(response.body());
+        } catch (java.io.IOException malformed) {
+            store.save(r,List.of(new Sample(capture+"/error",capture,receipt,"QUARANTINE",null,job,response.body(),List.of())));
+            throw malformed;
+        }
         if (tree == null || !"success".equalsIgnoreCase(tree.path("status").asText("success"))
                 || !tree.hasNonNull("data")) {
             if (tree != null && "DH-901".equals(tree.path("errorCode").asText())) auth.markCredentialsRejected(901);
@@ -185,10 +192,15 @@ final class DhanRest {
                         ? job.bindings().getFirst() : null;
                 add(batch,job,b,data);
             }
-            store.save(r,batch);
         } catch (RuntimeException failure) {
             if (job.product()==EXPIRIES) available = Set.of();
             store.save(r,List.of(new Sample(capture+"/error",capture,receipt,"QUARANTINE",null,job,response.body(),List.of())));
+            throw failure;
+        }
+        try {
+            store.save(r,batch);
+        } catch (RuntimeException failure) {
+            if (job.product()==EXPIRIES) available=Set.of();
             throw failure;
         }
     }

@@ -20,7 +20,7 @@ import static java.nio.file.StandardOpenOption.*;
  * namespace even when independent Spring contexts use separate class loaders.
  * Only a digest and an opaque registration ID are exposed, with no operations.
  */
-final class NativeDirectoryLease implements AutoCloseable {
+public final class NativeDirectoryLease implements AutoCloseable {
     public interface RegistrationMBean { String getId(); }
 
     private final ObjectName name;
@@ -31,7 +31,7 @@ final class NativeDirectoryLease implements AutoCloseable {
     private final boolean fresh;
     private boolean released;
 
-    NativeDirectoryLease(Path directory) throws IOException {
+    public NativeDirectoryLease(Path directory) throws IOException {
         Path path=directory.resolve("native.lock");
         // Reserve the directory before even creating the lock file. Closing
         // an auxiliary CREATE_NEW channel can also drop a racing owner's lock.
@@ -84,7 +84,7 @@ final class NativeDirectoryLease implements AutoCloseable {
     }
 
     String id() { return token; }
-    boolean valid() { return lock.isValid() && channel.isOpen(); }
+    public boolean valid() { return lock.isValid() && channel.isOpen(); }
 
     // The witness is accessed exclusively through the already locked channel.
     // Never open a second channel, even to inspect or clear a previous witness.

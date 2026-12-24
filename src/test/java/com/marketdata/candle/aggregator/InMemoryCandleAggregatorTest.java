@@ -231,4 +231,27 @@ class InMemoryCandleAggregatorTest {
                 TimestampSource.EXCHANGE_WIRE
         );
     }
+
+    @Test
+    void fourIndependentPricesOneCounterBaselineAndZeroEndingOi() {
+        var start=Instant.parse("2026-11-11T07:09:00Z");
+        var buffer=new RollingCandleBuffer();
+        var aggregator=new InMemoryCandleAggregator(new TimeFrameBucketResolver(),buffer,
+                mock(CandleIntegrityValidator.class),mock(LateTickHandler.class),mock(ApplicationEventPublisher.class),
+                Clock.fixed(start.plusSeconds(50),ZoneOffset.UTC));
+        String[] prices={"100","105","98","102"};
+        long[] volumes={100,115,115,145};
+        for (int i=0;i<prices.length;i++) {
+            var at=start.plusSeconds(10L*(i+1));
+            aggregator.processTick(orderedTick(at,at,prices[i],volumes[i],i==3 ? 0 : 5000));
+        }
+        var bar=buffer.getBucket(new CandleKey(501,start,TimeFrame.ONE_MINUTE)).orElseThrow().toImmutable(false);
+        assertEquals(new BigDecimal("100"),bar.open());
+        assertEquals(new BigDecimal("105"),bar.high());
+        assertEquals(new BigDecimal("98"),bar.low());
+        assertEquals(new BigDecimal("102"),bar.close());
+        assertEquals(45L,bar.volume());
+        assertEquals(4,bar.tickCount());
+        assertEquals(0L,bar.openInterest());
+    }
 }

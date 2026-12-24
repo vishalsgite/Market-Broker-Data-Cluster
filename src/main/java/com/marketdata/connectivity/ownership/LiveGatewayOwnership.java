@@ -45,6 +45,10 @@ public class LiveGatewayOwnership implements HealthIndicator {
     private final Role role;
     private final boolean otherLiveIngressEnabled;
     private final boolean restrictedLive;
+    private final boolean incompatibleWithCompanion;
+    @Autowired(required=false)
+    private com.marketdata.dhan.RestrictedDhanGrant companion;
+    public com.marketdata.dhan.RestrictedDhanGrant companion() { return companion; }
     private final UUID ownerId = UUID.randomUUID();
 
     LiveGatewayOwnership(JdbcTemplate jdbc, Role role, ApplicationProperties properties, boolean sidecarEnabled) {
@@ -60,6 +64,8 @@ public class LiveGatewayOwnership implements HealthIndicator {
         this.role = role;
         restrictedLive = restrictedUniverse != null && restrictedUniverse.enabled();
         var provider = properties.provider();
+        incompatibleWithCompanion=sidecarEnabled
+                || provider.angelOne()!=null && provider.angelOne().liveFeedEnabled();
         otherLiveIngressEnabled = sidecarEnabled
                 || provider.dhan() != null && provider.dhan().liveFeedEnabled()
                 || provider.angelOne() != null && provider.angelOne().liveFeedEnabled();
@@ -127,7 +133,8 @@ public class LiveGatewayOwnership implements HealthIndicator {
     @PostConstruct
     public synchronized void initialize() {
         if (state != State.INITIALIZING) throw new IllegalStateException("Gateway already initialized");
-        if (restrictedLive && otherLiveIngressEnabled) {
+        if (restrictedLive && otherLiveIngressEnabled
+                && (incompatibleWithCompanion || companion==null || !companion.approved())) {
             throw new IllegalStateException("Restricted live scope cannot admit independently configured feeds");
         }
         if (role != Role.GATEWAY) {

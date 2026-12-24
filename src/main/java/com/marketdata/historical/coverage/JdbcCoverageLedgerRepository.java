@@ -31,11 +31,11 @@ public class JdbcCoverageLedgerRepository implements CoverageLedgerRepository {
             INSERT INTO historical_coverage_ledger (
                 instrument_token, trading_symbol, timeframe, trading_date, is_derivative,
                 candle_count, expected_candle_count, status, first_candle, last_candle, checked_at,
-                source, source_job_id
+                source, source_job_id, coordinates_checked_at
             ) VALUES (
                 :token, :symbol, :timeframe, :tradingDate, :isDerivative,
                 :candleCount, :expectedCandleCount, :status, :firstCandle, :lastCandle, :checkedAt,
-                :source, :sourceJobId
+                :source, :sourceJobId, :checkedAt
             )
             ON CONFLICT (instrument_token, timeframe, trading_date) DO UPDATE SET
                 trading_symbol = EXCLUDED.trading_symbol,
@@ -47,7 +47,8 @@ public class JdbcCoverageLedgerRepository implements CoverageLedgerRepository {
                 last_candle = EXCLUDED.last_candle,
                 checked_at = EXCLUDED.checked_at,
                 source = EXCLUDED.source,
-                source_job_id = EXCLUDED.source_job_id
+                source_job_id = EXCLUDED.source_job_id,
+                coordinates_checked_at = EXCLUDED.coordinates_checked_at
             """;
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("token", entry.instrumentToken())
@@ -70,13 +71,15 @@ public class JdbcCoverageLedgerRepository implements CoverageLedgerRepository {
     public List<CoverageLedgerEntry> findGaps(long instrumentToken, TimeFrame timeframe, LocalDate from, LocalDate to) {
         String sql = """
             SELECT instrument_token, trading_symbol, timeframe, trading_date, is_derivative,
-                   candle_count, expected_candle_count, status, first_candle, last_candle, checked_at,
+                   candle_count, expected_candle_count,
+                   CASE WHEN status = 'COMPLETE' THEN 'PARTIAL' ELSE status END AS status,
+                   first_candle, last_candle, checked_at,
                    source, source_job_id
             FROM historical_coverage_ledger
             WHERE instrument_token = :token
               AND timeframe = :timeframe
               AND trading_date BETWEEN :from AND :to
-              AND status <> 'COMPLETE'
+              AND (status <> 'COMPLETE' OR coordinates_checked_at IS DISTINCT FROM checked_at)
             ORDER BY trading_date
             """;
         MapSqlParameterSource params = new MapSqlParameterSource()
@@ -90,12 +93,13 @@ public class JdbcCoverageLedgerRepository implements CoverageLedgerRepository {
     @Override
     public CandleDayCount countCandlesForDay(long instrumentToken, TimeFrame timeframe, LocalDate tradingDate) {
         String sql = """
-            SELECT COUNT(*) AS candle_count, MIN(bucket) AS first_candle, MAX(bucket) AS last_candle
+            SELECT bucket
             FROM market_candles_1m
             WHERE instrument_token = :token
               AND timeframe = :timeframe
               AND bucket >= :dayStart
               AND bucket < :dayEnd
+              AND is_closed AND NOT is_synthetic
             """;
         Instant dayStart = tradingDate.atStartOfDay(IST_ZONE).toInstant();
         Instant dayEnd = tradingDate.plusDays(1).atStartOfDay(IST_ZONE).toInstant();
@@ -104,11 +108,8 @@ public class JdbcCoverageLedgerRepository implements CoverageLedgerRepository {
                 .addValue("timeframe", timeframe.getCode())
                 .addValue("dayStart", Timestamp.from(dayStart))
                 .addValue("dayEnd", Timestamp.from(dayEnd));
-        return jdbcTemplate.queryForObject(sql, params, (rs, rowNum) -> new CandleDayCount(
-                rs.getInt("candle_count"),
-                rs.getTimestamp("first_candle") == null ? null : rs.getTimestamp("first_candle").toInstant(),
-                rs.getTimestamp("last_candle") == null ? null : rs.getTimestamp("last_candle").toInstant()
-        ));
+        return CandleDayCount.observed(jdbcTemplate.query(sql, params,
+                (rs, rowNum) -> rs.getTimestamp("bucket").toInstant()));
     }
 
     @Override

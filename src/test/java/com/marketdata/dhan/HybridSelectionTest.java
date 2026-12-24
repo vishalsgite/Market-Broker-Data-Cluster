@@ -71,7 +71,7 @@ class HybridSelectionTest {
         var later=step(sparse.next(),3,feed(full(KITE,3,3,3,101,1000000)),feed(full(DHAN,3,3,3,102,1000000)));
         assertEquals(3,later.selected().get(Product.PRICE).delivery().frame());
         assertEquals("DIFFERENT_SNAPSHOTS",later.comparisonStatus());
-        var delayed=step(later.next(),4,feed(full(KITE,4,4,2,80,999999)),feed(full(DHAN,4,4,2,79,999999)));
+        var delayed=step(later.next(),4,feed(full(KITE,4,4,2,80,999999)),feed(full(DHAN,2,4,2,79,999999)));
         assertTrue(delayed.selected().isEmpty());
         assertEquals(later.next().floors(),delayed.next().floors());
         var regressed=step(later.next(),4,feed(full(KITE,5,4,4,102,1)),Inputs.EMPTY);
@@ -180,5 +180,65 @@ class HybridSelectionTest {
         env.setProperty("marketdata.hybrid.version","reviewed");
         env.setProperty("marketdata.hybrid.approval","fixture");
         assertTrue(binder.bind("marketdata.hybrid",HybridPolicy.class).get().enabled());
+    }
+
+    private static final Rule RECEIPT = new Rule(Group.FUTURE,DHAN,DHAN,DHAN,DHAN,Book.DHAN5,
+            Duration.ofSeconds(15),false);
+    static Result retained(State old,int second, MarketObservation... rows) {
+        return decide(policy("receipt",RECEIPT),RECEIPT,T.plusSeconds(second),7,old,Inputs.EMPTY,feed(rows));
+    }
+    @Test void fullOpenInterestAgesIndependentlyOfTrade() {
+        List<Integer> received = new ArrayList<>();
+        for (int age : List.of(0,5,14,15,16,60)) {
+            var row=full(DHAN,1,60,60-age,105,145);
+            var result=retained(State.EMPTY,60,row);
+            assertEquals(age<15,result.selected().containsKey(Product.PRICE));
+            var oi=result.selected().get(Product.OI);
+            System.out.println("E08 age="+age+" oi="+(oi==null?result.withheld().get(Product.OI):oi.number(OI)));
+            if (oi!=null) received.add(age);
+        }
+        assertEquals(List.of(0,5,14,15,16,60),received);
+    }
+    @Test void unrelatedTradeCannotEraseReceiptOnlyEvidence() {
+        var first=observation(DHAN,1,59,null,null,Kind.OI_ONLY,Map.of(OI,value(5000000)));
+        var before=retained(State.EMPTY,59,first);
+        var row=full(DHAN,2,60,40,105,145);
+        var result=retained(before.next(),60,row,first);
+        var oi=result.selected().get(Product.OI);
+        System.out.println("E08 prior="+before.selected().get(Product.OI).number(OI)+" after="+
+                (oi==null?result.withheld().get(Product.OI):oi.number(OI)));
+        assertNotNull(oi);
+        assertEquals("RECEIPT_ONLY",oi.clock());
+        assertEquals(T.plusSeconds(75),oi.expiresAt());
+        assertEquals(row.delivery(),oi.delivery());
+        assertEquals(T.plusSeconds(40),oi.clocks().lastTrade());
+        assertNull(oi.clocks().exchange());
+        assertEquals(5000000,oi.number(OI).intValueExact());
+        var sparse=observation(DHAN,3,74,74,null,Kind.LAST_PRICE,Map.of(PRICE,value(110)));
+        assertEquals(oi,retained(result.next(),74,sparse,row).selected().get(Product.OI));
+        assertFalse(retained(result.next(),75,sparse,row).selected().containsKey(Product.OI));
+    }
+
+    @Test void lateTradeHoldsPriceButDoesNotDateOrDiscardSnapshotFields() {
+        var original=full(DHAN,3,3,3,102,1000000);
+        var first=retained(State.EMPTY,3,original);
+        var delayed=full(DHAN,4,4,2,79,999999);
+        var after=retained(first.next(),4,delayed,original);
+        price(after,DHAN,102);
+        assertEquals(original.delivery(),after.selected().get(Product.PRICE).delivery());
+        assertEquals(delayed.delivery(),after.selected().get(Product.OI).delivery());
+        assertEquals("UNEXPLAINED_COUNTER_DECREASE",after.withheld().get(Product.VOLUME));
+        assertNull(retained(first.next(),4,delayed).selected().get(Product.PRICE));
+        var invalid=observation(DHAN,5,5,null,null,Kind.OI_ONLY,Map.of(OI,new Missing(Presence.INVALID,"rejected")));
+        assertNull(retained(after.next(),5,invalid,original).selected().get(Product.OI));
+        var zero=observation(DHAN,6,20,1,null,Kind.FULL,Map.of(OI,value(0),VOLUME,value(145),
+                OPEN,value(100),HIGH,value(105),LOW,value(98),DAY_CLOSE,value(102),PRICE,value(102)));
+        var fresh=retained(State.EMPTY,20,zero);
+        for (var p:List.of(Product.OI, Product.VOLUME, Product.DAY)) {
+            assertEquals("RECEIPT_ONLY",fresh.selected().get(p).clock());
+            assertEquals(T.plusSeconds(35),fresh.selected().get(p).expiresAt());
+        }
+        assertEquals(0,fresh.selected().get(Product.OI).number(OI).intValueExact());
+        assertFalse(fresh.selected().containsKey(Product.PRICE));
     }
 }

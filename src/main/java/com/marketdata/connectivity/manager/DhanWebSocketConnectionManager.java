@@ -139,6 +139,7 @@ public class DhanWebSocketConnectionManager {
     }
 
     public CompletableFuture<Void> startConnections() {
+        if (gateway!=null) gateway.requireSubscription(List.of());
         if (!isLiveFeedEnabled()) {
             return CompletableFuture.completedFuture(null);
         }
@@ -187,6 +188,7 @@ public class DhanWebSocketConnectionManager {
      * @throws IllegalStateException if the configured connection/instrument capacity is exhausted
      */
     public synchronized void subscribe(Collection<DhanInstrumentKey> instruments) {
+        if (gateway!=null) gateway.requireSubscription(instruments);
         Map<ConnectionIdentifier, List<DhanInstrumentKey>> newlyAllocated = new LinkedHashMap<>();
         List<DhanInstrumentKey> pending = new LinkedHashSet<>(instruments).stream().filter(key -> !isAllocated(key)).toList();
         long freeCapacity = allocations.values().stream()
@@ -225,6 +227,7 @@ public class DhanWebSocketConnectionManager {
     }
 
     private void dispatch(WebSocketConnection connection, Collection<DhanInstrumentKey> keys, boolean subscribe) {
+        if (subscribe && gateway!=null) gateway.requireSubscription(keys);
         // An index has no traded book. Keep its ticker subscription distinct from FULL.
         if (gateway == null || subscriptionMode() == DhanSubscriptionMode.TICKER) {
             send(connection,keys,subscriptionMode(),subscribe);

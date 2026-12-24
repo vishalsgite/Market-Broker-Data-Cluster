@@ -57,7 +57,8 @@ public class MultiTimeFrameAggregator {
 
     @EventListener
     public void onClosedOneMinuteBar(CandleBar bar1m) {
-        if (bar1m == null || bar1m.timeFrame() != TimeFrame.ONE_MINUTE) {
+        if (bar1m == null || !bar1m.isClosed() || bar1m.timeFrame() != TimeFrame.ONE_MINUTE
+                || !TimeFrame.ONE_MINUTE.spans(bar1m.bucketStartTime(),bar1m.bucketEndTime())) {
             return;
         }
 
@@ -67,13 +68,10 @@ public class MultiTimeFrameAggregator {
     }
 
     private synchronized void rollUpToHigherFrame(CandleBar bar1m, TimeFrame targetFrame) {
-        Instant higherStart = bucketResolver.resolveFloorBucket(bar1m.bucketStartTime(), targetFrame);
+        var start = bucketResolver.rollupStart(bar1m.bucketStartTime(), targetFrame);
+        if (start.isEmpty()) return;
+        Instant higherStart = start.get();
         Instant higherEnd = higherStart.plus(targetFrame.getDuration());
-
-        // Guard against stray bars outside [higherStart, higherEnd)
-        if (bar1m.bucketStartTime().isBefore(higherStart) || !bar1m.bucketEndTime().isBefore(higherEnd.plusSeconds(1))) {
-            return;
-        }
 
         String key = bar1m.instrumentToken() + "_" + targetFrame.getCode() + "_" + higherStart.toEpochMilli();
         NavigableMap<Instant, CandleBar> subBarsByMinute = rollingSubBars.computeIfAbsent(key, k -> new TreeMap<>());

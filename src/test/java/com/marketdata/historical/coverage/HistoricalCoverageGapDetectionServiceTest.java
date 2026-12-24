@@ -52,12 +52,17 @@ class HistoricalCoverageGapDetectionServiceTest {
                 .thenReturn(standardWindow(MarketSegment.NSE_FNO));
     }
 
-    private static TradingSessionWindow standardWindow(MarketSegment segment) {
+    static TradingSessionWindow standardWindow(MarketSegment segment) {
         MarketTimingConfig cfg = segment == MarketSegment.NSE_FNO
                 ? MarketTimingConfig.defaultNseFno() : MarketTimingConfig.defaultNseEquity();
         return new TradingSessionWindow(TRADING_DAY, segment, MarketSessionState.REGULAR_TRADING,
                 cfg.standardPreOpenStart(), cfg.standardPreOpenEnd(), cfg.standardTradingStart(),
                 cfg.standardTradingEnd(), cfg.standardPostCloseEnd(), true);
+    }
+
+    private static CandleDayCount session(String start, int n) {
+        return CandleDayCount.observed(java.util.stream.IntStream.range(0, n)
+                .mapToObj(i -> Instant.parse(start).plusSeconds(60L * i)).toList());
     }
 
     @Test
@@ -93,7 +98,7 @@ class HistoricalCoverageGapDetectionServiceTest {
                 java.time.LocalTime.of(19, 15), true);
         when(tradingCalendarService.getSessionWindow(TRADING_DAY, MarketSegment.NSE_EQUITY)).thenReturn(muhuratWindow);
         when(ledgerRepository.countCandlesForDay(TOKEN, TimeFrame.ONE_MINUTE, TRADING_DAY))
-                .thenReturn(new CandleDayCount(60, Instant.now(), Instant.now()));
+                .thenReturn(session("2026-01-05T12:45:00Z", 60));
 
         CoverageLedgerEntry entry = service.reconcileDay(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, TRADING_DAY);
 
@@ -119,7 +124,7 @@ class HistoricalCoverageGapDetectionServiceTest {
     void candlesAtOrAboveThresholdClassifiedAsComplete() {
         when(tradingDayCalculator.isTradingDay(TRADING_DAY, MarketSegment.NSE_EQUITY)).thenReturn(true);
         when(ledgerRepository.countCandlesForDay(TOKEN, TimeFrame.ONE_MINUTE, TRADING_DAY))
-                .thenReturn(new CandleDayCount(375, Instant.parse("2026-01-05T03:45:00Z"), Instant.parse("2026-01-05T10:00:00Z")));
+                .thenReturn(session("2026-01-05T03:45:00Z", 375));
 
         CoverageLedgerEntry entry = service.reconcileDay(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, TRADING_DAY);
 
@@ -148,8 +153,12 @@ class HistoricalCoverageGapDetectionServiceTest {
         when(tradingDayCalculator.isTradingDay(saturday, MarketSegment.NSE_EQUITY)).thenReturn(false);
         when(tradingDayCalculator.isTradingDay(sunday, MarketSegment.NSE_EQUITY)).thenReturn(false);
         when(tradingDayCalculator.isTradingDay(monday, MarketSegment.NSE_EQUITY)).thenReturn(true);
+        var w=standardWindow(MarketSegment.NSE_EQUITY);
+        when(tradingCalendarService.getSessionWindow(monday,MarketSegment.NSE_EQUITY)).thenReturn(
+                new TradingSessionWindow(monday,w.segment(),w.currentState(),w.preOpenStart(),w.preOpenEnd(),
+                        w.tradingStart(),w.tradingEnd(),w.postCloseEnd(),true));
         when(ledgerRepository.countCandlesForDay(TOKEN, TimeFrame.ONE_MINUTE, monday))
-                .thenReturn(new CandleDayCount(375, Instant.now(), Instant.now()));
+                .thenReturn(session("2026-01-12T03:45:00Z", 375));
 
         List<CoverageLedgerEntry> entries = service.reconcileRange(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, saturday, monday);
 
@@ -175,7 +184,7 @@ class HistoricalCoverageGapDetectionServiceTest {
         java.util.UUID jobId = java.util.UUID.randomUUID();
         when(tradingDayCalculator.isTradingDay(TRADING_DAY, MarketSegment.NSE_EQUITY)).thenReturn(true);
         when(ledgerRepository.countCandlesForDay(TOKEN, TimeFrame.ONE_MINUTE, TRADING_DAY))
-                .thenReturn(new CandleDayCount(375, Instant.now(), Instant.now()));
+                .thenReturn(session("2026-01-05T03:45:00Z", 375));
 
         service.reconcileJobCompletion(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, TRADING_DAY, TRADING_DAY, jobId);
 

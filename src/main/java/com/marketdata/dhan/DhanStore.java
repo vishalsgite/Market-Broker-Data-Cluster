@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.observation.*;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,6 +24,12 @@ import static com.marketdata.observation.MarketObservation.*;
 @Component
 @Conditional(DhanAcquisition.class)
 public class DhanStore {
+    @Component("dhanPublication")
+    @Conditional(DhanAcquisition.class)
+    record PublicationHealth(DhanStore store) implements HealthIndicator {
+        @Override public Health health() { return store.publicationHealth(); }
+    }
+
     private final LiveGatewayOwnership owner;
     private final ObservationJournal journal;
     private final KafkaTemplate<String,Object> kafka;
@@ -43,6 +51,23 @@ public class DhanStore {
             if (names.contains(v.asText())) throw new IllegalArgumentException("Dhan requires independent observation topics");
         });
     }
+    private DhanCustody custody;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void openCustody(org.springframework.core.env.Environment env) throws java.io.IOException {
+        String base=env.getProperty("marketdata.provider.dhan.pro.receipt-directory","data/dhan");
+        if (base.isBlank()) throw new IllegalArgumentException("Dhan receipt directory required");
+        custody=new DhanCustody(java.nio.file.Path.of(base).resolve("jvm-receipts"),
+                env.getProperty("marketdata.provider.dhan.pro.receipt-bytes",Long.class,268435456L),json);
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeCustody() throws java.io.IOException {
+        if (custody!=null) custody.close();
+    }
+    boolean ready() { return custody.ready(); }
+    int pendingReceipts() { return custody.pending(); }
+    long recoveredReceipts() { return custody.recovered(); }
     ObjectMapper mapper() { return json; }
 
     public DhanStore(LiveGatewayOwnership owner, ObservationJournal journal, ObjectMapper mapper, JdbcTemplate jdbc,
@@ -67,8 +92,8 @@ public class DhanStore {
         jdbc.execute("SET LOCAL synchronous_commit=on");
         owner.lockCurrentOwner();
         var roster = candidate.get();
-        write(jdbc,roster,List.of(new Sample(roster.master+"/roster",roster.master,Instant.now(),
-                "ROSTER",null,roster.all.values(),null,List.of())));
+        write(jdbc,capture(roster,List.of(new Sample(roster.master+"/roster",roster.master,Instant.now(),
+                "ROSTER",null,roster.all.values(),null,List.of()))),false);
         owner.lockCurrentOwner();
         return roster;
     }
@@ -93,23 +118,57 @@ public class DhanStore {
             throw new IllegalStateException("Dhan master evidence incomplete");
     }
 
-    void save(DhanRoster roster, List<Sample> batch) {
-        owner.withQuotePin(db -> {
-            write(db,roster,batch);
-            return batch.size();
-        });
+    DhanCustody.Batch capture(DhanRoster roster,List<Sample> samples) {
+        return new DhanCustody.Batch(1,owner.generation(),roster.master,roster.day,roster.config.constituentVersion(),
+                settings.topic(),wideDepthTopic,samples);
     }
 
-    private void write(JdbcTemplate db, DhanRoster roster, List<Sample> batch) {
-        for (Sample s : batch) {
+    boolean save(DhanRoster roster, List<Sample> batch) {
+        try {
+            owner.requireLiveWork();
+            var accepted=new java.util.concurrent.atomic.AtomicBoolean();
+            custody.deliver(capture(roster,batch),receipt -> accepted.set(commit(receipt,false)));
+            return accepted.get();
+        } catch (RuntimeException failure) {
+            owner.coverageLost();
+            throw failure;
+        }
+    }
+
+    void recover() {
+        if (custody.ready()) return;
+        owner.coverageLost();
+        custody.recover(receipt -> commit(receipt,true));
+    }
+
+    private boolean commit(DhanCustody.Batch batch,boolean replay) {
+        return owner.withQuotePin(db -> {
+            db.execute("SET LOCAL synchronous_commit=on");
+            if (replay) {
+                // Recover only original evidence. A successor cannot invent an admission
+                // with the new master, owner, contract, topic or provider clock.
+                if (!batch.topic().equals(settings.topic()) || !batch.wideTopic().equals(wideDepthTopic)
+                        || batch.gateway()>owner.generation()
+                        || !Boolean.TRUE.equals(db.queryForObject("""
+                        SELECT EXISTS(SELECT FROM dhan_acquisition WHERE gateway=? AND master=?
+                          AND product='ROSTER' AND evidence->>'tradingDate'=?)
+                        """,Boolean.class,batch.gateway(),batch.master(),batch.tradingDate().toString())))
+                    throw new IllegalStateException("Receipt has no matching original roster or route");
+            }
+            return write(db,batch,replay);
+        });
+    }
+    private boolean write(JdbcTemplate db, DhanCustody.Batch batch,boolean replay) {
+        boolean accepted=true;
+        for (Sample s : batch.entries()) {
             var b = s.binding();
             var id = b == null ? null : b.canonical();
             boolean wide = s.observations().stream().anyMatch(o -> o.fields().values().stream()
                     .anyMatch(MarketObservation.UnsignedSide.class::isInstance));
             ObjectNode doc = json.createObjectNode().put("schema",wide ? 2 : 1).put("provider","DHAN")
-                    .put("gateway",owner.generation()).put("sourceId",s.source().toString())
-                    .put("master",roster.master.toString()).put("tradingDate",roster.day.toString())
-                    .put("constituents",roster.config.constituentVersion()).put("product",s.product())
+                    .put("gateway",batch.gateway()).put("sourceId",s.source().toString())
+                    .put("master",batch.master().toString()).put("tradingDate",batch.tradingDate().toString())
+                    .put("constituents",batch.constituents()).put("product",s.product())
                     .put("delivery",s.id()).put("receipt",s.receipt().toString()).put("analyticsEligible",false);
             doc.set("binding",json.valueToTree(b));
             doc.set("data",json.valueToTree(s.data()));
@@ -123,7 +182,12 @@ public class DhanStore {
                 }
             }
             boolean publish = !Set.of("ROSTER","RESPONSE","QUARANTINE").contains(s.product());
-            if (b != null && db.queryForList("""
+            if (replay && b!=null && !Boolean.TRUE.equals(db.queryForObject("""
+                    SELECT EXISTS(SELECT FROM dhan_acquisition WHERE gateway=? AND master=?
+                       AND product='ROSTER' AND evidence->'data' @> jsonb_build_array(?::jsonb))
+                    """,Boolean.class,batch.gateway(),batch.master(),doc.get("binding").toString())))
+                throw new IllegalStateException("Receipt binding differs from retained roster");
+            if (!replay && b != null && db.queryForList("""
                     SELECT 1 FROM provider_instrument_mappings WHERE provider='DHAN'
                     AND provider_instrument_id=? AND canonical_instrument_id=? AND mapping_version=?
                     AND effective_to IS NULL AND validation_status='VALID' AND mapping_status='ACTIVE'
@@ -134,20 +198,42 @@ public class DhanStore {
                     INSERT INTO dhan_acquisition(delivery,gateway,master,source_id,product,canonical,
                         received_at,last_trade,price,evidence,original,topic)
                     VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?) ON CONFLICT(delivery) DO NOTHING
-                    """,s.id(),owner.generation(),roster.master,s.source(),s.product(),id,
+                    """,s.id(),batch.gateway(),batch.master(),s.source(),s.product(),id,
                     Timestamp.from(s.receipt()),trade == null ? null : Timestamp.from(trade),
-                    price,doc.toString(),s.wire(),publish ? (wide ? wideDepthTopic : settings.topic()) : null);
+                    price,doc.toString(),s.wire(),publish ? (wide ? batch.wideTopic() : batch.topic()) : null);
             if (inserted == 0) {
                 if (!Boolean.TRUE.equals(db.queryForObject("""
                         SELECT evidence = ?::jsonb AND original IS NOT DISTINCT FROM ?::bytea
+                            AND topic IS NOT DISTINCT FROM ?::text
                         FROM dhan_acquisition WHERE delivery=?
-                        """,Boolean.class,doc.toString(),s.wire(),s.id())))
-                    throw new IllegalStateException("Conflicting Dhan delivery");
+                        """,Boolean.class,doc.toString(),s.wire(),publish ? (wide ? batch.wideTopic() : batch.topic()) : null,s.id())))
+                {
+                    // A proved collision, unlike a failed SQL command, is durable
+                    // quarantine evidence. Never acknowledge it as a financial retry.
+                    owner.coverageLost();
+                    accepted=false;
+                    doc.put("product","QUARANTINE").put("rejectedProduct",s.product())
+                            .put("failure","CONFLICTING_DELIVERY").put("originalDelivery",s.id());
+                    String rejected=s.id()+"/conflict/"+com.marketdata.rustsidecar.nativefeed.NativeWire.digest(
+                            doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    doc.put("delivery",rejected);
+                    if (db.update("""
+                            INSERT INTO dhan_acquisition(delivery,gateway,master,source_id,product,canonical,
+                                received_at,evidence,original)
+                            VALUES (?,?,?,?,'QUARANTINE',?,?,?::jsonb,?) ON CONFLICT(delivery) DO NOTHING
+                            """,rejected,batch.gateway(),batch.master(),s.source(),id,Timestamp.from(s.receipt()),
+                            doc.toString(),s.wire())==0 && !Boolean.TRUE.equals(db.queryForObject("""
+                            SELECT evidence=?::jsonb AND original IS NOT DISTINCT FROM ?::bytea
+                            FROM dhan_acquisition WHERE delivery=?
+                            """,Boolean.class,doc.toString(),s.wire(),rejected)))
+                        throw new IllegalStateException("Conflicting Dhan quarantine");
+                }
             } else {
                 for (var o : s.observations()) if (!journal.append(o))
                     throw new IllegalStateException("Dhan journal already contains detached delivery");
             }
         }
+        return accepted;
     }
 
     Optional<JsonNode> quote(DhanRoster roster, DhanRoster.Binding binding, UUID source, String attempt) {
@@ -209,6 +295,24 @@ public class DhanStore {
         });
     }
 
+    private volatile boolean unconfirmed;
+
+    /** Outbox state is independent of the current socket, local spool and acquisition coverage. */
+    Health publicationHealth() {
+        try {
+            long pending = jdbc.queryForObject("""
+                    SELECT count(*) FROM dhan_acquisition WHERE topic IS NOT NULL AND acknowledged_at IS NULL
+                    """, Long.class);
+            boolean failed = pending > 0 && unconfirmed;
+            return (failed ? Health.down() : Health.up()).withDetail("sql","AVAILABLE")
+                    .withDetail("pendingPublications",pending)
+                    .withDetail("publication",failed ? "ACK_UNCONFIRMED" : pending > 0 ? "BACKLOG" : "NO_PENDING")
+                    .withDetail("analyticsEligible",false).build();
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            return Health.down().withDetail("sql","UNAVAILABLE").withDetail("publication","UNKNOWN").build();
+        }
+    }
+
     public synchronized void publish() {
         if (!owner.acceptsLiveWork()) return;
         var pending = owner.withQuotePin(db -> db.query("""
@@ -229,7 +333,9 @@ public class DhanStore {
                     UPDATE dhan_acquisition SET acknowledged_at=clock_timestamp()
                     WHERE admission=? AND acknowledged_at IS NULL
                     """,pending,512,(ps,row) -> ps.setLong(1,row.id())));
+            unconfirmed=false;
         } catch (Exception failure) {
+            unconfirmed=true;
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             throw new IllegalStateException("Dhan outbox delivery unconfirmed, retaining SQL evidence");
         }

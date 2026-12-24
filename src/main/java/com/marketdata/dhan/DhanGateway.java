@@ -152,6 +152,9 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         boolean replacing = false;
         try {
             owner.requireLiveWork();
+            store.recover();
+            if (owner.companion()!=null && !owner.companion().valid(Instant.now()))
+                throw new IllegalArgumentException("Dhan authorization expired");
             if (!auth.hasUsableCredentials()) throw new IllegalStateException("Dhan session unavailable");
             var day = today();
             if (hybrid && store.mappingActivationBusy()) {
@@ -167,6 +170,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             var roster = store.install(() -> {
                 if (hybrid) store.requireRun(download.run(),day,rows.size());
                 var candidate = new DhanRoster(settings,day,rows,mappings::registerMapping);
+                candidate.qualify(owner.companion());
                 long maxKeys = candidate.plan(null).size() + 2L*candidate.expiries.size()
                         *(1+settings.strikesBelow()+settings.strikesAbove());
                 if (maxKeys > (long)config.maxWebsocketConnections()*config.maxTokensPerConnection())
@@ -181,7 +185,9 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             retire();
             if (!day.equals(today()) || closed || !auth.hasUsableCredentials())
                 throw new IllegalStateException("Dhan activation expired");
-            installPlan(roster.plan(null));
+            var plan=roster.plan(null);
+            roster.requireAuthorized(plan);
+            installPlan(plan);
             rest.plan(roster,subscribed);
             owner.requireLiveWork();
             snapshotRun = hybrid ? download.run() : null;
@@ -210,6 +216,18 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             refresh = "AUTHORITY_UNAVAILABLE";
             return;
         }
+        if (current!=null && !current.permitted()) {
+            interrupted();
+            retire();
+            refresh="AUTHORIZATION_EXPIRED";
+            return;
+        }
+        if (current!=null && !store.ready()) {
+            interrupted();
+            retire();
+            refresh="CUSTODY_PENDING";
+            retryAt=clock.instant().plus(initialDelay);
+        }
         if (current != null && !current.day.equals(today())) {
             interrupted();
             retire();
@@ -227,7 +245,13 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                 ? org.springframework.boot.actuate.health.Health.up() : org.springframework.boot.actuate.health.Health.down();
         var due = retryAt;
         if (due != null) health.withDetail("nextAttempt",due.toString());
-        return health.withDetail("master",refresh).withDetail("rosterActive",canConnect()).build();
+        var grant=owner.companion();
+        if (grant!=null && grant.digest()!=null)
+            health.withDetail("restrictedCompanion",grant.approved() ? "APPROVED" : "EXPIRED");
+        return health.withDetail("custody",store.ready() ? "AVAILABLE" : "UNRESOLVED")
+                .withDetail("pendingReceipts",store.pendingReceipts())
+                .withDetail("recoveredReceipts",store.recoveredReceipts())
+                .withDetail("master",refresh).withDetail("rosterActive",canConnect()).build();
     }
 
     private void installPlan(Set<DhanInstrumentKey> next) {
@@ -253,9 +277,16 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         }
     }
 
+    public void requireSubscription(Collection<DhanInstrumentKey> keys) {
+        var grant=owner.companion();
+        if (grant==null || grant.digest()==null) return;
+        owner.requireLiveWork();
+        if (!grant.approved() || !subscribed.containsAll(keys))
+            throw new IllegalStateException("Dhan subscription outside approved roster");
+    }
     public boolean canConnect() {
         var roster = current;
-        return !closed && roster != null && roster.day.equals(today())
+        return !closed && roster != null && roster.day.equals(today()) && store.ready() && roster.permitted()
                 && owner.acceptsLiveWork() && auth.hasUsableCredentials();
     }
 
@@ -291,6 +322,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         BigDecimal latest = price.get();
         if (latest != null && settings.options()) {
             var next = current.plan(latest);
+            current.requireAuthorized(next);
             if (!next.equals(subscribed)) {
                 installPlan(next);
                 rest.snapshots(current,subscribed);
@@ -329,6 +361,12 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         var assigned = sockets.allocatedInstruments(com.marketdata.connectivity.model.ConnectionIdentifier.of(socketId));
         sources.put(socketId,source);
         String digest = NativeWire.digest(connection.getBytes(StandardCharsets.UTF_8));
+        var samples=new ArrayList<DhanStore.Sample>();
+        if (!buffer.hasRemaining()) {
+            interrupted();
+            samples.add(new DhanStore.Sample(source+"/"+frame+"/empty",source,receipt,"QUARANTINE",null,
+                    Map.of("connection",digest),raw,List.of()));
+        }
         while (buffer.hasRemaining()) {
             int offset = buffer.position();
             int size = buffer.remaining() < 8 ? 0 : Short.toUnsignedInt(buffer.getShort(offset+1));
@@ -347,8 +385,8 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                     metadata.put("code",code);
                     metadata.put("connection",digest);
                     if (code==50) metadata.put("reason", Short.toUnsignedInt(buffer.getShort(offset+8)));
-                    store.save(roster,List.of(new DhanStore.Sample(source+"/"+frame+"/"+ordinal,source,
-                            receipt,code==7?"STATUS":"DISCONNECT",null,metadata,member,List.of())));
+                    samples.add(new DhanStore.Sample(source+"/"+frame+"/"+ordinal,source,
+                            receipt,code==7?"STATUS":"DISCONNECT",null,metadata,member,List.of()));
                     continue;
                 }
                 if (binding == null) throw new IllegalArgumentException("Unmapped Dhan packet");
@@ -365,18 +403,23 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                 var observations = packet.dhanLive(binding.instrument().exchange(),key.segment().wireName(),receipt);
                 var sample = new DhanStore.Sample(packet.delivery(),source,receipt,packet.kind(),
                         binding,packet,member,observations);
-                store.save(roster,List.of(sample));
-                for (var observation : observations) {
-                    if (observation.fields().get(MarketObservation.Field.PRICE) instanceof MarketObservation.Scalar value) {
-                        observedPrices.put(key,source);
-                        if (binding.equals(roster.spot()) && value.number().signum() > 0) price.set(value.number());
-                    }
-                }
+                samples.add(sample);
             } catch (RuntimeException invalid) {
                 interrupted();
-                store.save(roster,List.of(new DhanStore.Sample(source+"/"+frame+"/"+ordinal+"/rejected",
+                samples.add(new DhanStore.Sample(source+"/"+frame+"/"+ordinal+"/rejected",
                         source,receipt,"QUARANTINE",null,Map.of("connection",digest,
-                        "failure",invalid.getClass().getSimpleName()),member,List.of())));
+                        "failure",invalid.getClass().getSimpleName()),member,List.of()));
+            }
+        }
+        // One forced receipt and one transaction for the whole frame. Infrastructure
+        // failure must never be reclassified as a decoder rejection.
+        if (!store.save(roster,samples)) return;
+        for (var sample:samples) {
+            for (var observation:sample.observations()) {
+                if (observation.fields().get(MarketObservation.Field.PRICE) instanceof MarketObservation.Scalar value) {
+                    observedPrices.put(sample.binding().key(),source);
+                    if (sample.binding().equals(roster.spot()) && value.number().signum()>0) price.set(value.number());
+                }
             }
         }
     }

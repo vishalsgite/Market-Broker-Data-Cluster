@@ -121,7 +121,7 @@ public class CommittedCandleReconstruction {
 
         var minuteChanges = List.copyOf(changes);
         for (TimeFrame frame : rollups) {
-            for (Instant start : starts.stream().map(t -> buckets.resolveFloorBucket(t, frame)).distinct().toList()) {
+            for (Instant start : starts.stream().flatMap(t -> buckets.rollupStart(t, frame).stream()).distinct().toList()) {
                 Instant end = start.plus(frame.getDuration());
                 if (end.isAfter(now)) continue;
                 var constituents = new java.util.TreeMap<Instant, CandleBar>();

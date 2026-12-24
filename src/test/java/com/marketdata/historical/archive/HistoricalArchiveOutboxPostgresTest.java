@@ -113,6 +113,7 @@ class HistoricalArchiveOutboxPostgresTest {
                 )
                 """);
 
+        com.marketdata.historical.coverage.CoverageSchemaFixture.install(dataSource);
         Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")

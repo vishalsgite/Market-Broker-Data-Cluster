@@ -13,6 +13,10 @@ serde_json = "1"
 base64 = "0.22"
 kafka = { version = "0.10", default-features = false, features = ["snappy"] }
 
+rskafka = { version = "0.6", default-features = false }
+tokio = { version = "1", features = ["rt", "time"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
 [[bin]]
 name = "rust-sidecar"
 path = "src/main.rs"

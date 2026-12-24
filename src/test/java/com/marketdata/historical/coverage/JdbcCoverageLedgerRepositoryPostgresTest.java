@@ -1,6 +1,10 @@
 package com.marketdata.historical.coverage;
 
 import com.marketdata.candle.model.TimeFrame;
+import com.marketdata.calendar.model.MarketSegment;
+import com.marketdata.calendar.resolver.TradingDayCalculator;
+import com.marketdata.calendar.service.TradingCalendarService;
+import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +54,10 @@ class JdbcCoverageLedgerRepositoryPostgresTest {
 
     @BeforeEach
     void setUp() throws java.io.IOException {
+        prepare(false);
+    }
+
+    private void prepare(boolean legacy) throws java.io.IOException {
         String schema = "test_" + java.util.UUID.randomUUID().toString().replace("-", "");
         String url = postgres.getJdbcUrl();
         new JdbcTemplate(new DriverManagerDataSource(url, postgres.getUsername(), postgres.getPassword()))
@@ -66,7 +74,9 @@ class JdbcCoverageLedgerRepositoryPostgresTest {
                 CREATE TABLE market_candles_1m (
                     bucket TIMESTAMPTZ NOT NULL,
                     instrument_token BIGINT NOT NULL,
-                    timeframe VARCHAR(8) NOT NULL
+                    timeframe VARCHAR(8) NOT NULL,
+                    is_synthetic BOOLEAN NOT NULL DEFAULT FALSE,
+                    is_closed BOOLEAN NOT NULL DEFAULT TRUE
                 )
                 """);
         jdbc.execute("""
@@ -78,6 +88,13 @@ class JdbcCoverageLedgerRepositoryPostgresTest {
                     timeframe VARCHAR(32) NOT NULL DEFAULT 'MINUTE'
                 )
                 """);
+        String upgrade = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration",
+                "V65__coverage_coordinate_evidence.sql"));
+        if (legacy) {
+            jdbc.update("INSERT INTO historical_coverage_ledger(instrument_token,trading_symbol,timeframe,trading_date,"
+                    + "status,checked_at,candle_count,expected_candle_count) VALUES (501,'SPOT','1m','2026-01-05','COMPLETE',now(),375,375)");
+        }
+        jdbc.execute(upgrade);
         repository = new JdbcCoverageLedgerRepository(new NamedParameterJdbcTemplate(dataSource));
     }
 
@@ -178,5 +195,44 @@ class JdbcCoverageLedgerRepositoryPostgresTest {
     private void insertBackfillJob(long token, String symbol, boolean isDerivative, String timeframe) {
         jdbc.update("INSERT INTO historical_backfill_jobs (job_id, instrument_token, trading_symbol, is_derivative, timeframe) VALUES (?, ?, ?, ?, ?)",
                 UUID.randomUUID(), token, symbol, isDerivative, timeframe);
+    }
+
+    @Test
+    void equalCountsCannotHideMissingMinute() {
+        var date=LocalDate.of(2026,1,5);
+        var segment=MarketSegment.NSE_EQUITY;
+        var days=mock(TradingDayCalculator.class);
+        var calendar=mock(TradingCalendarService.class);
+        when(days.isTradingDay(date,segment)).thenReturn(true);
+        var window=HistoricalCoverageGapDetectionServiceTest.standardWindow(segment);
+        when(calendar.getSessionWindow(date,segment)).thenReturn(window);
+        var service=new HistoricalCoverageGapDetectionService(days,calendar,repository,0.9);
+        jdbc.execute("""
+                INSERT INTO market_candles_1m(bucket,instrument_token,timeframe)
+                SELECT '2026-01-05 09:15:00+05:30'::timestamptz + n * interval '1 minute',501,'1m'
+                FROM generate_series(0,374) n
+                """);
+        assertEquals(CoverageStatus.COMPLETE,service.reconcileDay(501,"SPOT",false,TimeFrame.ONE_MINUTE,date).status());
+        jdbc.update("UPDATE market_candles_1m SET bucket=bucket+interval '1 minute' WHERE bucket='2026-01-05 05:15Z'");
+        var gap=service.reconcileDay(501,"SPOT",false,TimeFrame.ONE_MINUTE,date);
+        assertEquals(375,gap.candleCount());
+        assertEquals(CoverageStatus.PARTIAL,gap.status());
+        var grid = HistoricalCoverageGapDetectionService.compare(window,TimeFrame.ONE_MINUTE,
+                repository.countCandlesForDay(501,TimeFrame.ONE_MINUTE,date));
+        assertEquals(List.of(Instant.parse("2026-01-05T05:15:00Z")),grid.missing());
+        assertEquals(List.of(Instant.parse("2026-01-05T05:16:00Z")),grid.duplicates());
+        jdbc.update("DELETE FROM market_candles_1m WHERE bucket='2026-01-05 05:16Z'");
+        insertCandle(501,"1m","2026-01-05T05:16:00Z");
+        assertEquals(CoverageStatus.PARTIAL,service.reconcileDay(501,"SPOT",false,TimeFrame.ONE_MINUTE,date).status());
+        jdbc.update("INSERT INTO market_candles_1m VALUES ('2026-01-05 05:15Z',501,'1m',true)");
+        assertEquals(CoverageStatus.PARTIAL,service.reconcileDay(501,"SPOT",false,TimeFrame.ONE_MINUTE,date).status());
+    }
+
+    @Test
+    void legacyThresholdNeedsCoordinateRecheck() throws java.io.IOException {
+        prepare(true);
+        var date=LocalDate.of(2026,1,5);
+        assertEquals(CoverageStatus.PARTIAL,repository.findGaps(501,TimeFrame.ONE_MINUTE,date,date).getFirst().status());
+        assertEquals("COMPLETE",jdbc.queryForObject("SELECT status FROM historical_coverage_ledger",String.class));
     }
 }

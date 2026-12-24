@@ -44,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DhanAcquisitionTest {
+    @org.junit.jupiter.api.io.TempDir java.nio.file.Path receipts;
     @org.springframework.boot.test.context.TestConfiguration
     @org.springframework.transaction.annotation.EnableTransactionManagement
     static class Transactions {}
@@ -99,11 +100,11 @@ class DhanAcquisitionTest {
     }
 
     @Test void configuredSocketToSqlKafkaAndRestArchive() throws Exception {
-        exercise(false);
+        exercise(false,false);
     }
 
     @Test void scheduledRefreshRecoversWithoutAnotherNotification() throws Exception {
-        exercise(true);
+        exercise(true,false);
     }
 
     private static void tick(DhanGateway gateway) throws Exception {
@@ -113,7 +114,17 @@ class DhanAcquisitionTest {
                 .atMost(Duration.ofSeconds(20)).until(() -> !busy.get());
     }
 
-    private void exercise(boolean recovery) throws Exception {
+    @Test void preCommitFailureSurvivesTakeoverAndPreservesWholeFrame() throws Exception {
+        exercise(false,true);
+    }
+
+    @Test void openingBurstAcrossContractsAndExpiries() throws Exception {
+        exercise(false,false,true);
+    }
+    private void exercise(boolean recovery,boolean custody) throws Exception {
+        exercise(recovery,custody,false);
+    }
+    private void exercise(boolean recovery,boolean custody,boolean burst) throws Exception {
         var broker = new EmbeddedKafkaKraftBroker(1,1,TOPIC);
         broker.afterPropertiesSet();
         try (var pg = EmbeddedPostgres.builder().start(); var ctx = new AnnotationConfigApplicationContext()) {
@@ -126,11 +137,21 @@ class DhanAcquisitionTest {
             var named = new NamedParameterJdbcTemplate(db);
             var mapping = new CanonicalInstrumentMappingServiceImpl(new JdbcCanonicalInstrumentRepository(named),
                     new JdbcProviderInstrumentMappingRepository(named),event -> {});
-            var props = DhanTestProperties.with(DhanTestProperties.liveDhan("fixture","123",1,12,"FULL"));
-            var settings = settings(recovery);
+            var props = DhanTestProperties.with(DhanTestProperties.liveDhan("fixture","123",1,burst ? 16 : 12,"FULL"));
+            var settings = burst ? new DhanSettings("SPOT","VIX","ROOT","test-1", List.of("STOCK"),2,2,1,
+                    List.of(),0,1,List.of("STOCK"),List.of("ROOT-FUT"),List.of("SPOT","STOCK"),4,
+                    Duration.ofSeconds(4),true,false,Set.of(),List.of(),"5",10,Duration.ofMinutes(1),
+                    Duration.ofMinutes(5),TOPIC) : settings(recovery);
             var loader = mock(DhanInstrumentMappingSyncService.class);
             var entries = new ArrayList<DhanScripMasterParser.Entry>();
-            DhanScripMasterParser.parse(new ByteArrayInputStream(CSV.getBytes(StandardCharsets.UTF_8)),entries::add);
+            String master=burst ? CSV + """
+                    NSE,D,22,FUTIDX,ROOT-NEXT,65,%1$s,,,5,M
+                    NSE,D,41,OPTIDX,ROOT-NEXT-CALL,65,%1$s,25000,CE,5,W
+                    NSE,D,42,OPTIDX,ROOT-NEXT-PUT,65,%1$s,25000,PE,5,W
+                    NSE,D,43,OPTIDX,ROOT-NEXT-CALL2,65,%1$s,25050,CE,5,W
+                    NSE,D,44,OPTIDX,ROOT-NEXT-PUT2,65,%1$s,25050,PE,5,W
+                    """.formatted(EXPIRY.plusDays(7)) : CSV;
+            DhanScripMasterParser.parse(new ByteArrayInputStream(master.getBytes(StandardCharsets.UTF_8)),entries::add);
             when(loader.downloadRoster()).thenReturn(entries);
             var sockets = new ArrayList<WebSocket.Listener>();
             var clients = new ArrayList<WebSocket>();
@@ -160,7 +181,8 @@ class DhanAcquisitionTest {
             var kafka = new KafkaProperties();
             kafka.setBootstrapServers(List.of(broker.getBrokersAsString()));
             var producer = new KafkaProducerConfig(JSON,kafka).durableKafkaTemplate();
-            TestPropertySourceUtils.addInlinedPropertiesToEnvironment(ctx,"marketdata.provider.live-selection=DHAN");
+            TestPropertySourceUtils.addInlinedPropertiesToEnvironment(ctx,"marketdata.provider.live-selection=DHAN",
+                    "marketdata.provider.dhan.pro.receipt-directory="+receipts.toString().replace(File.separatorChar,'/'));
             var beans = ctx.getBeanFactory();
             beans.setConversionService(new org.springframework.boot.convert.ApplicationConversionService());
             beans.registerSingleton("liveGatewayOwnership",owner);
@@ -199,6 +221,23 @@ class DhanAcquisitionTest {
             verify(clients.get(1)).sendText(contains("\"SecurityId\":\"21\""),eq(true));
             verify(clients.get(2)).sendText(contains("\"InstrumentCount\":1"),eq(true));
             verify(clients.get(3)).sendText(contains("\"InstrumentCount\":2"),eq(true));
+            if (burst) {
+                try {
+                    DhanCustodyTest.opening(sockets.getFirst(),clients.getFirst(),db,gateway,store,broker.getBrokersAsString());
+                } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
+                return;
+            }
+            if (custody) {
+                try {
+                    ((DhanRest)ReflectionTestUtils.getField(gateway,"rest")).stop();
+                    var roster=(DhanRoster)ReflectionTestUtils.getField(gateway,"current");
+                    var connected=manager.getPrimaryConnection().orElseThrow();
+                    var connection=connected.getConnectionId().value()+"/"+connected.dhanAttempt();
+                    DhanCustodyTest.exercise(receipts,db,owner,store,gateway,roster,connection,producer,
+                            broker.getBrokersAsString());
+                } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
+                return;
+            }
             if (recovery) {
                 var downloads = new java.util.concurrent.atomic.AtomicInteger();
                 doAnswer(call -> {

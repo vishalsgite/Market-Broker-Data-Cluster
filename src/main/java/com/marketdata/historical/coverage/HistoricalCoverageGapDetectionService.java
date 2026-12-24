@@ -10,7 +10,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
+import java.util.LinkedHashSet;
+import java.util.HashSet;
+import static com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -71,13 +73,16 @@ public class HistoricalCoverageGapDetectionService {
             return null;
         }
 
-        int expectedCandleCount = expectedCandleCount(segment, timeframe, tradingDate);
+        TradingSessionWindow session = tradingCalendarService.getSessionWindow(tradingDate, segment);
+        if (!session.isTradingDay()) return null;
         CandleDayCount dayCount = ledgerRepository.countCandlesForDay(instrumentToken, timeframe, tradingDate);
 
+        var grid = compare(session, timeframe, dayCount);
+        int expectedCandleCount = grid.expected();
         CoverageStatus status;
         if (dayCount.candleCount() == 0) {
             status = CoverageStatus.MISSING;
-        } else if (dayCount.candleCount() >= expectedCandleCount * completenessThresholdRatio) {
+        } else if (grid.complete()) {
             status = CoverageStatus.COMPLETE;
         } else {
             status = CoverageStatus.PARTIAL;
@@ -90,8 +95,10 @@ public class HistoricalCoverageGapDetectionService {
         );
         ledgerRepository.upsert(entry);
         if (status != CoverageStatus.COMPLETE) {
-            log.warn("Historical coverage gap detected: token={} symbol={} date={} status={} candles={}/{}",
-                    instrumentToken, tradingSymbol, tradingDate, status, dayCount.candleCount(), expectedCandleCount);
+            log.warn("Historical coverage gap token={} date={} status={} observed={}/{} missing={} duplicates={} " +
+                            "offGrid={} belowThreshold={}", instrumentToken, tradingDate, status, dayCount.candleCount(),
+                    expectedCandleCount, grid.missing().size(), grid.duplicates().size(), grid.unexpected().size(),
+                    expectedCandleCount - grid.missing().size() < expectedCandleCount * completenessThresholdRatio);
         }
         return entry;
     }
@@ -150,15 +157,35 @@ public class HistoricalCoverageGapDetectionService {
         return ledgerRepository.findDistinctBackfilledInstruments();
     }
 
-    /**
-     * Resolves the expected 1-minute (or other timeframe) candle count from the actual resolved
-     * session window for this date/segment (Task 2.9) -- not a static standard-hours constant --
-     * so Muhurat/early-closure/other special-session days are reconciled against their real,
-     * shorter trading window instead of being perpetually misreported as PARTIAL/MISSING.
-     */
-    private int expectedCandleCount(MarketSegment segment, TimeFrame timeframe, LocalDate tradingDate) {
-        TradingSessionWindow window = tradingCalendarService.getSessionWindow(tradingDate, segment);
-        long sessionSeconds = Duration.between(window.tradingStart(), window.tradingEnd()).getSeconds();
-        return Math.max(1, (int) (sessionSeconds / timeframe.getSeconds()));
+    record Grid(int expected, List<Instant> missing, List<Instant> duplicates, List<Instant> unexpected,
+                boolean enumerated) {
+        boolean complete() {
+            return enumerated && expected > 0 && missing.isEmpty() && duplicates.isEmpty() && unexpected.isEmpty();
+        }
+    }
+
+    // The grid describes bucket starts only. It cannot prove trade coverage,
+    // original availability, provider authority or a truncated bar's duration.
+    static Grid compare(TradingSessionWindow session, TimeFrame timeframe, CandleDayCount observed) {
+        var day = session.date();
+        var open = day.atTime(session.tradingStart()).atZone(IST_ZONE_ID).toInstant();
+        var close = day.atTime(session.tradingEnd()).atZone(IST_ZONE_ID).toInstant();
+        if (!open.isBefore(close)) throw new IllegalArgumentException("Invalid trading session");
+        var missing = new LinkedHashSet<Instant>();
+        if (timeframe == TimeFrame.ONE_DAY) {
+            missing.add(day.atStartOfDay(IST_ZONE_ID).toInstant());
+        } else {
+            for (var t = open; t.isBefore(close); t = t.plus(timeframe.getDuration())) missing.add(t);
+        }
+        int expected = missing.size();
+        var seen = new HashSet<Instant>();
+        var duplicates = new ArrayList<Instant>();
+        var unexpected = new ArrayList<Instant>();
+        for (var t : observed.coordinates()) {
+            if (!seen.add(t)) duplicates.add(t);
+            else if (!missing.remove(t)) unexpected.add(t);
+        }
+        return new Grid(expected, List.copyOf(missing), List.copyOf(duplicates), List.copyOf(unexpected),
+                observed.coordinates().size() == observed.candleCount());
     }
 }

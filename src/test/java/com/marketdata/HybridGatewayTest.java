@@ -123,6 +123,8 @@ class HybridGatewayTest {
     private static final String FIXTURE=UUID.randomUUID().toString();
     @DynamicPropertySource
     static void provision(DynamicPropertyRegistry registry) throws IOException {
+        var receipts=java.nio.file.Files.createTempDirectory("dhan-receipts-");
+        registry.add("marketdata.provider.dhan.pro.receipt-directory",receipts::toString);
         MarketDataServiceApplicationTests.configureIsolatedDependencies(registry);
         registry.add("marketdata.security.service-api-token",()->FIXTURE);
     }
@@ -331,7 +333,7 @@ class HybridGatewayTest {
                 db.update("UPDATE hybrid_reference_policy SET policy='{}' WHERE version='dual-1'"));
         assertThrows(org.springframework.dao.DataAccessException.class, () ->
                 db.update("UPDATE hybrid_reference_decision SET transition='{}' WHERE provider_token=1026"));
-        verifyCommitted(broker,json,db,mappings);
+        verifyCommitted(broker,json,db,mappings,6,13);
 
         var primary=manager.getPrimaryConnection().orElseThrow();
         var key=mappings.live(1026,false).orElseThrow().canonical();
@@ -370,6 +372,23 @@ class HybridGatewayTest {
                 "WHERE instrument_token=1026 AND candle_provider='KITE' AND last_price=100.25",Integer.class));
         await().atMost(Duration.ofSeconds(20)).until(() -> db.queryForObject(
                 "SELECT count(*) FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",Integer.class)==14);
+        verifyCommitted(broker,json,db,mappings,8,14);
+        // The newest receipt has an older trade. Its changed OI and five levels remain current.
+        var lagged=full(2,21,s-300,99f);
+        lagged.putInt(34,5100000);
+        send(feed,lagged);
+        var receipt=authority.current(1026,key);
+        var mixed=receipt.at("/decision/selection");
+        assertEquals(5100000,mixed.at("/selected/OI/fields/OI/number").asInt(),mixed::toString);
+        assertEquals("RECEIPT_ONLY",mixed.at("/selected/OI/clock").asText());
+        assertEquals("RECEIPT_ONLY",mixed.at("/selected/BOOK/clock").asText());
+        assertEquals(100.25,mixed.at("/selected/PRICE/fields/PRICE/number").asDouble());
+        assertEquals(101.25,mixed.at("/comparison/DHAN/fields/PRICE/number").asDouble());
+        assertEquals(5100000,authority.replay(receipt.path("decisionId").asLong())
+                .at("/decision/selection/selected/OI/fields/OI/number").asInt());
+        await().atMost(Duration.ofSeconds(20)).until(() -> db.queryForObject(
+                "SELECT count(*) FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",Integer.class)==15);
+        verifyCommitted(broker,json,db,mappings,8,15);
         await().atMost(Duration.ofSeconds(80)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
             assertEquals(6,db.queryForObject("SELECT count(*) FROM historical_archive_outbox " +
                     "WHERE provider='KITE' AND revision=0",Integer.class));
@@ -388,7 +407,15 @@ class HybridGatewayTest {
     }
 
     private void verifyCommitted(EmbeddedKafkaBroker broker, com.fasterxml.jackson.databind.ObjectMapper json,
-                                 JdbcTemplate db, KiteMappingAuthority mappings) throws Exception {
+                                 JdbcTemplate db, KiteMappingAuthority mappings, int kiteCount,int dhanCount) throws Exception {
+        var ids=new HashSet<String>();
+        var offsets=new HashSet<String>();
+        var packets=new ArrayList<Integer>();
+        var expectedKite=new HashSet<>(db.queryForList("SELECT delivery_id FROM market_tick_deliveries",String.class));
+        var expectedDhan=new HashSet<>(db.queryForList("SELECT delivery FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",String.class));
+        assertEquals(kiteCount,expectedKite.size());
+        assertEquals(dhanCount,expectedDhan.size());
+        int wideCount=0;
         var tokens=new HashSet<Integer>();
         var deliveries=new HashSet<String>();
         try (var consumer = new KafkaConsumer<String,String>(Map.of("bootstrap.servers",broker.getBrokersAsString(),
@@ -399,9 +426,13 @@ class HybridGatewayTest {
                     .map(p -> new org.apache.kafka.common.TopicPartition(p.topic(),p.partition())).toList();
             consumer.assign(partitions);
             consumer.seekToBeginning(partitions);
+            var ends=consumer.endOffsets(partitions);
             long stop=System.nanoTime()+Duration.ofSeconds(20).toNanos();
             do {
                 for (var record:consumer.poll(Duration.ofMillis(400))) {
+                    assertTrue(record.partition()>=0 && record.offset()>=0);
+                    var at=record.topic()+"/"+record.partition()+"/"+record.offset();
+                    assertTrue(offsets.add(at));
                     var event=json.readTree(record.value());
                     if (record.topic().startsWith("fixture.")) {
                         boolean wide = event.path("product").asText().equals("FULL") && event.at("/data/security").asInt()==21;
@@ -411,11 +442,31 @@ class HybridGatewayTest {
                         assertFalse(event.path("analyticsEligible").asBoolean(true));
                         String id=event.path("delivery").asText();
                         assertTrue(deliveries.add(id));
+                        checkDhanDelivery(event);
+                        assertEquals(event.at("/binding/canonical").asText(),record.key());
+                        if (wide) {
+                            wideCount++;
+                            assertEquals(4294967295L,event.at("/observations/0/fields/BIDS/levels/4/quantity").asLong());
+                            assertEquals("side-u32",event.at("/observations/0/fields/BIDS/type").asText());
+                        }
+                        if (kiteCount==8 && dhanCount==14)
+                            System.out.println("E08 COMMITTED "+at+" "+id);
                         assertTrue(db.queryForObject("SELECT evidence=?::jsonb FROM dhan_acquisition WHERE delivery=?",
                                 Boolean.class,record.value(),id));
                     } else {
                         int token=event.at("/metadata/instrumentToken").asInt();
-                        assertTrue(tokens.add(token));
+                        tokens.add(token);
+                        var wire=event.at("/payload/wireObservation");
+                        var d=json.treeToValue(wire.path("delivery"),com.marketdata.observation.Delivery.class);
+                        assertTrue(ids.add(d.key()));
+                        assertEquals(0,d.component());
+                        packets.add(d.packet());
+                        assertTrue(db.queryForObject("""
+                                SELECT instrument_token=? AND observation_provenance->'wire'=?::jsonb
+                                FROM market_tick_deliveries WHERE delivery_id=?
+                                """,Boolean.class,token,wire.toString(),d.key()));
+                        if (kiteCount==8 && dhanCount==14)
+                            System.out.println("E08 COMMITTED "+at+" "+d.key());
                         assertEquals(mappings.live(token,false).orElseThrow().canonical().toString(),
                                 event.at("/metadata/canonicalInstrumentId").asText());
                         assertEquals("KITE",event.at("/payload/wireObservation/delivery/provider").asText());
@@ -426,9 +477,64 @@ class HybridGatewayTest {
                         }
                     }
                 }
-            } while ((tokens.size()<6 || deliveries.size()<13) && System.nanoTime()<stop);
+            } while (partitions.stream().anyMatch(p -> consumer.position(p)<ends.get(p)) && System.nanoTime()<stop);
+            for (var p:partitions) assertEquals(ends.get(p).longValue(),consumer.position(p));
         }
         assertEquals(Set.of(257,513,769,1026,1282,1538),tokens);
-        assertEquals(13,deliveries.size());
+        assertEquals(expectedKite,ids);
+        assertEquals(expectedDhan,deliveries);
+        assertEquals(kiteCount+dhanCount,offsets.size());
+        assertEquals(dhanCount-12,wideCount);
+        Collections.sort(packets);
+        assertEquals(kiteCount==6 ? List.of(0,1,2,3,4,5) : List.of(0,0,0,1,2,3,4,5),packets);
+    }
+
+    private static void checkDhanDelivery(JsonNode event) {
+        var data = event.path("data");
+        var delivery = event.path("delivery").asText();
+        var source = event.path("sourceId").asText();
+        if (event.path("product").asText().startsWith("DEPTH_")) {
+            int tier = data.path("capacity").asInt();
+            int frame = Integer.parseInt(delivery.split("/")[1]);
+            assertEquals(source+"/"+frame+"/0",delivery);
+            assertTrue(tier==20 || tier==200);
+            assertEquals(tier==20?11:32,event.at("/binding/key/securityId").asInt());
+            assertEquals(frame==2 ? "ASK" : "BID",data.path("side").asText());
+            int n=frame==3 ? 2 : tier;
+            assertEquals(n,data.path("levels").size());
+            for (int i=0;i<n;i++) {
+                var row=data.path("levels").get(i);
+                assertEquals(1+i,row.path("rank").asInt());
+                assertEquals(1+i,row.path("quantity").asInt());
+                assertEquals(7+i,row.path("orders").asInt());
+                assertEquals(frame==2 ? 501+i : 500-i,row.path("price").asDouble());
+            }
+            return;
+        }
+        int n=data.at("/capture/frame").asInt();
+        assertEquals("v1:DHAN:"+source+":"+n+":0:0",delivery);
+        assertEquals(1,event.path("observations").size());
+        var o=event.path("observations").get(0);
+        assertEquals(0,o.at("/delivery/packet").asInt(-1));
+        assertEquals(0,o.at("/delivery/component").asInt(-1));
+        assertEquals(event.at("/binding/canonical"),o.at("/scope/canonical"));
+        assertEquals(event.path("master"),o.at("/scope/master"));
+        assertEquals(event.path("receipt"),o.at("/clocks/receipt"));
+        assertEquals(n<3 ? "IDX_I" : n==3 ? "NSE_EQ" : "NSE_FNO",o.at("/scope/segment").asText());
+        int[] ids={11,12,11,21,31,32,21,21,21};
+        double[] prices={25000,15,100.25,100.25,100.50,100.25,0,101.25,99};
+        assertEquals(ids[n-1],o.at("/scope/securityId").asInt());
+        if (n==7) {
+            assertFalse(o.path("fields").has("PRICE"));
+            assertEquals(0,o.at("/fields/OI/number").asLong(-1));
+        } else {
+            assertEquals(prices[n-1],o.at("/fields/PRICE/number").asDouble());
+            if (n>2) {
+                assertEquals(1000000,o.at("/fields/VOLUME/number").asLong());
+                assertEquals(n==3 ? 0 : n==9 ? 5100000 : 5000000,o.at("/fields/OI/number").asLong(-1));
+                assertEquals(6000000,o.at("/fields/OI_HIGH/number").asLong());
+                assertEquals(4000000,o.at("/fields/OI_LOW/number").asLong());
+            }
+        }
     }
 }

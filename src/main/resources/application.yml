@@ -91,6 +91,9 @@ marketdata:
     max-outage: ${BSS_MAX_OUTAGE:PT30S}
     expiry-margin: ${BSS_EXPIRY_MARGIN:PT15S}
     socket-close-timeout: ${BSS_SOCKET_CLOSE_TIMEOUT:PT3S}
+  hybrid-authorization:
+    file: ${MBDC_HYBRID_APPROVAL_FILE:}
+    sha256: ${MBDC_HYBRID_APPROVAL_SHA256:}
   hybrid:
     enabled: ${MBDC_HYBRID_ENABLED:false}
   provider:
@@ -128,6 +131,8 @@ marketdata:
       # Optional independent capture for the Dhan historical role (IST, off by default).
       historical-master-cron: "${DHAN_HISTORICAL_MASTER_CRON:-}"
       pro:
+        receipt-directory: ${DHAN_RECEIPT_DIRECTORY:data/dhan}
+        receipt-bytes: ${DHAN_RECEIPT_BYTES:268435456}
         wide-depth-topic: ${DHAN_WIDE_DEPTH_TOPIC:mbdc.dhan.observations.v2}
         retry-initial: ${DHAN_MASTER_RETRY_INITIAL:PT5S}
         retry-maximum: ${DHAN_MASTER_RETRY_MAXIMUM:PT2M}

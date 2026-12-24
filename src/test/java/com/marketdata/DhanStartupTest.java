@@ -54,6 +54,8 @@ import static org.mockito.Mockito.*;
 class DhanStartupTest {
     @DynamicPropertySource
     static void provision(DynamicPropertyRegistry registry) throws IOException {
+        var receipts=java.nio.file.Files.createTempDirectory("dhan-receipts-");
+        registry.add("marketdata.provider.dhan.pro.receipt-directory",receipts::toString);
         MarketDataServiceApplicationTests.configureIsolatedDependencies(registry);
     }
 

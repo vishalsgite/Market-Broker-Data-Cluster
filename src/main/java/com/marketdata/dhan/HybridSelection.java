@@ -52,6 +52,13 @@ final class HybridSelection {
                              Rule rule, Instant now, Map<Product,String> reasons) {
         if (source==null) return null;
         reasons.put(product,"NO_QUALIFIED_OBSERVATION");
+        boolean price = product==Product.PRICE;
+        // A later receipt can carry an older trade and a new snapshot. Only price
+        // competes on the last-trade clock. Preserve the original clocks on every pick.
+        Instant latestTrade = price && source==Source.DHAN ? input.observations.stream()
+                .filter(m -> m.fields().containsKey(PRICE) && !m.clocks().knownAt().isAfter(now))
+                .map(m -> m.clocks().lastTrade()).filter(Objects::nonNull)
+                .max(Comparator.naturalOrder()).orElse(null) : null;
         for (var m : input.observations) {
             var c = m.clocks();
             var fields = m.fields();
@@ -62,7 +69,9 @@ final class HybridSelection {
                 case DAY -> OPEN;
                 case BOOK -> BIDS;
             };
-            if (!fields.containsKey(required)) continue;
+            if (!fields.containsKey(required) || fields.get(required) instanceof Missing miss
+                    && (miss.presence()==Presence.ABSENT_BY_MODE || miss.presence()==Presence.NOT_APPLICABLE)) continue;
+            if (latestTrade!=null && !latestTrade.equals(c.lastTrade())) continue;
             if (!active(c.receipt(),now,rule.freshness()) || c.knownAt().isAfter(now)) {
                 reasons.put(product,"STALE_OR_NOT_KNOWN");
                 return null;
@@ -71,19 +80,18 @@ final class HybridSelection {
                 reasons.put(product,"POSITION_REGRESSION");
                 return null;
             }
-            Instant economic = c.exchange()!=null ? c.exchange() : c.lastTrade();
-            boolean price = product==Product.PRICE;
+            Instant economic = c.economic();
+            if (price && economic==null) economic=c.lastTrade();
             if (price && (economic==null || source==Source.KITE && c.exchange()==null)
                     || economic!=null && (economic.isAfter(c.receipt()) || !active(economic,now,rule.freshness()))
-                    || c.lastTrade()!=null && c.lastTrade().isAfter(c.receipt())) {
+                    || price && c.lastTrade()!=null && c.lastTrade().isAfter(c.receipt())) {
                 reasons.put(product,"CLOCK_UNAVAILABLE_OR_STALE");
                 // A sparse packet without an economic clock cannot replace the previous priced snapshot.
                 if (economic==null && price) continue;
                 return null;
             }
             if (old!=null && (c.exchange()!=null && old.exchange!=null && c.exchange().isBefore(old.exchange)
-                    || old.trade!=null && (price && c.lastTrade()==null
-                        || c.lastTrade()!=null && c.lastTrade().isBefore(old.trade))
+                    || price && old.trade!=null && (c.lastTrade()==null || c.lastTrade().isBefore(old.trade))
                     || price && source==Source.KITE && old.exchange!=null && c.exchange()==null)) {
                 reasons.put(product,"ECONOMIC_REGRESSION");
                 return null;
@@ -122,7 +130,8 @@ final class HybridSelection {
             };
             // LTT bounds a price. It does not timestamp an OI or book update.
             var freshnessBound = economic==null ? c.receipt() : economic;
-            var pick = new Pick(source, unit, c.exchange()!=null ? "EXCHANGE" : price ? "LAST_TRADE" : "RECEIPT_ONLY",
+            var pick = new Pick(source, unit, c.exchange()!=null ? "EXCHANGE"
+                    : c.providerUpdate()!=null ? "PROVIDER_UPDATE" : price ? "LAST_TRADE" : "RECEIPT_ONLY",
                     freshnessBound.plus(rule.freshness()),m.scope(),m.delivery(),c,selected);
             if (price && old!=null && old.source!=source && (!comparableSwitch(old,pick)
                     || !active(c.lastTrade(),now,rule.freshness()))) {
@@ -233,7 +242,7 @@ final class HybridSelection {
             var trade = v.clocks.lastTrade();
             floors.put(p,new Mark(v.source,inputs.get(v.source).baseline,v.delivery,v.clocks.receipt(),
                     exchange==null && prior!=null ? prior.exchange : exchange,
-                    trade==null && prior!=null ? prior.trade : trade,
+                    p!=Product.PRICE ? null : trade==null && prior!=null ? prior.trade : trade,
                     p==Product.PRICE ? v.number(PRICE) : p==Product.VOLUME ? v.number(VOLUME) : v.number(OI),
                     p==Product.VOLUME && baselineStart));
         });
