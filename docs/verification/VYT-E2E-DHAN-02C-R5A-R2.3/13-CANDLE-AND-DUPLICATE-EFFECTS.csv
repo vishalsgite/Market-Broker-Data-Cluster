@@ -1,0 +1,8 @@
+case,boundary,outcome,evidence,status
+Mapping fault,processTick calls,three for three normalized inputs even after two direct cache submissions,interruptedSecondLookupAfterValidation,PASS
+Duplicate frame two,KRaft committed recovery and duplicate local SQL batch,four physical to three unique then three replayed,CommittedTickPersistenceTest.reconcile,PASS
+Exact duplicate after repair,gateway head,no new publication,failedFullCannotBeRepairedByPriceOrQuote,PASS
+Same delivery modified OI,gateway head,conflict withheld,failedFullCannotBeRepairedByPriceOrQuote,PASS
+Committed late and tied inputs,disposable database reconstruction,revision and cumulative-volume controls on separate fixture,CommittedCandleReconstructionPostgresTest,PASS
+Final OHLCV of affected mapping outage,production reconstructed candle,only call cardinality tested in the specific fault fixture,no joint reconstruction proof,UNVERIFIED
+Reference and independent OI,native,no managed quote admission or direct candle promotion,shadow boundary,PARTIAL

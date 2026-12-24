@@ -1,0 +1,8 @@
+identity,obligation,physicalKafka,uniqueSQL,duplicateBusinessEffect,cache,status,evidence
+KITE/1/0/0,FULL 101,1,1,0,initial,PASS,interruptedSecondLookupAfterValidation
+KITE/2/0/0,FULL 102 after validation lookup fault,2,1,0,1000 OI and 200 volume in prior,PASS,reconcile
+KITE/3/0/0,LTP 103,1,1,0,clockless with prior,PASS,reconcile
+KITE/4/0/0,direct stale 99,NA,NA,0,103 retained,PASS,interruptedSecondLookupAfterValidation
+KITE/5/0/0,direct qualifying 105,NA,NA,0,105,PASS,interruptedSecondLookupAfterValidation
+105491-105726,original R1 receipts,unknown,unknown,unknown,not recreated,BLOCKED,236 historically unresolved
+three-memory,previous interruption,unknown,unknown,unknown,coverage uncertainty,BLOCKED,R2 CRASH unconfirmed=3

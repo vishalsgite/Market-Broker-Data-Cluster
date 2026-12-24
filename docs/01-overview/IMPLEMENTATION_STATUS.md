@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### R5A-R2.3 quote recovery
+
+[Recovery evidence](../verification/VYT-E2E-DHAN-02C-R5A-R2.3/01-EXECUTIVE-VERDICT.md) covers the admitted canonical identity, mapping failures after validation and independently qualified quote baselines. V57 retains material failure bounds where the database and mapping proof are available. Derived availability is separate from tick custody. Live qualification and historical gaps remain open.
+
 ### R5A-R2.2 activation and identity
 
 [Mapping evidence](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/01-EXECUTIVE-VERDICT.md) covers the durable activation sequence, bounded reconciliation, historical decisions, V56 quote eligibility and the native mapping acknowledgement. A resolver cache load alone cannot authorize canonical publication. Keep live acquisition disabled. Cross-host, archive and provider qualification remain open.

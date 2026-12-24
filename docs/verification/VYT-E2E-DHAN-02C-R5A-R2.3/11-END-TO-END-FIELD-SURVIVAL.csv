@@ -1,0 +1,12 @@
+item,expected,observed,boundary,check,status
+Provider and token,KITE 50001,ticket and delivery,synthetic ingress,interruptedSecondLookupAfterValidation,PASS
+Canonical,67711a02-a470-32a7-a6af-0abea6e1f2e7,same,envelope listener SQL and cache,interruptedSecondLookupAfterValidation and reconcile,PASS
+Delivery,three frames ordinal zero,three unique identities,KRaft PostgreSQL replay,reconcile,PASS
+Receipt,04:30:0n UTC plus n ns,same,ingress SQL provenance and prior OI,reconcile and interruptedSecondLookupAfterValidation,PASS
+Exchange,04:30:02 UTC,same floor after clockless LTP,quote and SQL input,interruptedSecondLookupAfterValidation,PASS
+Price,101 102 103,then 99 rejected and 105 accepted,three ingress then two cache entries,interruptedSecondLookupAfterValidation,PASS
+Prior OHLC,101/106/92/100,same,Redis managed read,interruptedSecondLookupAfterValidation,PASS
+Prior OI and volume,1000 and 200,same and current absent,input SQL quote,interruptedSecondLookupAfterValidation and reconcile,PASS
+Wire fields and depth,retained when supplied,independent decoder and replay controls,different mutation fixture,reconcilesCommittedIdentitiesInSqlAndResumesWithoutDuplicates,PARTIAL
+Known-at,no manufactured earlier timestamp,not a column on quote,admission clock and evidence store distinct,no separate original availability time proven in five frames,UNVERIFIED
+Last trade and component ordinal,source specific,separate packet tests,not all destinations compared in mapping fault,existing packet regressions,PARTIAL

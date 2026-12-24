@@ -1,0 +1,12 @@
+case,change,outcome,authority,direct check,status
+A,new master same contract,new complete head,active V56 with canonical proof,requalificationAndNewTokenKeepOriginalBounds,PASS
+B,50001 CE to PE,new baseline without prior,V56 independent contract,qualifiedReassignmentRepairsOnlyNewContract,PASS
+C,A B A and alias eviction,delayed and regressive updates withheld,canonical recovery bound,masterRollbackAndTrustedSourceReplacement,PASS
+D,source replaced,process source establishes full and delayed predecessor denied,Delivery.generationInProcess,masterRollbackAndTrustedSourceReplacement,PASS
+D2,arbitrary external session,withheld without binding proof,no inference from UUID,originalHundredCallbacks,PARTIAL
+E,owner revoked,pending survives new owner and context,current owner and V57,pendingSurvivesGatewayAndContextReplacement,PASS
+F,same contract new raw token,older exchange withheld and clean newer admitted,historical canonical floor and unique active token,requalificationAndNewTokenKeepOriginalBounds,PASS
+G,same number different providers,Kite-only managed identity and separate Dhan authorities,existing mapping and quote identity tests,independentNormalizedContractKeys and noPriorFromUnrelatedIdentityOrMissingOi,PARTIAL
+H,lot change and future replacement,fresh evidence and no inherited fields,pinned roster,requalificationAndNewTokenKeepOriginalBounds,PASS
+H2,tick size and different expiry,conflicting reference proof blocked or distinct,registration layer,equivalentProviderContractAndConflictingSpecifications and activationOrderRollbackFailureAndRestart,PARTIAL
+I,unqualified worker attempts,0/100 master and replacement and source,no new authority,originalHundredCallbacks,PASS

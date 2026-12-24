@@ -1,5 +1,12 @@
 # Known Issues
 
+## R5A-R2.3 review
+
+* **KI-84**. A second mapping lookup could omit a validated FULL from SQL identity and quote history. The admitted envelope now supplies the listener identity. Failed mapping pins hold dependent quotes.
+* **KI-85**. The previous universal OI and volume repair requirement made index recovery impossible. Repair now checks the canonical class and genuine packet evidence.
+* **KI-86**. A changed master or source could never repair a failed lane. A verified complete successor can establish an independent head. Unqualified ownership, source and identity transitions remain blocked.
+* **KI-87**. A process can die before a failed projection is recorded in V57. The derived marker cannot establish raw tick continuity. Require independent obligation reconciliation before activation after an unrecorded failure.
+
 ## R5A-R2.2 review
 
 * **KI-69**. V56 tracks the incumbent activation and the fully applied roster separately. [Deterministic comparisons](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/07-ACTIVATION-AND-ROLLBACK.csv) include stale workers, rollback and restart. Full external roster convergence across deployment hosts remains unqualified.

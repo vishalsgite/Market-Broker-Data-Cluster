@@ -1,0 +1,15 @@
+boundary,fixture,observed or expected disposition,assertion,status
+After validation,binding table removed at send,same canonical through local handoff,interruptedSecondLookupAfterValidation,PASS
+Before admission,absent current master,quality gating via qualified and withCurrentInstrument,code path only for failure timing,PARTIAL
+Mapping pin,connection failure,withheld then repaired,dependencyFailuresAtTheMappingPin,PASS
+Mapping pin,query timeout,withheld then repaired,dependencyFailuresAtTheMappingPin,PASS
+Mapping pin,transient data exception,withheld then repaired,dependencyFailuresAtTheMappingPin,PASS
+Mapping pin,missing ID and disappeared table,uncertain then complete baseline,missingIdentityAndTemporaryMappingFault,PASS
+Wrong canonical,conflict,read withheld,missingIdentityAndTemporaryMappingFault,PASS
+Historical mapping,missing or ambiguous,refuse if no unique recorded binding,historical lookup and master controls do not inject every variant,PARTIAL
+Pending activation,activation in progress,mapping gate withholds,QuoteActivationTest and MasterOverlapTest,PARTIAL
+Superseded,queued old delivery,stale or unavailable,QuoteActivationTest,PASS
+Provider or venue or segment mismatch,identity conflict,withhold with no alias promotion,qualification and previous identity controls,PARTIAL
+Retired or revoked mapping,no active join,never infer live from historical,not independently injected in every role,PARTIAL
+Retry conflict,same delivery distinct fields,withheld,failedFullCannotBeRepairedByPriceOrQuote,PASS
+Historical replay,outage,no new eligible quote proved,no dedicated integrated replay outage,UNVERIFIED

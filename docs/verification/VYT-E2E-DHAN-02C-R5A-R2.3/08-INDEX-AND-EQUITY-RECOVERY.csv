@@ -1,0 +1,7 @@
+case,route,before,after,reason,test,scope
+Index,standalone derivative control contrasted to index,0/100,100/100,same binding and timestamped OHLC,originalHundredCallbacks,PASS
+NIFTY Spot,60001,withheld,102 with absent OI,class INDEX and complete daily slots,instrumentFamiliesThroughManagedCache,PASS
+India VIX,60002,withheld,102 with absent OI,class INDEX and complete daily slots,instrumentFamiliesThroughManagedCache,PASS
+Constituent-shaped equity,60003,withheld,102 with zero volume and absent OI,class EQUITY with volume present,instrumentFamiliesThroughManagedCache,PASS
+Index 28,shape,not measured,no automatic material repair,no genuine exchange time,Capability.complete,PARTIAL
+Reference only,native,shadow,no current quote authority,separate typed component,existing Rust evidence retained,PARTIAL

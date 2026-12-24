@@ -1,5 +1,9 @@
 # Configuration Reference
 
+## R5A-R2.3 derived quote authority
+
+Apply additive V57 during a coordinated stop. The existing queue capacity and Redis TTL still bound admission and cache life. Neither sets a recovery deadline. Repair uses canonical instrument class, delivery evidence and the pinned activation. No new provider toggle. The gateway diagnostic snapshot includes fixed quote outcome counters. A missing mapping or outstanding obligation is a reason to investigate even with zero queue depth.
+
 ## R5A-R2.2 mapping recovery
 
 | Setting | Default | Behavior |

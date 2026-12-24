@@ -1,0 +1,10 @@
+case,route,before,consequence,control
+01,ingress then direct,103 prior 500 100 floor 01 IDLE zero failures,regressive 99 accepted then 105,red23c
+01a,ticket and listener,canonical in envelope but missing at SQL handoff,unreported identity divergence,red23b and red23c
+02,standalone stable derivative,100 of 100 IDLE,positive control,red23b
+02a,standalone index,0 of 100 UNCERTAIN,unreachable field predicate,red23b
+02b,managed index VIX and equity,0 of 3 final reads,legitimate repair refused,red23b
+03,standalone master same contract,0 of 100,no independent authority,red23b
+03b,standalone new contract,0 of 100,no independent authority,red23b
+03c,standalone new source,0 of 100,no independent authority,red23b
+03d,managed active reassignment,UNCERTAIN false,pinned replacement could not initialize,red23b

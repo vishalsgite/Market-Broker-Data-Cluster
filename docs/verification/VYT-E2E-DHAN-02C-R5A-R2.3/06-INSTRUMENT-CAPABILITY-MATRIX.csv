@@ -1,0 +1,17 @@
+provider,instrument,mode,repair,ltp,open,high,low,previousClose,dayClose,changePercent,indexChangeRaw,ltq,atp,volume,buy,sell,oi,oiHigh,oiLow,exchange,lastTrade,receipt,known,depth,limits
+KITE,NIFTY Spot,32 index,yes,R,R,R,R,R,N,D,W,S,S,S,S,S,N,N,N,R,S,R,A,S,Index change is retained as raw evidence. No inference of OI or trades.
+KITE,NIFTY Spot,28 index,no,W,W,W,W,W,N,D,W,S,S,S,S,S,N,N,N,S,S,R,A,S,Clockless partial
+KITE,India VIX,32 index,yes,R,R,R,R,R,N,D,W,S,S,S,S,S,N,N,N,R,S,R,A,S,Index change is retained as raw evidence. No inference of OI or trades.
+KITE,India VIX,28 index,no,W,W,W,W,W,N,D,W,S,S,S,S,S,N,N,N,S,S,R,A,S,Clockless partial
+KITE,equity,184 or legacy 188,yes,R,R,R,R,R,N,D,S,W,W,R,W,W,O,O,O,R,W,R,A,W,No derivative OI requirement. Do not infer economic OI from a reserved zero.
+KITE,future,184 or legacy 188,yes,R,R,R,R,R,N,D,S,W,W,R,W,W,R,W,W,R,W,R,A,W,188 trailer retained as wire evidence. Authority of legacy extension unverified.
+KITE,call,184 or legacy 188,yes,R,R,R,R,R,N,D,S,W,W,R,W,W,R,W,W,R,W,R,A,W,188 trailer retained as wire evidence. Authority of legacy extension unverified.
+KITE,put,184 or legacy 188,yes,R,R,R,R,R,N,D,S,W,W,R,W,W,R,W,W,R,W,R,A,W,188 trailer retained as wire evidence. Authority of legacy extension unverified.
+KITE,tradable,44 quote,no,W,W,W,W,W,N,D,S,W,W,W,W,W,S,S,S,S,S,R,A,S,No genuine exchange time or OI
+KITE,all,8 LTP,no,W,S,S,S,S,S,S,S,S,S,S,S,S,S,S,S,S,S,R,A,S,No previous fields on the current observation
+KITE,legacy,no binding,no,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,U,No independent managed successor proof
+DHAN,ordinary native shadow,16 ticker,never,W,S,S,S,S,S,S,S,S,S,S,S,S,S,S,S,S,W,R,A,S,Separate typed evidence only. Previous OI on reference packet is not current OI. No assumption about specialist products.
+DHAN,ordinary native shadow,16 previous close,never,N,N,N,N,W,N,N,N,N,N,N,N,N,O,N,N,S,S,R,A,S,Separate typed evidence only. Previous OI on reference packet is not current OI. No assumption about specialist products.
+DHAN,ordinary native shadow,12 independent OI,never,N,N,N,N,N,N,N,N,N,N,N,N,N,W,N,N,S,S,R,A,S,Separate typed evidence only. Previous OI on reference packet is not current OI. No assumption about specialist products.
+DHAN,ordinary native shadow,50 quote,never,W,W,W,W,S,W,U,S,W,W,W,W,W,S,S,S,S,W,R,A,S,Separate typed evidence only. Previous OI on reference packet is not current OI. No assumption about specialist products.
+DHAN,ordinary native shadow,162 full,never,W,W,W,W,S,W,U,S,W,W,W,W,W,W,W,W,S,W,R,A,W,Separate typed evidence only. Previous OI on reference packet is not current OI. No assumption about specialist products.

@@ -1,0 +1,19 @@
+fault,injection,observation,test,status
+Mapping after send,disposable table rename and restore before worker release,no second divergent decision,interruptedSecondLookupAfterValidation,PASS
+Mapping at worker,table absent in PostgreSQL,barrier then recovery,missingIdentityAndTemporaryMappingFault,PASS
+Connection timeout transient,three DAO faults,durable unresolved until complete,dependencyFailuresAtTheMappingPin,PASS
+Redis mutated then reply lost,interceptor,dependent withheld and complete repair,failedFullCannotBeRepairedByPriceOrQuote,PASS
+Redis unavailable then rotation,interceptor before reassignment,fresh independent baseline,qualifiedReassignmentRepairsOnlyNewContract,PASS
+Rollback and eviction,A B A and alias deleted,old clock rejected,masterRollbackAndTrustedSourceReplacement,PASS
+Redis mismatch and expiration,redis authority keys and TTL,denied,commandOutcomeFencingAndPopulatedUpgrade,PASS
+Owner replacement,after failed FULL then LTP,reopened authority holds V57 and successor rejects regression,pendingSurvivesGatewayAndContextReplacement,PASS
+Independent progress,bounded executor stalled lane,other token advances,unrelatedTokenProgressAndBoundedConcurrentAdmission,PASS
+Queue rejection,saturated and interrupted tasks,no bypass,capacityRefusalCannotCancelEarlierSubmissions and interruptedTaskAndShutdownCannotBypassPredecessor,PASS
+SQL rollback,database fixture,dependent withheld,mixedBatchWithIndependentOracleAndFailures,PASS
+Unknown commit,model terminal outcome,unsafe result denied,mixedObligations only,PARTIAL
+Redis restart,separate Redis binding test,not combined with V57 pending,redisBindingSurvivesRestart,PARTIAL
+Mapping outage followed by process termination,no durable mapping proof,cannot assert automatic coverage,KI-87,BLOCKED
+PostgreSQL daemon restart,new authority context on retained database only,server restart with pending V57 not injected,pendingSurvivesGatewayAndContextReplacement,UNVERIFIED
+New provider session,delayed older generation,process source proved only,masterRollbackAndTrustedSourceReplacement,PARTIAL
+Mapping restored before blocked worker runs,controlled dispatch,frame 2 retained,interruptedSecondLookupAfterValidation,PASS
+Real network timeout and combined power loss,not induced,no physical durability claim,none,UNVERIFIED

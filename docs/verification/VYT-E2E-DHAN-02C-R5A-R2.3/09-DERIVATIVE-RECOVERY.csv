@@ -1,0 +1,12 @@
+case,fixture,result,reason,scope
+Stable option,originalHundredCallbacks,100/100,complete compatible evidence,PASS
+Lost reply then LTP,failedFullCannotBeRepairedByPriceOrQuote,withheld,no material fields,PASS
+Lost reply then QUOTE,failedFullCannotBeRepairedByPriceOrQuote,withheld,no OI or genuine time,PASS
+Failed FULL then older FULL,failedFullCannotBeRepairedByPriceOrQuote,withheld,economic regression,PASS
+Complete zero OI and volume,failedFullCannotBeRepairedByPriceOrQuote,eligible with no inherited fields,confirmed new baseline,PASS
+Redelivery and conflict,failedFullCannotBeRepairedByPriceOrQuote,duplicate no write and conflict withheld,delivery alone insufficient,PASS
+Future incomplete FULL,requalificationAndNewTokenKeepOriginalBounds,withheld,required OI missing,PASS
+Future valid zero OI,requalificationAndNewTokenKeepOriginalBounds,eligible,zero is a value,PASS
+CE to PE,qualifiedReassignmentRepairsOnlyNewContract,new full only,no prior carry,PASS
+Partial daily fields,mixedObligations,barrier retained,not a complete baseline under induced unresolved state,PASS
+Mode changes,mixedObligations,conditional,modeled receipt and delivery transitions outside service,PARTIAL

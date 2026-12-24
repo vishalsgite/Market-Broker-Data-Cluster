@@ -1,5 +1,13 @@
 # Runbooks
 
+## R5A-R2.3 unavailable quote
+
+1. Keep acquisition eligibility restricted. Compare gateway status, active and applied activation, queue uncertainty and bounded quote outcomes. Check pending rows with `SELECT reason,count(*) FROM kite_quote_recovery WHERE repaired_at IS NULL GROUP BY reason`.
+2. For an affected identity match the original delivery, raw evidence, source and owner, capture master, mapping, session and clocks. Reconcile the Kafka, SQL and spool records separately. Do not rewrite the receipt or use today's mapping for historical repair.
+3. Restore dependencies under one qualified owner. Check V55 receipt, both Redis aliases and V56 floor. Wait for an independently qualified FULL for that class and a committed repair. Do not flush aliases or clear a barrier manually. A replacement contract does not resolve the previous contract.
+4. On an unrecorded failure, unsupported generation or unknown commit, isolate the affected scope and retain custody evidence for independent reconciliation. A fresh quote does not prove historical completeness.
+5. For rollback stop writers, retain V57 and its evidence and disable quote eligibility. Older binaries do not enforce these markers. Requalify before resuming.
+
 ## R5A-R2.2 pending activation
 
 Use a coordinated writer stop for V56 and deploy the matching Java and Rust binaries. Review the [upgrade procedure](../verification/VYT-E2E-DHAN-02C-R5A-R2.2/15-DATABASE-MIGRATION-VERIFICATION.md). No live path is approved by this test.
