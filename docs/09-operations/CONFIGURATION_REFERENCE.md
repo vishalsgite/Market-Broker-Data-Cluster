@@ -1,5 +1,9 @@
 # Configuration Reference
 
+## Hybrid reference selection
+
+[Hybrid configuration](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md) describes the optional `hybrid-reference` profile, separate Dhan v2 topic and versioned authority rules. The profile restricts configured groups to NIFTY and India VIX. Hybrid and Dhan switches default off. The restricted QFAE profile still rejects dual ingress.
+
 ## Dhan acquisition
 
 For the gateway, `DHAN_MASTER_RETRY_INITIAL` (PT5S), `DHAN_MASTER_RETRY_MAXIMUM` (PT2M), `DHAN_MASTER_RETRY_BURST` (5) and `DHAN_MASTER_RETRY_COOLDOWN` (PT10M) bound retries. `DHAN_MASTER_INSTALL_TIMEOUT_SECONDS` defaults to 60 for the database transaction. `DHAN_HISTORICAL_MASTER_CRON` defaults to disabled (`-`). Set an IST cron only for an authorized historical Dhan role that needs its own dated scrip capture. See [historical approvals and recovery](../verification/VYT-E2E-06/04-REMAINING-GAPS-AND-HANDOFF.md).

@@ -167,16 +167,13 @@ Batch 7 provider capability notes (depth):
   Kite does **not** expose individual order identities, queue position within a
   price level, or a complete exchange order-event stream — `orders` is an
   aggregate order *count* at that price level only.
-- Angel One/Dhan have no Java-side binary tick decoder at all (KI-18) — their live
-  ticks depend entirely on the Rust sidecar (off by default), and whether
-  sidecar-decoded packets for these providers re-enter this same
-  `DefaultTickNormalizationMapper`/`DepthNormalizationMapper` pipeline — and therefore
-  whether `marketDepth` is ever populated for them — is itself unresolved and
-  explicitly tracked as **not yet traced** (KI-25). Only `KiteBinaryPacketDecoder`
-  is confirmed, in this Java codebase, to construct `RawMarketDepth`/populate
-  `marketDepth`. Do not infer provider depth capability from this document alone;
-  see `docs/03-data-providers/PROVIDER_CAPABILITY_MATRIX.md` and `KNOWN_ISSUES.md`
-  for the verified, current status per provider.
+- Kite's five-level field keeps the legacy representation. Operational Dhan uses
+  a separate typed contract. Neither dedicated book sides nor the hybrid reference
+  API feed normalized ticks.
+
+## Dhan observation topics
+
+[DhanStore](../../src/main/java/com/marketdata/dhan/DhanStore.java) publishes V61 intents with the original delivery ID. Default `mbdc.dhan.observations.v1` retains the current JSON shape. Ordinary packets requiring unsigned depth quantities beyond signed int use schema 2 on `mbdc.dhan.observations.v2` with `side-u32` levels. Process both streams by delivery identity. Delivery is at least once. Kafka acceptance does not qualify analytics. Never add duplicate quantities across providers.
 
 ---
 

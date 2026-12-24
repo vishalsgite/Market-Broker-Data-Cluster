@@ -7,6 +7,10 @@
 > folded in). Where a column's purpose could not be determined from the SQL/comments alone, this is stated
 > explicitly rather than guessed. No JPA entities exist in this codebase; all access is hand-written JDBC.
 
+## V64 hybrid decisions
+
+`hybrid_reference_policy` stores the approved configuration as JSONB keyed by immutable version. `hybrid_reference_decision` stores a bigint decision ID, Kite token, canonical UUID, IST date, gateway generation, activation, policy version, recording instant, evidence JSONB and transition JSONB. The latest decision in a canonical contract and date supplies the prior bounds. Server recording time is independent of original receipt. V61 holds Dhan packet bytes and V62 retains chart authorization. See [operation](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md).
+
 ## Contents
 
 1. [Calendar](#1-calendar)

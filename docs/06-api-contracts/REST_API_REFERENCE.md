@@ -10,6 +10,10 @@ verbatim from the corresponding Java record/DTO classes.
 > `WebSecurityConfig` (`/v3/api-docs/**`, `/swagger-ui/**`) but no springdoc
 > dependency was found in `pom.xml` — treat any live Swagger UI as unverified.
 
+## Hybrid reference API
+
+With `marketdata.hybrid.enabled=true`, authenticated [HybridAuthority](../../src/main/java/com/marketdata/dhan/HybridAuthority.java) serves POST `/api/v1/hybrid/current/{token}` with the required canonical UUID and GET under the same prefix for `decisions/{id}`, `dhan/{canonical}/{product}` and `context/{product}`. [HybridHistory](../../src/main/java/com/marketdata/dhan/HybridHistory.java) serves GET `fixed/{token}`. A replay preserves original evidence and grants no current eligibility. See [parameters and adoption](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md).
+
 ## Global conventions
 
 ### Base path and transport

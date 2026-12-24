@@ -5,6 +5,8 @@ documentation). Each row cites the authoritative code location. See the per-prov
 for full detail and caveats: [`KITE_CONNECT_INTEGRATION.md`](./KITE_CONNECT_INTEGRATION.md),
 [`DHAN_INTEGRATION.md`](./DHAN_INTEGRATION.md), [`ANGEL_ONE_INTEGRATION.md`](./ANGEL_ONE_INTEGRATION.md).
 
+For current assignments see the [VYT-E2E-07 authority matrix](../verification/VYT-E2E-07/02-PROVIDER-FIELD-AUTHORITY-MATRIX.csv). A complementary JVM Dhan route can share the Kite gateway owner. Existing restricted deployments still require Kite-only ingress.
+
 ## Pre-10.2A data scope and provider evidence
 
 MBDC revision `80ebf35f2988bbca402658c9284dfc5c73e76418` and QFAE revision `680efd167b46ca6a105e04f206d5e27b4520de81` were reviewed. Local HEAD and GitHub `main` matched for both. This is a documentation review. Provider docs establish advertised capabilities, repository tests establish the named implementation paths, and F1/F2 synthetic fixtures establish isolated runtime behavior. The review did not contact a live broker or measure current stored coverage. Source and test references below are class/method names under the corresponding main/test Java trees. P0 is correctness and core readiness, P1 justified expansion, P2 research. Historical support always depends on the licensed source, retained evidence, recorded availability and dataset coverage.

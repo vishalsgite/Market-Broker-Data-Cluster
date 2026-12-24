@@ -1,5 +1,7 @@
 # Migration History — Service 1 (Market Broker Data Cluster, MBDC; formerly Market Data Service)
 
+[V64](../../src/main/resources/db/migration/V64__hybrid_reference_and_chart_batch.sql) adds immutable reference policies and decisions, an index over V61 captures and operator functions for V62 dated chart approvals. There is no backfill of authority. Preserve these tables and disable hybrid writers before an application rollback.
+
 V63 preserves exact new contract specification boundaries using signed nanosecond residuals on V41 microsecond timestamps. Older rows retain their recorded precision.
 
 V62 seals completed master runs, projects the contract terms for each applied Kite activation and adds explicit dated Dhan chart approvals. It leaves V10 intact and infers no historical approvals. See the [upgrade and approval procedure](../verification/VYT-E2E-06/04-REMAINING-GAPS-AND-HANDOFF.md).

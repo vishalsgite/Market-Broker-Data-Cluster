@@ -1,0 +1,28 @@
+Instrument,Product,Kite,Dhan,Candidate,Use_and_controls,Production_boundary
+SPOT / CONTEXT,Index LTP,DIRECT_PROVIDER_FIELD index,DIRECT_PROVIDER_FIELD ticker,KITE,Index points. Exchange clock required for Kite. Dhan last trade meaning LIVE_SEMANTICS_UNVERIFIED. No automatic index switch,HybridSelection.PRICE
+SPOT / CONTEXT,Index open high low previous close,DIRECT_PROVIDER_FIELD,Provider ticker lacks group,KITE,One index packet. Signed change is raw. Neither volume nor derivative OI required,TickObservationAdapter and HybridSelection.DAY
+EQUITY / FUTURE / CALL / PUT,LTP,DIRECT_PROVIDER_FIELD,DIRECT_PROVIDER_FIELD,KITE,INR. Per-class reference grant may change. No comparison by arrival time,HybridSelection.PRICE
+Traded instruments,Clock provenance,Exchange and last trade if present,Last trade if present,Per observation,Separate receipt and local knownAt. Original timestamps survive replay. Clockless price withheld,HybridSources and MarketObservation.Clocks
+Traded instruments,Day open high low and close,Prior close,Day close,KITE,Same observation only. Never interchange prior close and day close. Ambiguous zero day close withheld,HybridSelection.DAY
+Traded instruments,Cumulative volume,DIRECT_PROVIDER_FIELD,DIRECT_PROVIDER_FIELD,KITE,Source units. Counter decrease withheld. Reference never emits an increment,HybridSelection.VOLUME
+FUTURE / CALL / PUT,OI,DIRECT_PROVIDER_FIELD,DIRECT_PROVIDER_FIELD including OI_ONLY,KITE,Snapshot. Zero is real. Last trade does not timestamp OI. Dhan receipt only,HybridSelection.OI
+Derivatives,Day OI high and low,FULL,FULL,Source only,DIRECT_PROVIDER_FIELD when present. No cross-source substitution,NormalizedTick and DhanStore
+Traded instruments,Previous close and prior OI,Close when supplied,Separate reference packet or chain,Source only,DIRECT_PROVIDER_FIELD. No LTP effect,MarketObservation and DhanRest
+Traded instruments,Last quantity and average traded price,QUOTE / FULL,QUOTE / FULL,Source only,DIRECT_PROVIDER_FIELD. Price in provider representation or normalized INR. No lot multiplication,NormalizedTick and DhanStore
+Traded instruments,Total buy and sell quantity,QUOTE / FULL,QUOTE / FULL,Source only,DIRECT_PROVIDER_FIELD in native quantity units. Not book liquidity to add across feeds,TickObservationAdapter and DhanStore
+All,Price changes,Index raw and derived fields,As supplied in product,Source only,DERIVED_BY_MBDC when computed. No assigned scaling of undocumented index word,KiteObservation and QuoteSnapshot
+EQUITY / FUTURE / CALL / PUT,Five levels including best bid and ask,FULL,FULL or separately gated DEPTH,KITE5,One book. Five ordered ranks each side. Zero or incomplete sides retained as evidence. Wide Dhan quantity uses v2,HybridSelection.BOOK
+Prioritized NSE equity and FNO,Twenty levels,PROVIDER_UNAVAILABLE on ordinary feed,DEPTH_20_BID and ASK,Opt in ASSIGNED,ACCOUNT_ENTITLEMENT_REQUIRED. Independent expiring sides. Quantity and orders unsigned. No simultaneous claim,DhanSpecialists and HybridAuthority.depth
+Prioritized NSE equity and FNO,Two hundred levels,PROVIDER_UNAVAILABLE on ordinary feed,DEPTH_200_BID and ASK,Opt in ASSIGNED,ACCOUNT_ENTITLEMENT_REQUIRED. Explicit symbols and separate sockets. No borrowing from another tier,DhanSpecialists and HybridAuthority.depth
+SPOT / CONTEXT,Depth,NOT_APPLICABLE,NOT_APPLICABLE,None,Calculated index has no independent book,HybridPolicy.Rule and DhanRoster
+All depth,Participant category and shared trade ID,PROVIDER_UNAVAILABLE,PROVIDER_UNAVAILABLE,None,No inference of FII DII retail or exchange trade identity,No hybrid deduplication on values
+Selected instruments,REST snapshots,Existing Kite boundaries,REST_LTP / REST_OHLC / REST_QUOTE,Source only,DIRECT_PROVIDER_FIELD. Snapshot evidence cannot heal gaps or enter live selection,DhanRest and DhanStore
+Configured option legs,Underlying price expiry strike side quotes quantities OI previous OI and volume,No chain grant,EXPIRIES / CHAIN / CHAIN_COVERAGE,Dhan evidence,Missing legs retained. Separate REST receipt and request. No tick substitution,DhanRest.chain
+Configured option legs,IV delta gamma theta vega,No provider chain grant,DIRECT_PROVIDER_FIELD if present,Dhan evidence,LIVE_SEMANTICS_UNVERIFIED for scale and model. Independent values DERIVED_BY_QFAE,DhanStore
+Configured auction scope,Indicative values imbalance and session,No grant,CAS_AUCTION / CAS_INDEX,Dhan evidence,ACCOUNT_ENTITLEMENT_REQUIRED. Outside continuous quotes,DhanSpecialists
+Configured constituents,News and company,No grant,NEWS / COMPANY,Dhan evidence,GMIE_RESPONSIBILITY for interpretation. Keep supplied headline and metadata,DhanRest
+Configured scope,Movers and indicators,No grant,MOVERS / TECHNICAL,Dhan evidence,Vendor responses only. No implied full universe or independent calculation,DhanRest
+Exact historical bucket,OHLCV and optional OI,Fixed provider chart,Approved fixed chart,Configured historical provider,Provider-specific revision zero. No switch on a missing bucket. Unknown original availability stays unknown,HybridHistory.fixed
+Relative expired options,Strike spot IV OI volume as supplied,No grant,Rolling option series,Dhan evidence,Never substitute for expired fixed contract,DhanRollingOptionClient
+Continuous futures,Series,Vendor series where supported,No fixed-series substitution,None,Continuous and fixed contracts remain separate,Historical client guards
+Existing downstream stream,Ticks candles increments and corrections,Existing gated writer,Excluded,KITE,DERIVED_BY_MBDC for candles and increments. Eligibility still requires existing coverage gates,PersistenceEventListener and CommittedCandleReconstruction

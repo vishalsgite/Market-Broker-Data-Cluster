@@ -1,5 +1,7 @@
 # Requirements Traceability Matrix
 
+[VYT-E2E-07](../verification/VYT-E2E-07/03-HYBRID-RECONCILIATION-AND-REGRESSION.md) tests scoped G04 clocks, G16 field preservation, KI-72 delivery isolation and G24 dated chart approvals. The [field matrix](../verification/VYT-E2E-07/02-PROVIDER-FIELD-AUTHORITY-MATRIX.csv) distinguishes current reference grants from analytical admission. These requirements remain open beyond the exercised paths.
+
 R2B A1?A2 cover the archive claim order, coverage JDBC temporal bindings and the canonical/coverage/manifest migration fixtures. R2B E4 exercises V25 outbox insertion together with locked candle correction and audit persistence.
 
 Prompt 10.1-R2A validates consecutive late-candle correction lineage with CandleCorrectionEnginePostgresTest. The correction transaction holds a row lock from predecessor read through persistence and outbox intent. The wire schema and reference endpoint are unchanged.

@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-07
+
+[Hybrid reference selection](../verification/VYT-E2E-07/01-IMPLEMENTATION-AND-VERDICT.md) requires V64. Dual acquisition is opt-in under one gateway. Reference grants can select Dhan fields without authorizing Dhan candle contributions. The restricted manifest remains Kite-only. Consumer adoption, actual account coverage and live financial qualification are open.
+
 ### VYT-E2E-06
 
 [Historical contract authority and gateway recovery](../verification/VYT-E2E-06/01-IMPLEMENTATION-AND-VERDICT.md) require V62 and V63. The Dhan gateway retries failed downloads and ambiguous subscription changes. Fixed chart requests require evidence for both the requested period and the key used at the broker. Historical source coverage, cross-provider preferences and live acceptance remain open.

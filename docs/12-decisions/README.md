@@ -16,6 +16,7 @@ directly observed in a discussion is labeled **(inferred)**.
 | [ADR-007](ADR-007-export-architecture.md) | Asynchronous Parquet export with presigned-URL download | Accepted |
 | [ADR-008](ADR-008-service-boundaries.md) | S1/S2/S3 service boundary (no pricing/features/forecasting in S1) | Accepted |
 | [ADR-009](ADR-009-rust-sidecar-deferred.md) | Rust sidecar decoder deferred / not integrated | Deferred |
+| [ADR-010](ADR-010-hybrid-reference-selection.md) | Hybrid acquisition and current reference selection | Implemented offline |
 
 ## Preserving decisions not yet written up as a full ADR
 
