@@ -1,0 +1,3 @@
+C1 CHECKPOINT interrupted,restarted,1
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS

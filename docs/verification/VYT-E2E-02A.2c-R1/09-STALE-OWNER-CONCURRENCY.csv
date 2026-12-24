@@ -1,0 +1,5 @@
+old_generation,new_generation,attempts_before_B,state_after_B,late_A,original_state_attempts_error,corrected_state_attempts_error,verdict
+1,2,0,PUBLISHED,fail,PENDING/1/late,PUBLISHED/0/-,PASS
+1,2,9,PUBLISHED,fail,FAILED/10/late,PUBLISHED/9/-,PASS
+1,2,2,PENDING,success,PUBLISHED/3/successor,PENDING/3/successor,PASS
+1,2,3,DISPATCHING,success,PUBLISHED/3/-,DISPATCHING/3/-,PASS

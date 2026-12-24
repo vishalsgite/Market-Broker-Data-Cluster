@@ -1,5 +1,9 @@
 # Configuration Reference
 
+## VYT-E2E-02A.2c-R1 archive ownership
+
+V59 adds a per-row claim generation. The historical archive dispatcher uses the existing two-minute database lease, checks it before each send and conditions completion on its unexpired generation. Keep the configured publish acknowledgement deadline within the lease. A timeout or lease expiry can require redelivery. The broker does not enforce the SQL fence. Coordinate the cutover using [the recovery runbook](RUNBOOKS.md).
+
 ## VYT-E2E-02A.2c historical archive
 
 Install V58 after V57. Retain V38, the master/contract history, the correction outbox and all manifests. Use the existing `marketdata.historical.archive.outbox` settings. The defaults are 10 maximum attempts, batches of 200, a 15000 ms sweep interval and 10 seconds for `publish-ack-timeout-seconds`. The latter also bounds acknowledgement waits on historical stream and legacy archive spool replay. An elapsed timeout leaves publication uncertain.

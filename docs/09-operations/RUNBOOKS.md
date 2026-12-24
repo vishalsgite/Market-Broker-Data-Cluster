@@ -1,5 +1,12 @@
 # Runbooks
 
+## VYT-E2E-02A.2c-R1 archive recovery
+
+1. Pause archive dispatchers and wait for old sends to finish. Preserve the outbox, origin and conflict tables, old payloads, consumer offsets and Iceberg snapshots. Apply V59 and start only upgraded dispatchers. Never mix old unconditional completion with fenced writes.
+2. Check status, generation, last attempt, attempt count, publication time and the logical event ID. A rejected renewal forbids sending. For a rejected completion, inspect the current row and broker evidence. Let current ownership or expiry govern recovery. Keep terminal failures for reconciliation.
+3. Review impossible, unknown and regressive clocks without changing them. Preserve DLQ records and rejected originals. Resolve an ambiguity against authorized source evidence before publishing an explicit new revision. Do not invent availability from ingestion, replay or bucket end.
+4. Compare physical records, logical revisions and snapshot query results separately. Preserve acquisition origin and record IDs across retries. Halt dependent use on conflicts or unexplained differences. If rollback is needed, pause dispatch and retain the additive schema until a compatible fenced build is available.
+
 ## VYT-E2E-02A.2c archive reconciliation
 
 1. Preserve input bytes, exact caller window, provider, correction ID, job/chunk, versioned bindings, local spool and all file generations. Never edit the original row to hide a conflict. Work on an isolated copy. Restrict investigation to authorized operators.

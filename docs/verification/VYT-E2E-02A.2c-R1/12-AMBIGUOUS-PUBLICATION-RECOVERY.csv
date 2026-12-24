@@ -1,0 +1,10 @@
+case,induced_boundary,SQL_logical_versions,physical_Kafka,physical_Iceberg,query_effect,evidence
+base,trigger after broker acceptance before SQL status,1,2,2,one logical base superseded,ArchiveGate and query test
+correction 1,child halt 72 after Kafka response,1,2,2,one logical revision superseded,ArchiveGate and query test
+correction 2,child halt 71 before send,1,1,1,one winner close 101,ArchiveGate and query test
+all valid,claim then expiry then generation 2,3,5,5,one selected across three versions,pinned Iceberg scan
+stale callback,late failure on published rows,0 new,0 new,0 new,published unchanged,ArchiveGate
+conflict,two closes for same other key,external,2,2,ambiguous,separate canonical ID
+invalid,+1 second assertion,external,1,0,ineligible,one DLQ
+lost acknowledgement,test adapter hides successful reply,1,2,unmeasured,unmeasured,separate topic read committed
+aborted,transaction terminates without commit,external,3 attempted,2,aborted revision excluded,archivePreservesCommittedVersionsAndExcludesAbortedCorrection

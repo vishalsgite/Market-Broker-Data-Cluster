@@ -1,0 +1,11 @@
+boundary,method,observation,scope
+PostgreSQL,embedded stop then startup on retained directory,all 12 cutoff views reproduced,clean database restart
+JSON,reverse revision replay,7500 original rows and no extra logical records,reopenAndReplayEveryRevisionAtOriginalCutoffs
+before Kafka,halt 71,unpublished claim aged then recovered,isolated child
+after Kafka,halt 72,two physical sends and one logical revision,isolated child
+acknowledged Kafka status,DB trigger refuses update,PENDING then successful retry,actual engine
+checkpoint,snapshotState throws after emission,one final physical row,real Flink restart and local Iceberg
+migration,V59 retained PostgreSQL directory,five rows and two claimable,not a rollback in production
+stale owner,latches on two workers,four successor results intact,database clock expiry injected
+physical power loss,no destructive test,UNVERIFIED,not implied by application termination
+external object store,no connection,UNVERIFIED,isolated local warehouse

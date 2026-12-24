@@ -1,0 +1,16 @@
+field,expected authority,observed boundary,classification,limit
+provider token canonical,KITE 50004 canonical UUID 2026/4,SQL Kafka Iceberg,correct,assigned fixture
+exchange segment symbol,NFO NFO-OPT 25000CE-E1,SQL Kafka Iceberg,correct,contract dimensions not inferred
+expiry strike side,fixture label only,symbol preserved,unverified,no dedicated archive columns
+master activation,historicalCoverage at construction,ArchiveVintageTest,partial,no vintage column on candle wire
+record chunk job,fixture UUIDs,SQL and five physical rows,correct,retry metadata distinct from economic fields
+logical ID,canonical provider interval bucket source revision,SQL ID and recomputable wire inputs,correct,no separate UUID field on lake row
+bucket,one minute at 10:00 IST,SQL JSON and Iceberg timestamps,correct,microseconds at lake
+OHLC,100 110 90 and closes 100 102 101,SQL Kafka Iceberg,correct,four decimal storage
+volume and OI,both explicit zero,SQL Kafka Iceberg,correct,missing volume invalid
+missing OI,index and equity label groups,SQL JSON replay,correct,also checked independently in serializer
+source,normal then correction,SQL Kafka Iceberg,correct,verified exact
+sequence,0 1 2,SQL Kafka Iceberg,correct,duplicate frames physically retained
+knownAt,inclusive original clock,SQL JSON and ISO field,correct,no actual commit timestamp
+ingestedAt,10:15 IST in chain,SQL JSON and ISO field,correct,separate processing evidence
+tick identity and depth,outside candle summary,no reconstruction,intentionally excluded,requires original tick evidence

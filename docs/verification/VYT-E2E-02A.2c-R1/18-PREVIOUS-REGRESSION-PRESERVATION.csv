@@ -1,0 +1,15 @@
+control,direct_evidence,scope,residual
+R2.1 permutations,QuoteOrderingTest.allSchedulesAndBothRoutes,12 schedules price 103 prior OI 1000 volume 200 OHLC 101/106/92/100 exchange 10:00:02 IST,synthetic managed and validator
+R2.2 rollback,QuoteActivationTest and R22 QUOTE,retains original economic floor across A B A and restart,no automatic provider activation
+R2.3 lookup failure,QuoteRecoveryTest.interruptedSecondLookupAfterValidation,same canonical both endpoints and prices 103 then 105 with regressive 99 rejected,pre-marker crash KI-87 stays open
+R2.3 family recovery,QuoteRecoveryTest.instrumentFamiliesThroughManagedCache and masterRollbackAndTrustedSourceReplacement,index VIX equity derivatives and explicit zero,provider coverage remains open
+R2.3 source conflict,QuoteRecoveryTest and R23 TOKEN,changed specification or token cannot import predecessor,no continuity from provider token alone
+R2.3 randomized transitions,R23 ORACLE 230031,12000 transitions,reducer fixture
+Legacy delivery,DeliveryIntegrityTest.registryAndCommittedRecovery and JdbcTimescaleTickRepositoryIntegrationTest,V50 and migration sequence through V52 exercised,no global legacy certification
+Durable recovery,QuoteRecoveryTest and V57,database evidenced withheld and repaired projection,raw loss cannot be repaired by projection
+V58 origins and conflicts,HistoricalArchiveOutboxPostgresTest,receipt conflicts and independent origins,original obligations persist
+Vintage,ArchiveVintageTest,CE PE CE and mixed bucket rejection,synthetic master evidence only
+Damaged archive spool,HistoricalArchiveSpoolReplayEngineTest,valid neighbors replay and malformed evidence retained,physical power loss unverified
+Committed versus aborted,DataLakeArchiveJobIntegrationTest.archivePreservesCommittedVersionsAndExcludesAbortedCorrection,two committed revisions and aborted third,isolated KRaft
+Legacy Iceberg replacement,IcebergRowDeltaWriterTest.replaceRejectsConflictWhenBothCommittedAndIncomingAreLegacyWithNoSequenceInfo,supersedes replaceAllowsOverwriteWhenBothCommittedAndIncomingAreLegacyWithNoSequenceInfo,a different close without revision proof now preserves first row and raises conflict
+Original historical obligations,retained evidence,236 unconfirmed coordinates and three memory obligations,unresolved

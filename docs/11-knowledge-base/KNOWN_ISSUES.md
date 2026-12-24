@@ -1,5 +1,11 @@
 # Known Issues
 
+## VYT-E2E-02A.2c-R1 review
+
+* **KI-93**. A premature completed close was readable in reconstructed history and passed stream validation. The new guards reject impossible clocks. Survey legacy payloads and preserve questionable evidence for review. Earlier availability claims remain unqualified.
+* **KI-94**. An expired historical archive worker could reopen a successor's published row or acknowledge its claim. V59 and conditional renewal and completion protect upgraded workers. Drain every older worker before starting the new ones. Broker acceptance can still precede a lost reply.
+* **KI-95**. Equal revisions with distinct clock or source could collapse. The historical reader, derivation and Iceberg replacement paths now report conflicts in retained versions. An existing replacement table cannot recover versions already overwritten. Audit retained inputs and snapshot lineage before promotion.
+
 ## VYT-E2E-02A.2c review
 
 * **KI-88**. A bucket spanning token reassignment could be archived under its initial contract. Full-interval coverage and pinned replay checks now withhold this case. Unqualified legacy intervals, missing versioned Dhan bindings, spec history gaps and constituent-level reconstruction remain open under G24.

@@ -1,0 +1,7 @@
+# V59 compatibility
+
+The historical archive outbox first appeared at V38. V58 added origins, conflict evidence and the revision index. V59 adds a bigint claim generation with default zero and a nonnegative constraint. It leaves all previous columns and migrations intact. The application still uses the original deterministic logical ID.
+
+ArchiveReplayTest.populatedClaimGenerationUpgrade created a V38 and V58 schema, inserted five existing states, a secondary origin and a conflicting audit image, applied V59, compared payloads and ownership metadata, and reopened the database directory. Only PENDING and the expired DISPATCHING row were immediately reclaimed. Both returned generation one. Active DISPATCHING retained its remaining lease. The test retained published and failed status. HistoricalArchiveOutboxPostgresTest also exercises Flyway up to V59 from an isolated baseline with prerequisite tables. The clean application startup gate covers the configured test database.
+
+Quiesce every old dispatcher and review in-flight sends before migrating. Preserve original rows, origins, conflicting payloads and snapshots. Never run a V58 completion writer against the new owner population. On rollback, pause dispatch, keep the additive column and restore a compatible fenced implementation. Unmodified old reads can ignore the column. Downgrading active ownership code is unsafe. No production migration was executed.

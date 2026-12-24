@@ -1,0 +1,6 @@
+C1 ICE [silent, silent, silent, silent, silent, silent, conflict, conflict, silent, conflict, conflict, silent, conflict, conflict, silent]
+C1 VALIDATE Optional.empty
+[INFO] BUILD FAILURE
+[ERROR]   IcebergRowDeltaWriterTest.conflictingClocksAndLineageAreNeverRetries:393
+[ERROR]   ArchiveRecordDeserializationSchemaTest.prematureFinalBarMustNotEnterArchive:137
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0

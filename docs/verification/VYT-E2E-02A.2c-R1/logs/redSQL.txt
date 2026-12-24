@@ -1,0 +1,6 @@
+C1 CLOCK [BEFORE_KNOWLEDGE/-, AVAILABLE/100, AVAILABLE/100, AVAILABLE/100, AVAILABLE/100]
+C1 RACE [PENDING/1/late, FAILED/10/late, PUBLISHED/3/successor, PUBLISHED/3/-]
+[INFO] BUILD FAILURE
+[ERROR]   HistoricalArchiveOutboxPostgresTest.legacyCompletedCandleCannotLeak:476 expected: <true> but was: <false>
+[ERROR]   HistoricalArchiveOutboxPostgresTest.staleClaimDoesNotChangeSuccessor:513 expected: <[PUBLISHED/0/-, PUBLISHED/9/-, PENDING/3/successor, DISPATCHING/3/-]> but was: <[PENDING/1/late, FAILED/10/late, PUBLISHED/3/successor, PUBLISHED/3/-]>
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0

@@ -1,0 +1,10 @@
+seed_20261224,missing_rows,extra_rows,result
+unmodified,0,0,PASS
+substitution,1,1,DETECTED
+price,1,1,DETECTED
+clock,1,1,DETECTED
+provider,1,1,DETECTED
+identity,1,1,DETECTED
+zero into null,1,1,DETECTED
+duplicated revision,0,1,DETECTED
+missing,1,0,DETECTED

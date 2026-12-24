@@ -1,0 +1,2 @@
+C1 LIFETIME initial,1
+C1 LIFETIME reopened,1,rejected,5,duplicate,1,unchanged

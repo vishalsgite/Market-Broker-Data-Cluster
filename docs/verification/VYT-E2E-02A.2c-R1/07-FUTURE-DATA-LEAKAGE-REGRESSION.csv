@@ -1,0 +1,15 @@
+boundary,test,outcome,scope
+SQL legacy,legacyCompletedCandleCannotLeak,conflict at five cutoffs,Impossible +1s evidence retained
+SQL construction,legacyCompletedCandleCannotLeak,insert rejected,premature source timestamp
+SQL revisions,chainRequiresPrefixAndMonotoneOriginalEvidence,unknown stays unknown,missing clock
+SQL revisions,chainRequiresPrefixAndMonotoneOriginalEvidence,unavailable,higher revision lacks predecessor
+SQL revisions,chainRequiresPrefixAndMonotoneOriginalEvidence,conflict at all three cuts,backdated higher revision
+SQL revisions,chainRequiresPrefixAndMonotoneOriginalEvidence,highest valid revision,equal clocks
+SQL revisions,chainRequiresPrefixAndMonotoneOriginalEvidence,V58 conflict retained,clock differs on exact revision
+SQL revisions,chainRequiresPrefixAndMonotoneOriginalEvidence,available exactly at known close,original evidence present
+Java,exactCompletionAcrossAllLiveFramesAndProvisionalIsolation,all eight live widths and both flags,close plus or minus 1 ns at 15:30 IST
+Flink,exactCloseUnknownLegacyAndMalformedClock,all eight widths,legacy null retained and malformed clock rejected
+Kafka to lake,recoveredPostgresOutboxHasOneLogicalQueryResult,one DLQ record,impossible completed bar
+Iceberg,hiddenRevisionCorrectionLineageAndReusedOperationMustAgree,conflict,earlier asserted knowledge on later revision
+Calendar,NseHolidayProviderTest,independent holiday fixtures,no calendar claim from synthetic ledger
+Commit visibility,no commit-time witness,UNVERIFIED,original source time cannot establish actual prior database visibility

@@ -1,0 +1,4 @@
+A2 CORRECTION claimById,markFailed
+A2 PIN MISSING_ROLLBACK,MISMATCH_ROLLBACK
+[INFO] Tests run: 39, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS

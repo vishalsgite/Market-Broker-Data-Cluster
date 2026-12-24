@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-02A.2c-R1 completed candle and outbox corrections
+
+[Historical integrity review](../verification/VYT-E2E-02A.2c-R1/01-EXECUTIVE-VERDICT.md) covers completed-bar eligibility, generation-fenced archive delivery, conflicting revisions and bounded recovery. The earlier one-second close fixture is invalid. A declared clock before the bucket end is ineligible. SQL original-availability reconstruction and the latest Iceberg snapshot answer different questions. V59 requires coordinated dispatcher replacement. Historical completeness and production activation remain blocked.
+
 ### VYT-E2E-02A.2c historical identity and replay
 
 [Evidence and limits](../verification/VYT-E2E-02A.2c/01-EXECUTIVE-VERDICT.md) cover full-interval archive qualification, original correction identity, explicit conflict retention, SQL version cutoffs and local Flink round trips. V58 is additive. Run the migration and coordinate the archive consumers before a controlled deployment. ArchiveRevisionHistory.liveAt is a repository query over live-origin versions with producer-asserted availability. An absent known-at stays unknown. A broker receipt alone does not establish an Iceberg commit or historical completeness. Fixed-contract chart requests cannot accept continuous futures. The provider, native, independent-host, G24 and production gates remain open.

@@ -1,0 +1,26 @@
+finding,boundary,case,observed_baseline,observed_final
+R1-01,SQL reader,0s,BEFORE_KNOWLEDGE/-,CONFLICT/-
+R1-01,SQL reader,1s,AVAILABLE/100,CONFLICT/-
+R1-01,SQL reader,59s,AVAILABLE/100,CONFLICT/-
+R1-01,SQL reader,60s,AVAILABLE/100,CONFLICT/-
+R1-01,SQL reader,120s,AVAILABLE/100,CONFLICT/-
+R1-01,Flink validator,1s,Optional.empty,Optional[invalid completed candle chronology]
+R1-02,PostgreSQL,PUBLISHED after 0 then late fail,PENDING/1/late,PUBLISHED/0/-
+R1-02,PostgreSQL,PUBLISHED after 9 then late fail,FAILED/10/late,PUBLISHED/9/-
+R1-02,PostgreSQL,PENDING after 2 then late success,PUBLISHED/3/successor,PENDING/3/successor
+R1-02,PostgreSQL,DISPATCHING after 3 then late success,PUBLISHED/3/-,DISPATCHING/3/-
+R1-03,Iceberg,knowledge +1 ns AB,silent,conflict
+R1-03,Iceberg,knowledge +1 ns BA,silent,conflict
+R1-03,Iceberg,knowledge +1 ns B against committed A,silent,conflict
+R1-03,Iceberg,source system AB,silent,conflict
+R1-03,Iceberg,source system BA,silent,conflict
+R1-03,Iceberg,source system B against committed A,silent,conflict
+R1-03,Iceberg,provider AB,conflict,conflict
+R1-03,Iceberg,provider BA,conflict,conflict
+R1-03,Iceberg,provider B against committed A,silent,conflict
+R1-03,Iceberg,provider token AB,conflict,conflict
+R1-03,Iceberg,provider token BA,conflict,conflict
+R1-03,Iceberg,provider token B against committed A,silent,conflict
+R1-03,Iceberg,close AB,conflict,conflict
+R1-03,Iceberg,close BA,conflict,conflict
+R1-03,Iceberg,close B against committed A,silent,conflict

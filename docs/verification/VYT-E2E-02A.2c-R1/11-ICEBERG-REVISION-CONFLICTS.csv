@@ -1,0 +1,21 @@
+changed,schedule,baseline,final,verdict
+knowledge +1 ns,AB,silent,conflict,PASS
+knowledge +1 ns,BA,silent,conflict,PASS
+knowledge +1 ns,B against committed A,silent,conflict,PASS
+source system,AB,silent,conflict,PASS
+source system,BA,silent,conflict,PASS
+source system,B against committed A,silent,conflict,PASS
+provider,AB,conflict,conflict,PASS
+provider,BA,conflict,conflict,PASS
+provider,B against committed A,silent,conflict,PASS
+provider token,AB,conflict,conflict,PASS
+provider token,BA,conflict,conflict,PASS
+provider token,B against committed A,silent,conflict,PASS
+close,AB,conflict,conflict,PASS
+close,BA,conflict,conflict,PASS
+close,B against committed A,silent,conflict,PASS
+correction chunk,lower revision hidden by newer,unmeasured,conflict,PASS
+same Instant different offset,retry,unmeasured,equivalent,PASS
+backdated higher revision,committed predecessor,unmeasured,conflict,PASS
+unsequenced legacy close,committed legacy,earlier test expected replace,conflict,PASS
+clock conflict separate OS processes,same table,unmeasured,five conflicts and one retry leaving snapshot unchanged,PASS
