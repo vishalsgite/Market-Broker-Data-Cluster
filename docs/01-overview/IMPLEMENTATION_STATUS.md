@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-02A.2e field integrity
+
+The [field register](../verification/VYT-E2E-02A.2e/fields.csv) separates provider evidence, normalized values and projections. Identified tick recovery checks clock consistency and integral quantities. V49 JSONB carries an optional exact trade timestamp when SQL microseconds cannot. Committed candle reconstruction defers unexplained counter decreases. Dhan chart parsing preserves decimal input through validation. Native Kite and Dhan publication stays restricted to shadow evidence. Provider parity, original market coverage and consumer eligibility remain open.
+
 ### VYT-E2E-02A.2d-R1 candle authority
 
 [Interval and coverage verification](../verification/VYT-E2E-02A.2d-R1/01-VERDICT-AND-BASELINE.md) separates a readable archive revision from an eligible candle. Interval checks also apply when original availability is unknown. V60 retains scoped acquisition exceptions and independent inventory evidence. Only the new qualified read can authorize a closed local inventory. No live provider currently issues that proof automatically. Older candle, research, export and Kafka results remain diagnostic for coverage. Consumer adoption, actual source continuity and production activation remain blocked.

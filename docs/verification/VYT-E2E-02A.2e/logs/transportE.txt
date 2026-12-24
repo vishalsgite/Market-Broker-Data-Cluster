@@ -1,0 +1,2 @@
+Native timestamps. Physical 45, NO_TIMESTAMP 45
+AssertionError: Missing native Kafka creation timestamp

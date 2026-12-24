@@ -56,8 +56,8 @@ See the [historical review](../verification/VYT-E2E-02A.2c/21-REMAINING-GAPS.md)
 ## VYT-E2E-02A Run 1 ? unresolved boundaries
 
 - **KI-69 ? G24**. The asynchronous Kite mapping listener can skip an overlapping sync in KiteInstrumentMappingSyncService.sync. Snapshot and contract-spec recording can also fail independently of SQL activation. A valid local cache does not certify complete historical mappings. Reconcile per-version mappings, specs and snapshots after overlap and crash before relying on replay. Preserve historical rows.
-- **KI-70 / G16**. Java retains the signed index word under wireObservation.fields.indexChangeRaw. Scale and equivalence to a close-based calculation remain unconfirmed. The Rust path still skips the word. Consumer adoption and real-feed parity remain open.
-- **KI-71 / G04**. Legacy SQL rows lack a timestamp source. Java replay labels them MISSING. The Rust decoder can substitute last trade for exchange time without keeping both. Require separate route qualification.
+- **KI-70 / G16**. Java retains the signed index word under wireObservation.fields.indexChangeRaw. Scale and equivalence to a close-based calculation remain unconfirmed. The legacy Rust omission was corrected in 02A.2e for newly decoded packets. Consumer adoption and real-feed parity remain open.
+- **KI-71 / G04**. Legacy SQL rows lack a timestamp source. Java replay labels them MISSING. Pre-02A.2e Rust projections can conflate trade and exchange times. New packets retain distinct fields. Require separate route qualification.
 - **KI-72 / G16**. Legacy SQL tick IDs omit additive fields. An equal ID with conflicting stored provenance now fails the write. Resolve any such batch before advancing offsets. A durable unique frame key, producer sequence and wider signed quantity contracts remain unqualified.
 
 See [02A verification](../08-testing/IMPLEMENTATION_02A.md).
@@ -229,3 +229,11 @@ KI-77 remains open. The [R4.2 counterexamples](../verification/VYT-E2E-DHAN-02C-
 ## DHAN-02C-R5A
 
 KI-76 remains open. R4.2 could continue returning cached admission after a raw claim deletion. V54 independently blocks that replacement. Distributed external effects, inaccessible predecessor bytes and restores beyond the database trust boundary still require externally verified fencing. See the [R5A limits](../verification/VYT-E2E-DHAN-02C-R5A/25-REMAINING-GAPS.md).
+
+## VYT-E2E-02A.2e
+
+* **KI-101** covers malformed normalized evidence, sub-microsecond last-trade collisions and canonical UUID degradation. Upgraded readers reject the reproduced corrupt input. Existing rows without exact evidence remain limited by recorded precision. Investigate uncommitted offsets before restarting.
+* **KI-102** covers implicit rebasing of a regressing counter in committed reconstruction. The worker defers the affected minute and the qualified reader withholds it. Earlier materialized candles require independent reconciliation.
+* **KI-103** covers Dhan chart decimal rounding and duplicate JSON names. MBDC validates the original decimal against SQL precision before use. Earlier converted values and Kite SDK primitive presence cannot be independently certified by reserialization.
+* **KI-70 through KI-72** remain open beyond the [field verification](../verification/VYT-E2E-02A.2e/01-VERDICT.md). Legacy native projections lack a packet ordinal and cannot replace IPC v3. Signed change economics, external consumers, raw retention, clock provenance and actual source coverage still need evidence.
+* **KI-104** remains open for native Kafka producer time. On the 02A.2e isolated topic the Java consumer reported CreateTime with NO_TIMESTAMP on all 45 records from the Rust kafka 0.10.0 producer. Its record has no timestamp parameter. Preserve the original capture receipt separately. A valid envelope does not qualify this transport clock. Require timestamp-capable transport and separate consumer qualification before relying on a native creation time.

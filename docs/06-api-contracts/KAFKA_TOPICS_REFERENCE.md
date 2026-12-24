@@ -725,3 +725,11 @@ Spring consumer-group registry entry applies to either).
 ## Candle coverage header
 
 The durable live candle and correction publishers, archive dispatcher and archive spool replay attach the ASCII header `mbdc-candle-scope` with value `UNVERIFIED_V1`. Keys, payloads, revision numbers and topics remain unchanged. This permits inspection and replay. Neither these messages nor messages missing the header grant analytical eligibility. Require a separate positive [qualified read](REST_API_REFERENCE.md#qualified-candles) and disable trusted consumption by clients lacking that gate.
+
+### Normalized tick evidence and recovery
+
+The envelope version and partition keys are unchanged. For identified observations, retain the full wireObservation.delivery including generation, frame, packet and component. Compare payload evidence on retries. Neither eventId nor instrument plus price and time proves capture equality. Preserve wireObservation.fields.indexChangeRaw as a signed integer. Preserve lastTradedTimestamp independently of exchangeTimestamp and honor timestampSource. Use systemIngressTimestamp for local receipt. Broker CreateTime and replay time are separate.
+
+Committed recovery rejects duplicate JSON names, fractional values targeting integers, malformed canonical identities and inconsistent Kite clock evidence. A conflict must remain uncommitted. The optional V49 exactLastTrade field is SQL and local archive evidence. It adds no new Kafka tick property. A candle message alone carries no V60 trusted-coverage authorization. See the [consumer matrix](../verification/VYT-E2E-02A.2e/consumers.csv).
+
+The IPC v3 sidecar uses kafka 0.10.0. Its tested records carried CreateTime with the NO_TIMESTAMP sentinel (-1). Treat this as unknown. Do not turn -1 into a date or assign the receipt, exchange time or replay time to the transport field. The Java producer and native shadow have distinct transport semantics. See KI-104.

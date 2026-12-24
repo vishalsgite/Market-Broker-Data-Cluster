@@ -1,0 +1,10 @@
+FIELDS rewrite=false rows=2 receipt=2026-12-15T04:30:00.250000789Z trade=2026-12-15T04:29:58.123457Z
+FIELDS rewrite=true rows=2 receipt=2026-12-15T04:30:00.250000789Z trade=2026-12-15T04:29:58.123457Z
+[ERROR]   CommittedCandleReconstructionPostgresTest.cumulativeVolumeCannotSilentlyRebaseWithinOneAuthority:318 Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+[ERROR]   CommittedTickPersistenceTest.lastTradePrecisionAndDeliveryConflicts:422 Multiple Failures (3 failures)
+[ERROR]   CommittedTickPersistenceTest.lastTradePrecisionAndDeliveryConflicts:422 Multiple Failures (3 failures)
+[ERROR]   CommittedTickPersistenceTest.quantitiesAndWireClocksMustNotBeCoerced:385 Multiple Failures (4 failures)
+[ERROR] Tests run: 4, Failures: 4, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  47.265 s
+[INFO] Finished at: 2026-12-24T12:55:38+05:30

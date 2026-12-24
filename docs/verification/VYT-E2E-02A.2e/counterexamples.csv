@@ -1,0 +1,15 @@
+boundary,attempt,before,after,permanent test,limits
+Kite Rust index,redRustE,28-byte change 11 then 12 collapsed before reaching 32,Both 28 and 32 signed words and min/max retained,index_evidence_must_be_distinct,Legacy disabled projection. Earlier legacy_kite also demonstrated 32
+Kite Rust exchange,redRustE,LTT 3 became exchange 3,exchange None and trade 3. Independent when both present,missing_exchange_clock_stays_missing,Legacy disabled
+Dhan Rust exchange,redDhanE,LTT 1767000000 became exchange,exchange None with separate LTT,last_trade_and_reference_fields_are_independent,Legacy disabled
+Legacy dedup,existing legacy_clock_and_continuity,Changed open previously characterized as duplicate,Changed open and later receipt distinct,legacy_clock_and_continuity,No stable packet ordinal in v2
+Kafka quantity,redE,Fractional volume decoded without error,Rejected,quantitiesAndWireClocksMustNotBeCoerced,decode boundary
+Kafka clocks,redE,Inconsistent trade or exchange words accepted,Both rejected,quantitiesAndWireClocksMustNotBeCoerced,KITE_V3 with retained fields
+Kafka keys,redE,Duplicate JSON volume name accepted,Rejected,quantitiesAndWireClocksMustNotBeCoerced,decode boundary
+SQL precision,redE,.123456789 became .123457 in both rewrite modes,.123456789 exact on read,lastTradePrecisionAndDeliveryConflicts,generic synthetic submicrosecond input
+SQL conflicting retry,redE,One nanosecond change missed,Explicit rejection of all five changed fields,lastTradePrecisionAndDeliveryConflicts,other changes were already rejected
+SQL canonical,redE,Invalid UUID silently reduced to null,Rejected,lastTradePrecisionAndDeliveryConflicts,absence still permitted by nullable contract
+Committed volume,redE,10500 then 1 then 51 rebaselined without error,Counter error and withholding,cumulativeVolumeCannotSilentlyRebaseWithinOneAuthority,Reducer observed. Worker and reader branch inspected
+Dhan JSON precision,redHttpE,25000.1499999999999999 became 25000.15,Decimal retained before DTO validation,transportRejectsAmbiguousNumbersAndKeepsExactLexicalValue,Synthetic malformed precision
+Dhan duplicate name,redHttpE,Conflicting volume arrays accepted,Rejected,transportRejectsAmbiguousNumbersAndKeepsExactLexicalValue,Mock HTTP response
+Historical SQL domain,redHttpE,25000.1500001 accepted by DTO,Rejected before rounding,rejectsCandlesThatWouldRoundInPrimaryStorage,Not a claim of observed production loss

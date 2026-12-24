@@ -1,0 +1,7 @@
+FIELDS exact historical transport 25000.15
+[ERROR]   DhanHistoricalClientTest.rejectsCandlesThatWouldRoundInPrimaryStorage:568 Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+[ERROR]   DhanHistoricalClientTest.transportRejectsAmbiguousNumbersAndKeepsExactLexicalValue:559 Multiple Failures (2 failures)
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  14.396 s
+[INFO] Finished at: 2026-12-24T13:00:14+05:30

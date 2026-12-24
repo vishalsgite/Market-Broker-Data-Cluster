@@ -1,0 +1,20 @@
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test legacy_controls::legacy_state_and_domain ... ok
+test legacy_controls::legacy_kite ... ok
+test legacy_controls::legacy_clock_and_continuity ... ok
+test legacy_controls::index_evidence_must_be_distinct ... FAILED
+test legacy_controls::missing_exchange_clock_stays_missing ... FAILED
+test legacy_controls::legacy_spool_corruption ... ok
+---- legacy_controls::index_evidence_must_be_distinct stdout ----
+lost 12 for 28
+---- legacy_controls::missing_exchange_clock_stays_missing stdout ----
+  left: Some(3)
+ right: None
+test result: FAILED. 19 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

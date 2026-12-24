@@ -297,3 +297,10 @@ Check local ownership and coverage, mapping, writer and retirement progress, con
 ## DHAN-02C-R5A
 
 Follow the [R5A runbook](../verification/VYT-E2E-DHAN-02C-R5A/22-OPERATOR-RUNBOOK.md). A stop or missed observation never authorizes promotion. Keep local spool witnesses and unresolved predecessor ledger rows. Block on a missing active row paired with an open execution or on uncertain external closure.
+
+### Investigating tick and chart field conflicts
+
+1. Keep the consumer stopped at the first conflicting batch. Preserve the partition, offset, topic identity, delivery coordinates and the original bytes in protected storage. Compare the retained V50 delivery, V49 JSONB and mapping vintage. Check exchange and trade seconds separately. Do not repair by editing the original row or advancing the group.
+2. Coordinate reader upgrades before writing sub-microsecond trade clocks. Older readers see only the SQL approximation or reject the extra JSON property. Where present, use exactLastTrade alongside receipt and effectiveExchange. Replaying legacy rounded values cannot restore original precision.
+3. For a deferred candle compare the preceding volume under the same provider, capture generation, binding and IST date. Inspect late deliveries and V60 exceptions. A lower counter requires independent resolution. Do not invent a session reset or certify a candle from a cumulative difference.
+4. Retain failed chart requests and response evidence with access controls. Verify authorized segment, epoch, interval, requested OI, array widths, decimal precision and duplicate names before controlled retry. Keep excess precision out of a narrower destination. A later successful request provides no proof of the earlier response.

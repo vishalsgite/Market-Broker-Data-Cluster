@@ -1,0 +1,29 @@
+path,fixture,status
+tick.instrumentToken,archived fixture,DETECTED
+tick.canonicalInstrumentId,archived fixture,DETECTED
+tick.provenance.wire.masterVersion,archived fixture,DETECTED
+tick.provenance.wire.delivery.provider,archived fixture,DETECTED
+candle.exchange,archived fixture,DETECTED
+candle.segment,archived fixture,DETECTED
+option.expiry,reference control only,DETECTED
+option.strike,reference control only,DETECTED
+option.side,reference control only,DETECTED
+tick.provenance.wire.fields.divisorPowerOfTen,archived fixture,DETECTED
+tick.lastPrice,archived fixture,DETECTED
+tick.openInterest,archived fixture,DETECTED
+tick.volumeTraded,archived fixture,DETECTED
+tick.marketDepth.bids.0.price,archived fixture,DETECTED
+tick.marketDepth.asks.0.price,archived fixture,DETECTED
+tick.marketDepth.asks.4.quantity,archived fixture,DETECTED
+tick.marketDepth.bids.2.orderCount,archived fixture,DETECTED
+tick.marketDepth.bids,archived fixture,DETECTED
+tick.provenance.wire.delivery.packet,archived fixture,DETECTED
+tick.provenance.wire.delivery.component,archived fixture,DETECTED
+index.provenance.wire.fields.indexChangeRaw,archived fixture,DETECTED
+tick.exchangeTimestamp,archived fixture,DETECTED
+tick.lastTradedTimestamp,archived fixture,DETECTED
+tick.systemIngressTimestamp,archived fixture,DETECTED
+candle.knownAt,archived fixture,DETECTED
+index.openInterest,archived fixture,DETECTED
+duplicate,archived fixture,DETECTED
+eligible,reference control only,DETECTED
