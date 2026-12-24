@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-06
+
+[Historical contract authority and gateway recovery](../verification/VYT-E2E-06/01-IMPLEMENTATION-AND-VERDICT.md) require V62 and V63. The Dhan gateway retries failed downloads and ambiguous subscription changes. Fixed chart requests require evidence for both the requested period and the key used at the broker. Historical source coverage, cross-provider preferences and live acceptance remain open.
+
 ### VYT-E2E-DHAN-03
 
 The [Dhan JVM feed and snapshot adapters](../verification/VYT-E2E-DHAN-03/01-IMPLEMENTATION-AND-VERDICT.md) use V61 and a dedicated outbox. Default selection remains Kite. Live entitlements, broker acceptance, continuity and external consumer adoption are open.

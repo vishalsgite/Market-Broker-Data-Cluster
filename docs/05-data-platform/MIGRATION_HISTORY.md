@@ -1,5 +1,9 @@
 # Migration History — Service 1 (Market Broker Data Cluster, MBDC; formerly Market Data Service)
 
+V63 preserves exact new contract specification boundaries using signed nanosecond residuals on V41 microsecond timestamps. Older rows retain their recorded precision.
+
+V62 seals completed master runs, projects the contract terms for each applied Kite activation and adds explicit dated Dhan chart approvals. It leaves V10 intact and infers no historical approvals. See the [upgrade and approval procedure](../verification/VYT-E2E-06/04-REMAINING-GAPS-AND-HANDOFF.md).
+
 V61 adds the Dhan packet and snapshot archive, pending delivery index, request reservations and a diagnostic last-trade-time minute view. Apply it before enabling DHAN. Switching the selector back to Kite leaves all Dhan evidence and pending publications intact. Drain pending rows under a fenced Dhan gateway.
 V44 adds verified trading session evidence with a segment/date/recorded-time lookup. Candle recovery extends V25 JSON payloads without changing applied migrations.
 

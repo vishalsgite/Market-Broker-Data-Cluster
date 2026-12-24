@@ -383,6 +383,12 @@ provider_instrument_id)`; `provider_instrument_master_snapshots_run_idx` on `(ru
 
 ## 7. Dhan-specific historical mapping
 
+### Historical chart authority
+
+`kite_contract_vintage` joins each applied activation and mapping version to the recorded master terms. `dhan_chart_approval` adds a Dhan run, trading date, segment, security ID, chart family, evidence reference, approval clock and half-open effective period. See [V62](../../src/main/resources/db/migration/V62__historical_contract_authority.sql). V10 below is retained for legacy inspection.
+
+For `instrument_contract_spec_versions`, [V63](../../src/main/resources/db/migration/V63__observed_specification_precision.sql) adds `start_delta_ns` to the stored effective start and observation time and `end_delta_ns` to the stored end. Add each signed residual to its timestamp to recover the exact new Java boundary. A zero on legacy rows supplies no extra precision.
+
 ### `dhan_historical_instrument_mappings`
 *Added in [V10](../../src/main/resources/db/migration/V10__dhan_historical_instrument_mappings.sql). Pre-dates
 the provider-agnostic `canonical_instruments` model (V11); maps Dhan's own identifiers directly to a Kite-shaped

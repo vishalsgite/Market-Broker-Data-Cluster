@@ -2,6 +2,8 @@
 
 ## Dhan acquisition
 
+For the gateway, `DHAN_MASTER_RETRY_INITIAL` (PT5S), `DHAN_MASTER_RETRY_MAXIMUM` (PT2M), `DHAN_MASTER_RETRY_BURST` (5) and `DHAN_MASTER_RETRY_COOLDOWN` (PT10M) bound retries. `DHAN_MASTER_INSTALL_TIMEOUT_SECONDS` defaults to 60 for the database transaction. `DHAN_HISTORICAL_MASTER_CRON` defaults to disabled (`-`). Set an IST cron only for an authorized historical Dhan role that needs its own dated scrip capture. See [historical approvals and recovery](../verification/VYT-E2E-06/04-REMAINING-GAPS-AND-HANDOFF.md).
+
 `MBDC_LIVE_SELECTION` defaults to KITE. Dhan uses a dedicated roster and typed topic. Keep all live switches off outside an authorized test. See the [configuration and safeguards](../verification/VYT-E2E-DHAN-03/03-CONFIGURATION-AND-ACTIVATION.md).
 
 ## VYT-E2E-02A.2d custody and coverage
@@ -18,7 +20,7 @@ V59 adds a per-row claim generation. The historical archive dispatcher uses the 
 
 Install V58 after V57. Retain V38, the master/contract history, the correction outbox and all manifests. Use the existing `marketdata.historical.archive.outbox` settings. The defaults are 10 maximum attempts, batches of 200, a 15000 ms sweep interval and 10 seconds for `publish-ack-timeout-seconds`. The latter also bounds acknowledgement waits on historical stream and legacy archive spool replay. An elapsed timeout leaves publication uncertain.
 
-Fixed-contract history requires one qualified historical interval. V10 chart identity must predate the requested Dhan period and agree with both mapping histories. The configured trading calendar determines reprocessing eligibility. New Iceberg metadata fields are optional and need table schema evolution permission. No provider, product, authentication or BANKNIFTY setting is enabled by this change. Keep live acquisition and automatic failover disabled.
+Fixed-contract history requires one qualified historical interval. V62 requires explicit dated chart approvals backed by archived masters. V10 alone supplies no current authorization. The configured trading calendar determines reprocessing eligibility. New Iceberg metadata fields are optional and need table schema evolution permission. No provider, product, authentication or BANKNIFTY setting is enabled by this change. Keep live acquisition and automatic failover disabled.
 
 ## R5A-R2.3 derived quote authority
 
