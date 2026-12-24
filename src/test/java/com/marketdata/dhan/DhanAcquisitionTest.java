@@ -86,7 +86,7 @@ class DhanAcquisitionTest {
         b.putFloat(100.25f).putShort((short)2).putInt(TRADE)
                 .putFloat(99.5f).putInt(21000).putInt(501).putInt(600);
         if (code==8) b.putInt(0).putInt(55).putInt(0);
-        b.putFloat(98).putFloat(0).putFloat(104).putFloat(97);
+        b.putFloat(98).putFloat(code==4 ? 96.75f : 0).putFloat(104).putFloat(97);
         if (code==8) for (int i=0;i<5;i++) b.putInt(i+10).putInt(i+20).putShort((short)1).putShort((short)3)
                 .putFloat(100-i).putFloat(101+i);
         return b.flip();
@@ -100,11 +100,11 @@ class DhanAcquisitionTest {
     }
 
     @Test void configuredSocketToSqlKafkaAndRestArchive() throws Exception {
-        exercise(false,false);
+        exercise(Flow.MARKET);
     }
 
     @Test void scheduledRefreshRecoversWithoutAnotherNotification() throws Exception {
-        exercise(true,false);
+        exercise(Flow.REFRESH);
     }
 
     private static void tick(DhanGateway gateway) throws Exception {
@@ -115,16 +115,17 @@ class DhanAcquisitionTest {
     }
 
     @Test void preCommitFailureSurvivesTakeoverAndPreservesWholeFrame() throws Exception {
-        exercise(false,true);
+        exercise(Flow.CUSTODY);
     }
 
     @Test void openingBurstAcrossContractsAndExpiries() throws Exception {
-        exercise(false,false,true);
+        exercise(Flow.OPENING);
     }
-    private void exercise(boolean recovery,boolean custody) throws Exception {
-        exercise(recovery,custody,false);
-    }
-    private void exercise(boolean recovery,boolean custody,boolean burst) throws Exception {
+    private enum Flow { MARKET, REFRESH, CUSTODY, OPENING, CLOCK }
+
+    private void exercise(Flow flow) throws Exception {
+        boolean recovery=flow==Flow.REFRESH;
+        boolean burst=flow==Flow.OPENING;
         var broker = new EmbeddedKafkaKraftBroker(1,1,TOPIC);
         broker.afterPropertiesSet();
         try (var pg = EmbeddedPostgres.builder().start(); var ctx = new AnnotationConfigApplicationContext()) {
@@ -227,12 +228,18 @@ class DhanAcquisitionTest {
                 } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
                 return;
             }
-            if (custody) {
+            if (flow==Flow.CUSTODY || flow==Flow.CLOCK) {
                 try {
                     ((DhanRest)ReflectionTestUtils.getField(gateway,"rest")).stop();
                     var roster=(DhanRoster)ReflectionTestUtils.getField(gateway,"current");
                     var connected=manager.getPrimaryConnection().orElseThrow();
                     var connection=connected.getConnectionId().value()+"/"+connected.dhanAttempt();
+                    if (flow==Flow.CLOCK) {
+                        new ResourceDatabasePopulator(new ClassPathResource(
+                                "db/migration/V16__provider_instrument_master_snapshots.sql")).execute(db.getDataSource());
+                        priceClocks(gateway,store,roster,connection,db,owner.generation());
+                        return;
+                    }
                     DhanCustodyTest.exercise(receipts,db,owner,store,gateway,roster,connection,producer,
                             broker.getBrokersAsString());
                 } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
@@ -428,13 +435,21 @@ class DhanAcquisitionTest {
             var saved = store.history(call.canonical(),"CHAIN",0,100);
             assertEquals(1,saved.size());
             assertEquals("CE",saved.getFirst().at("/data/result/side").asText());
+            var put=roster.symbols.get("ROOT-PUT");
+            var legs=new HashSet<String>();
+            for (var binding : List.of(call,put,secondCall)) {
+                var page=store.history(binding.canonical(),"CHAIN",0,100);
+                assertEquals(1,page.size());
+                checkLeg(page.getFirst(),roster,db);
+                assertTrue(legs.add(page.getFirst().path("delivery").asText()));
+            }
             store.publish();
             store.publish();
             assertEquals(0,count(db,"dhan_acquisition where acknowledged_at is null and topic is not null"));
             int published = count(db,"dhan_acquisition where acknowledged_at is not null");
             var expected = db.queryForMap("select evidence::text from dhan_acquisition where product='FULL'");
             try (var consumer = new KafkaConsumer<String,String>(Map.of("bootstrap.servers",broker.getBrokersAsString(),
-                    "enable.auto.commit",false),new StringDeserializer(),new StringDeserializer())) {
+                    "isolation.level","read_committed","enable.auto.commit",false),new StringDeserializer(),new StringDeserializer())) {
                 var part = new TopicPartition(TOPIC,0);
                 consumer.assign(List.of(part));
                 consumer.seekToBeginning(List.of(part));
@@ -444,12 +459,35 @@ class DhanAcquisitionTest {
                     for (var msg : consumer.poll(Duration.ofSeconds(2))) {
                         var doc = JSON.readTree(msg.value());
                         assertEquals("DHAN",doc.path("provider").asText());
-                        assertTrue(ids.add(doc.path("delivery").asText()));
+                        var delivery=doc.path("delivery").asText();
+                        assertTrue(ids.add(delivery));
+                        assertFalse(doc.path("analyticsEligible").asBoolean(true));
+                        assertEquals(TOPIC,msg.topic());
+                        assertEquals(ids.size()-1L,msg.offset());
+                        assertTrue(db.queryForObject("""
+                                SELECT evidence=?::jsonb AND coalesce(canonical::text,delivery)=?
+                                FROM dhan_acquisition WHERE delivery=? AND topic=?
+                                """,Boolean.class,msg.value(),msg.key(),delivery,TOPIC));
+                        switch (doc.path("product").asText()) {
+                            case "FULL","QUOTE","REFERENCE" -> checkDerivative(doc,roster,db);
+                            case "CHAIN" -> {
+                                checkLeg(doc,roster,db);
+                                assertTrue(legs.remove(delivery));
+                            }
+                            case "NEWS" -> assertEquals("fixture",doc.at("/data/result/latestNews/0/headline").asText());
+                            case "MOVERS" -> assertEquals(11,doc.at("/data/result/0/securityId").asInt());
+                            case "TECHNICAL" -> assertEquals(52.5,doc.at("/data/result/RSI_14").doubleValue());
+                            case "COMPANY" -> assertEquals("fixture",doc.at("/data/result/CO/name").asText());
+                            case "CAS_AUCTION" -> assertEquals(-30,doc.at("/data/imbalance").intValue());
+                            case "CAS_INDEX" -> assertEquals(25003,doc.path("data").intValue());
+                        }
                         if (doc.path("product").asText().equals("FULL"))
                             assertEquals(JSON.readTree(expected.get("evidence").toString()),doc);
                     }
                 }
                 assertEquals(published,ids.size());
+                assertTrue(legs.isEmpty());
+                System.out.printf("E08R1 Dhan committed=%d unique=%d chain=2+sparse missingLegs=2+3%n",published,ids.size());
             } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
             sockets.getLast().onBinary(clients.getLast(),packet(50,10,0,0).putShort((short)807).flip(),true);
             assertFalse(ctx.getBean(DhanAuthServiceImpl.class).hasUsableCredentials());
@@ -519,9 +557,14 @@ class DhanAcquisitionTest {
                     case EXPIRIES -> "[\""+EXPIRY+"\"]";
                     case CHAIN -> """
                             {"last_price":25000,"oc":{"25000.000000":{
-                            "ce":{"security_id":31,"last_price":12.1,"volume":22,"oi":0,"implied_volatility":13.1,
-                            "previous_oi":90,"top_ask_quantity":4,"greeks":{"delta":0.53,"theta":-3,"vega":9,"gamma":0.01}},
-                            "pe":{"security_id":32,"last_price":12.5,"greeks":{"delta":-0.43}}}}}
+                            "ce":{"security_id":31,"last_price":12.1,"volume":22,"oi":0,"implied_volatility":13.125,
+                            "previous_close_price":11.25,"previous_oi":90,"previous_volume":17,
+                            "top_bid_price":12.05,"top_bid_quantity":9,"top_ask_price":12.15,"top_ask_quantity":4,
+                            "greeks":{"delta":0.53,"theta":-3.15,"vega":9.81,"gamma":0.011234567890123456789}},
+                            "pe":{"security_id":32,"last_price":12.5,"volume":73,"oi":101,"implied_volatility":15.375,
+                            "previous_close_price":13.05,"previous_oi":0,"previous_volume":82,
+                            "top_bid_price":12.45,"top_bid_quantity":6,"top_ask_price":12.55,"top_ask_quantity":11,
+                            "greeks":{"delta":-0.43,"theta":-4.25,"vega":8.77,"gamma":0.0185}}}}}
                             """;
                     case LTP, OHLC, QUOTE -> """
                             {"IDX_I":{"11":{"last_price":25000.15,"ohlc":{"open":25001,"high":25023,"low":24900,"close":24990}}}}
@@ -548,12 +591,24 @@ class DhanAcquisitionTest {
             for (var type : List.of(LTP,OHLC,QUOTE))
                 assertEquals(25000.15,event(db,"REST_"+type.name()).at("/data/result/last_price").asDouble());
             var chain = requests.stream().filter(j -> j.product()==CHAIN).findFirst().orElseThrow();
+            for (String invalid : List.of("\"oi\":-1","\"greeks\":{\"delta\":\"bad\"}")) {
+                response.set("{\"data\":{\"oc\":{\"25000\":{\"ce\":{\"security_id\":31,\"last_price\":5,"+invalid+"}}}}}");
+                assertThrows(IllegalArgumentException.class,() -> api.execute(r,chain));
+            }
             response.set("{\"data\":{\"oc\":{\"25000\":{\"ce\":{\"security_id\":32,\"last_price\":5}}}}}");
             assertThrows(IllegalArgumentException.class,() -> api.execute(r,chain));
             assertEquals(2,count(db,"dhan_acquisition where product='CHAIN'"));
             response.set("{\"data\":{\"IDX_I\":{\"11\":{\"last_price\":\"bad\"}}}}");
             assertThrows(IllegalArgumentException.class,() -> api.execute(r,
                     requests.stream().filter(j -> j.product()==LTP).findFirst().orElseThrow()));
+            response.set("""
+                    {"data":{"last_price":25000,"oc":{"25050":{"ce":{"security_id":33,
+                    "last_price":5.15,"oi":0,"previous_volume":null,"greeks":{"theta":null}}}}}}
+                    """);
+            api.execute(r,chain);
+            assertEquals(3,count(db,"dhan_acquisition where product='CHAIN'"));
+            assertEquals(1,count(db,"dhan_acquisition where product='CHAIN_COVERAGE' "
+                    + "and jsonb_array_length(evidence#>'{data,missing}')=3"));
             response.set("reject");
             assertThrows(IllegalStateException.class,() -> api.execute(r,chain));
             assertFalse(auth.hasUsableCredentials());
@@ -563,5 +618,201 @@ class DhanAcquisitionTest {
     @Test void invalidBudgetCannotActivate() {
         assertThrows(IllegalArgumentException.class,() -> settings().validate(2));
         assertEquals(ProviderName.KITE,new LiveMarketDataProvider().current());
+    }
+
+    @Test void retainedFullPriceUsesOriginalReceiptAfterReaderRestart() throws Exception {
+        exercise(Flow.CLOCK);
+    }
+
+    private static void priceClocks(DhanGateway gateway,DhanStore store,DhanRoster roster,String connection,
+                                    JdbcTemplate db,long owner) {
+        var run=UUID.randomUUID();
+        var source=UUID.randomUUID();
+        var binding=roster.symbols.get("ROOT-FUT");
+        // Use a synthetic same-session installation before all receipt times.
+        var opened=Instant.ofEpochSecond(TRADE-60);
+        var start=java.sql.Timestamp.from(opened);
+        var key=Long.toString(binding.key().compositeToken());
+        assertEquals(1,db.update("""
+                UPDATE provider_instrument_mappings SET effective_from=?
+                WHERE provider='DHAN' AND provider_instrument_id=? AND mapping_version=?
+                """,start,key,binding.version()));
+        db.update("""
+                INSERT INTO instrument_master_snapshot_runs
+                (run_id,provider,snapshot_date,started_at,completed_at,run_status,total_parsed,total_persisted)
+                VALUES (?,'DHAN',?,?,?,'COMPLETED',1,1)
+                """,run,roster.day,start,start);
+        db.update("""
+                INSERT INTO provider_instrument_master_snapshots
+                (run_id,provider,snapshot_date,provider_instrument_id,instrument_class,underlying,expiry_date,
+                 exchange,segment,lot_size,tick_size,trading_symbol)
+                VALUES (?,'DHAN',?,?,'FUTURE','ROOT',?,'NSE','NSE_FNO',65,0.05,'ROOT-FUT')
+                """,run,roster.day,key,EXPIRY);
+        var link=new HybridSources.Link(roster,binding,new DhanGateway.Subscription(roster.master,run,source,
+                com.marketdata.rustsidecar.nativefeed.NativeWire.digest(connection.getBytes(StandardCharsets.UTF_8)),opened));
+        var rule=HybridSelectionTest.RECEIPT;
+        var policy=HybridSelectionTest.policy("retained",rule);
+        var state=HybridSelection.State.EMPTY;
+        var missed=new LinkedHashMap<Integer,String>();
+        for (int n=1;n<=65;n++) {
+            // A at 1..3. B at 4..64. A final delayed FULL must leave the strongest valid price intact.
+            int trade=n==1 ? 3 : n==4 ? 64 : n==65 ? 62 : n;
+            int px=n==1 || n==4 ? 100 : 100+n;
+            var receipt=Instant.ofEpochSecond(TRADE+n);
+            byte[] wire=prices(8,21).putInt(14,TRADE+trade).putFloat(8,px).putInt(34,5000+n).array();
+            gateway.receive(connection,source,n,receipt,n,wire);
+            // A fresh reader has only SQL, its scope and the last decision.
+            var reader=new HybridSources(gateway,store,null,null,null,null);
+            var input=reader.dhan(db,owner,link,opened);
+            var choice=HybridSelection.decide(policy,rule,receipt,owner,state,HybridSelection.Inputs.EMPTY,input);
+            state=choice.next();
+            var price=choice.selected().get(HybridSelection.Product.PRICE);
+            var oi=choice.selected().get(HybridSelection.Product.OI);
+            assertEquals(5000+n,oi.number(com.marketdata.observation.MarketObservation.Field.OI).intValueExact());
+            if (n==1 || n==4) {
+                assertTrue(price==null || price.delivery().frame()!=n);
+            } else if (price==null) {
+                missed.put(n,choice.withheld().get(HybridSelection.Product.PRICE));
+            } else {
+                assertEquals(Math.min(n,64),price.delivery().frame());
+                assertEquals(100+Math.min(n,64),price.number(com.marketdata.observation.MarketObservation.Field.PRICE).intValueExact());
+            }
+        }
+        System.out.printf("E08R1 PostgreSQL A=%s B=%d delayed=%s%n",
+                missed.get(2),missed.keySet().stream().filter(i -> i>=5 && i<=64).count(),missed.get(65));
+        assertTrue(missed.isEmpty(),missed::toString);
+        // SQL rounds this capture up to the next second. Its wire clock remains one nanosecond early.
+        var justBefore=Instant.ofEpochSecond(TRADE+67).minusNanos(1);
+        gateway.receive(connection,source,66,justBefore,66,prices(8,21).putInt(14,TRADE+67).putFloat(8,199).array());
+        gateway.receive(connection,source,67,Instant.ofEpochSecond(TRADE+68),67,
+                prices(8,21).putInt(14,TRADE+63).putFloat(8,97).array());
+        var reloaded=new HybridSources(gateway,store,null,null,null,null).dhan(db,owner,link,opened);
+        var cold=HybridSelection.decide(policy,rule,Instant.ofEpochSecond(TRADE+68),owner,
+                HybridSelection.State.EMPTY,HybridSelection.Inputs.EMPTY,reloaded);
+        assertEquals(64,cold.selected().get(HybridSelection.Product.PRICE).delivery().frame());
+        HybridSelectionTest.price(cold,HybridPolicy.Source.DHAN,164);
+        assertEquals(67,count(db,"dhan_acquisition where product='FULL'"));
+        assertEquals(67,count(db,"typed_market_observations"));
+    }
+
+    private static void exact(JsonNode object,String path,String expected) {
+        var value=object.at(path);
+        assertTrue(value.isNumber(),path);
+        assertEquals(0,new java.math.BigDecimal(expected).compareTo(value.decimalValue()),path+" = "+value);
+    }
+
+    private static void checkLeg(JsonNode doc,DhanRoster roster,JdbcTemplate db) throws Exception {
+        var result=doc.at("/data/result");
+        String side=result.path("side").asText();
+        assertTrue(Set.of("CE","PE").contains(side));
+        boolean call=side.equals("CE");
+        boolean sparse=result.path("strike").intValue()==25050;
+        var binding=roster.symbols.get(sparse ? "ROOT-CALL2" : call ? "ROOT-CALL" : "ROOT-PUT");
+        assertEquals("DHAN",doc.path("provider").asText());
+        assertEquals(binding.canonical().toString(),doc.at("/binding/canonical").asText());
+        assertEquals(roster.master.toString(),doc.path("master").asText());
+        assertEquals("NSE_FNO",doc.at("/binding/key/segment").asText());
+        assertEquals(EXPIRY.toString(),doc.at("/binding/instrument/expiryDate").asText());
+        assertEquals(side,doc.at("/binding/instrument/optionType").asText());
+        assertEquals(roster.spot().canonical().toString(),result.at("/underlying/canonical").asText());
+        assertEquals(0,doc.path("observations").size());
+        assertFalse(doc.path("analyticsEligible").asBoolean(true));
+        exact(result,"/strike",sparse ? "25050" : "25000");
+        exact(result,"/underlyingPrice","25000");
+        var leg=result.path("providerLeg");
+        byte[] response=db.queryForObject("""
+                SELECT original FROM dhan_acquisition WHERE product='RESPONSE' AND source_id=?
+                AND evidence->>'receipt'=? AND master=?
+                """,byte[].class,UUID.fromString(doc.path("sourceId").asText()),
+                doc.path("receipt").asText(),roster.master);
+        var raw=JSON.readTree(response).path("data").path("oc").path(sparse ? "25050" : "25000.000000");
+        assertEquals(raw.path(side.toLowerCase(Locale.ROOT)),leg);
+        if (sparse) {
+            assertEquals("CE",side);
+            exact(leg,"/security_id","33");
+            exact(leg,"/last_price","5.15");
+            exact(leg,"/oi","0");
+            assertTrue(leg.path("previous_volume").isNull());
+            assertTrue(leg.at("/greeks/theta").isNull());
+            assertFalse(leg.has("previous_oi"));
+            assertFalse(leg.has("implied_volatility"));
+            assertFalse(leg.has("top_bid_quantity"));
+            assertTrue(leg.at("/greeks/delta").isMissingNode());
+            return;
+        }
+        exact(leg,"/security_id",call ? "31" : "32");
+        exact(leg,"/last_price",call ? "12.1" : "12.5");
+        exact(leg,"/previous_close_price",call ? "11.25" : "13.05");
+        exact(leg,"/oi",call ? "0" : "101");
+        exact(leg,"/previous_oi",call ? "90" : "0");
+        exact(leg,"/volume",call ? "22" : "73");
+        exact(leg,"/previous_volume",call ? "17" : "82");
+        exact(leg,"/top_bid_price",call ? "12.05" : "12.45");
+        exact(leg,"/top_ask_price",call ? "12.15" : "12.55");
+        exact(leg,"/top_bid_quantity",call ? "9" : "6");
+        exact(leg,"/top_ask_quantity",call ? "4" : "11");
+        exact(leg,"/implied_volatility",call ? "13.125" : "15.375");
+        exact(leg,"/greeks/delta",call ? "0.53" : "-0.43");
+        exact(leg,"/greeks/theta",call ? "-3.15" : "-4.25");
+        exact(leg,"/greeks/vega",call ? "9.81" : "8.77");
+        exact(leg,"/greeks/gamma",call ? "0.011234567890123456789" : "0.0185");
+    }
+
+    static void checkDerivative(JsonNode doc,DhanRoster roster,JdbcTemplate db) {
+        var future=roster.symbols.get("ROOT-FUT");
+        String product=doc.path("product").asText();
+        var observations=doc.path("observations");
+        assertEquals("REFERENCE".equals(product) ? 2 : 1,observations.size());
+        var wire=Base64.getDecoder().decode(doc.at("/data/raw").asText());
+        assertArrayEquals(db.queryForObject("SELECT original FROM dhan_acquisition WHERE delivery=?",
+                byte[].class,doc.path("delivery").asText()),wire);
+        for (int i=0;i<observations.size();i++) {
+            var obs=observations.get(i);
+            assertEquals("DHAN",obs.at("/scope/provider").asText());
+            assertEquals("NSE_FNO",obs.at("/scope/segment").asText());
+            assertEquals(21,obs.at("/scope/securityId").asInt());
+            assertEquals(future.canonical().toString(),obs.at("/scope/canonical").asText());
+            assertEquals(roster.master.toString(),obs.at("/scope/master").asText());
+            assertEquals(future.version(),doc.at("/binding/version").longValue());
+            assertEquals(doc.path("receipt"),obs.at("/clocks/receipt"));
+            assertEquals(doc.path("receipt"),obs.at("/clocks/knownAt"));
+            assertFalse(obs.path("clocks").hasNonNull("exchange"));
+            assertEquals(i,obs.at("/delivery/component").asInt(-1));
+            String key=doc.path("delivery").asText();
+            String component=key.substring(0,key.lastIndexOf(':')+1)+i;
+            assertTrue(db.queryForObject("""
+                    SELECT evidence=?::jsonb FROM typed_market_observations WHERE delivery_id=?
+                    """,Boolean.class,obs.toString(),component));
+        }
+        var fields=observations.get(0).path("fields");
+        if ("REFERENCE".equals(product)) {
+            assertEquals(1,fields.size());
+            assertEquals(1,observations.get(1).path("fields").size());
+            exact(fields,"/PRIOR_CLOSE/number","94");
+            exact(observations.get(1),"/fields/PRIOR_OI/number","88");
+            assertFalse(observations.get(0).path("clocks").hasNonNull("lastTrade"));
+            return;
+        }
+        assertEquals(Instant.ofEpochSecond(TRADE),Instant.parse(observations.get(0).at("/clocks/lastTrade").asText()));
+        exact(fields,"/PRICE/number","100.25");
+        exact(fields,"/LAST_QUANTITY/number","2");
+        exact(fields,"/AVERAGE/number","99.5");
+        exact(fields,"/VOLUME/number","21000");
+        exact(fields,"/SELL_TOTAL/number","501");
+        exact(fields,"/BUY_TOTAL/number","600");
+        exact(fields,"/OPEN/number","98");
+        exact(fields,"/HIGH/number","104");
+        exact(fields,"/LOW/number","97");
+        assertFalse(fields.has("PRIOR_CLOSE"));
+        if ("QUOTE".equals(product)) {
+            assertFalse(fields.has("OI"));
+            exact(fields,"/DAY_CLOSE/number","96.75");
+        } else {
+            exact(fields,"/OI/number","0");
+            exact(fields,"/OI_HIGH/number","55");
+            exact(fields,"/OI_LOW/number","0");
+            assertEquals("UNKNOWN",fields.at("/DAY_CLOSE/presence").asText());
+            assertEquals(0,ByteBuffer.wrap(wire).order(ByteOrder.LITTLE_ENDIAN).getInt(50));
+        }
     }
 }

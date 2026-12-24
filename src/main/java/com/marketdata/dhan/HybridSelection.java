@@ -56,8 +56,10 @@ final class HybridSelection {
         // A later receipt can carry an older trade and a new snapshot. Only price
         // competes on the last-trade clock. Preserve the original clocks on every pick.
         Instant latestTrade = price && source==Source.DHAN ? input.observations.stream()
-                .filter(m -> m.fields().containsKey(PRICE) && !m.clocks().knownAt().isAfter(now))
-                .map(m -> m.clocks().lastTrade()).filter(Objects::nonNull)
+                .filter(m -> m.fields().containsKey(PRICE))
+                .map(MarketObservation::clocks)
+                .filter(c -> !c.knownAt().isAfter(now) && c.lastTrade()!=null && !c.lastTrade().isAfter(c.receipt()))
+                .map(MarketObservation.Clocks::lastTrade)
                 .max(Comparator.naturalOrder()).orElse(null) : null;
         for (var m : input.observations) {
             var c = m.clocks();
@@ -71,7 +73,8 @@ final class HybridSelection {
             };
             if (!fields.containsKey(required) || fields.get(required) instanceof Missing miss
                     && (miss.presence()==Presence.ABSENT_BY_MODE || miss.presence()==Presence.NOT_APPLICABLE)) continue;
-            if (latestTrade!=null && !latestTrade.equals(c.lastTrade())) continue;
+            // Even a tie on trade time must be possible at this packet's own receipt.
+            if (latestTrade!=null && (!latestTrade.equals(c.lastTrade()) || latestTrade.isAfter(c.receipt()))) continue;
             if (!active(c.receipt(),now,rule.freshness()) || c.knownAt().isAfter(now)) {
                 reasons.put(product,"STALE_OR_NOT_KNOWN");
                 return null;

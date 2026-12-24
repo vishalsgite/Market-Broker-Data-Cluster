@@ -188,6 +188,7 @@ class DhanCustodyTest {
                         if (index<1000) assertEquals(index,doc.at("/observations/0/fields/OI/number").asInt(-1));
                         else {
                             assertEquals(time.toString(),doc.path("receipt").asText());
+                            if (index==1000 || index==1002) checkDerivative(doc,roster,db);
                             if (index==1000) assertEquals(100.25,doc.at("/observations/0/fields/PRICE/number").asDouble());
                             if (index==1001) assertEquals(1500,doc.at("/observations/0/fields/OI/number").asInt());
                             if (index==1002) assertEquals(2,doc.path("observations").size());

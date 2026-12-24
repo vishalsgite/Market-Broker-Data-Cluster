@@ -9,6 +9,11 @@ import com.marketdata.connectivity.manager.WebSocketConnectionManagerImpl;
 import com.marketdata.connectivity.model.ConnectionState;
 import com.marketdata.connectivity.websocket.KiteWebSocketClient;
 import com.marketdata.dhan.HybridAuthority;
+import com.marketdata.common.models.NormalizedTick;
+import com.marketdata.publishing.model.MarketEventEnvelope;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.marketdata.persistence.repository.JdbcTimescaleTickRepository;
+import java.math.BigDecimal;
 import com.marketdata.instrument.kite.KiteMappingAuthority;
 import com.marketdata.instrument.provider.InstrumentProvider;
 import com.marketdata.subscription.model.*;
@@ -135,6 +140,7 @@ class HybridGatewayTest {
     @MockBean(name="wsHttpClient") HttpClient outbound;
     @MockBean KiteWebSocketClient transport;
     @MockBean BrokerSessionClient bss;
+    @Autowired JdbcTimescaleTickRepository ticks;
     static final LocalDate EXPIRY = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(6);
     static final int[] TOKENS = {257,513,769,1026,1282,1538};
     static final String[] SYMBOLS = {"NIFTY 50","INDIA VIX","STOCK","R-FUT","R-CE","R-PE"};
@@ -189,7 +195,7 @@ class HybridGatewayTest {
         var b=dhan(8,162,segment,id).putFloat(price).putShort((short)5).putInt(seconds)
                 .putFloat(99).putInt(1000000).putInt(23).putInt(25)
                 .putInt(segment==1?0:5000000).putInt(6000000).putInt(4000000)
-                .putFloat(98).putFloat(0).putFloat(110).putFloat(90);
+                .putFloat(98).putFloat(id==31 ? 97.25f : 0).putFloat(110).putFloat(90);
         for (int i=0;i<5;i++) b.putInt(id==21 && i==4?-1:11+i).putInt(18+i).putShort((short)3).putShort((short)4)
                 .putFloat(99-i).putFloat(102+i);
         return b;
@@ -389,6 +395,10 @@ class HybridGatewayTest {
         await().atMost(Duration.ofSeconds(20)).until(() -> db.queryForObject(
                 "SELECT count(*) FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",Integer.class)==15);
         verifyCommitted(broker,json,db,mappings,8,15);
+        verifyPriceWitness(feed,authority,mappings,db);
+        await().atMost(Duration.ofSeconds(20)).until(() -> db.queryForObject(
+                "SELECT count(*) FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",Integer.class)==19);
+        verifyCommitted(broker,json,db,mappings,8,19);
         await().atMost(Duration.ofSeconds(80)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
             assertEquals(6,db.queryForObject("SELECT count(*) FROM historical_archive_outbox " +
                     "WHERE provider='KITE' AND revision=0",Integer.class));
@@ -471,6 +481,12 @@ class HybridGatewayTest {
                                 event.at("/metadata/canonicalInstrumentId").asText());
                         assertEquals("KITE",event.at("/payload/wireObservation/delivery/provider").asText());
                         assertEquals(token==257?25000:token==513?15:100.25,event.at("/payload/lastPrice").asDouble());
+                        if (token>=769) {
+                            // Tree conversion strips trailing decimal zeros. Read the typed payload
+                            // directly from the committed bytes for the scale-sensitive book check.
+                            var packet=json.readValue(record.value(),new TypeReference<MarketEventEnvelope<NormalizedTick>>() {});
+                            checkKiteFull(packet.payload());
+                        }
                         if (token==1026) {
                             assertEquals(1000000,event.at("/payload/totalVolume").asLong());
                             assertEquals(5000000,event.at("/payload/openInterest").asLong());
@@ -484,7 +500,7 @@ class HybridGatewayTest {
         assertEquals(expectedKite,ids);
         assertEquals(expectedDhan,deliveries);
         assertEquals(kiteCount+dhanCount,offsets.size());
-        assertEquals(dhanCount-12,wideCount);
+        assertEquals(dhanCount==19 ? 3 : dhanCount-12,wideCount);
         Collections.sort(packets);
         assertEquals(kiteCount==6 ? List.of(0,1,2,3,4,5) : List.of(0,0,0,1,2,3,4,5),packets);
     }
@@ -521,8 +537,8 @@ class HybridGatewayTest {
         assertEquals(event.path("master"),o.at("/scope/master"));
         assertEquals(event.path("receipt"),o.at("/clocks/receipt"));
         assertEquals(n<3 ? "IDX_I" : n==3 ? "NSE_EQ" : "NSE_FNO",o.at("/scope/segment").asText());
-        int[] ids={11,12,11,21,31,32,21,21,21};
-        double[] prices={25000,15,100.25,100.25,100.50,100.25,0,101.25,99};
+        int[] ids={11,12,11,21,31,32,21,21,21,31,31,31,31};
+        double[] prices={25000,15,100.25,100.25,100.50,100.25,0,101.25,99,100,102,98,103};
         assertEquals(ids[n-1],o.at("/scope/securityId").asInt());
         if (n==7) {
             assertFalse(o.path("fields").has("PRICE"));
@@ -534,7 +550,113 @@ class HybridGatewayTest {
                 assertEquals(n==3 ? 0 : n==9 ? 5100000 : 5000000,o.at("/fields/OI/number").asLong(-1));
                 assertEquals(6000000,o.at("/fields/OI_HIGH/number").asLong());
                 assertEquals(4000000,o.at("/fields/OI_LOW/number").asLong());
+                var fields=o.path("fields");
+                assertEquals(5,fields.at("/LAST_QUANTITY/number").intValue());
+                assertEquals(99,fields.at("/AVERAGE/number").intValue());
+                assertEquals(25,fields.at("/BUY_TOTAL/number").intValue());
+                assertEquals(23,fields.at("/SELL_TOTAL/number").intValue());
+                assertEquals(98,fields.at("/OPEN/number").intValue());
+                assertEquals(110,fields.at("/HIGH/number").intValue());
+                assertEquals(90,fields.at("/LOW/number").intValue());
+                assertFalse(fields.has("PRIOR_CLOSE"));
+                if (ids[n-1]==31) assertEquals(97.25,fields.at("/DAY_CLOSE/number").doubleValue());
+                else assertEquals("UNKNOWN",fields.at("/DAY_CLOSE/presence").asText());
+                assertEquals(o.at("/clocks/receipt"),o.at("/clocks/knownAt"));
+                for (int rank=0;rank<5;rank++) {
+                    var bid=fields.at("/BIDS/levels/"+rank);
+                    var ask=fields.at("/ASKS/levels/"+rank);
+                    assertEquals(ids[n-1]==21 && rank==4 ? 4294967295L : 11+rank,bid.path("quantity").longValue());
+                    assertEquals(18+rank,ask.path("quantity").intValue());
+                    assertEquals(3,bid.path("orderCount").intValue());
+                    assertEquals(4,ask.path("orderCount").intValue());
+                    assertEquals(99-rank,bid.path("price").doubleValue());
+                    assertEquals(102+rank,ask.path("price").doubleValue());
+                }
             }
         }
+    }
+
+    // The call uses Dhan as its price source. Keep the Phase 8 checkpoints independent.
+    private static void verifyPriceWitness(DhanStartupTest.Feed feed,HybridAuthority authority,
+                                           KiteMappingAuthority mappings,JdbcTemplate db) {
+        var key=mappings.live(1282,false).orElseThrow().canonical();
+        int trade=(int)Instant.now().getEpochSecond();
+        var bad=full(2,31,trade+61,100);
+        send(feed,bad);
+        var rejected=authority.current(1282,key);
+        String path="/decision/selection/selected/PRICE/";
+        String number=path+"fields/PRICE/number";
+        assertEquals(100.50,rejected.at(number).doubleValue());
+        assertEquals(5,rejected.at(path+"delivery/frame").intValue());
+        assertArrayEquals(bad.array(),db.queryForObject("""
+                SELECT original FROM dhan_acquisition WHERE product='FULL' AND price=100
+                AND last_trade>received_at AND evidence#>>'{data,security}'='31'
+                """,byte[].class));
+        send(feed,full(2,31,trade,102));
+        var newer=authority.current(1282,key);
+        send(feed,full(2,31,trade-1,98));
+        var delayed=authority.current(1282,key);
+        send(feed,full(2,31,trade,103));
+        var equal=authority.current(1282,key);
+        System.out.printf("E08R1 current newer=%s delayed=%s equal=%s reason=%s%n",
+                newer.at(number).asText("-"),delayed.at(number).asText("-"),equal.at(number).asText("-"),
+                newer.at("/decision/selection/withheld/PRICE").asText("-"));
+        assertEquals(102,newer.at(number).doubleValue());
+        assertEquals(102,delayed.at(number).doubleValue());
+        assertEquals(newer.at(path+"delivery"),delayed.at(path+"delivery"));
+        assertEquals(103,equal.at(number).doubleValue());
+        assertEquals(13,equal.at(path+"delivery/frame").asInt());
+        assertEquals("DHAN",equal.at(path+"source").asText());
+        assertEquals(102,authority.replay(newer.path("decisionId").asLong()).at(number).doubleValue());
+        assertFalse(authority.replay(rejected.path("decisionId").asLong()).path("currentPriceEligible").asBoolean(true));
+    }
+
+    private void checkKiteFull(NormalizedTick packet) {
+        var wire=packet.wireObservation();
+        var row=ticks.byDelivery(wire.delivery()).orElseThrow();
+        var day=wire.fields();
+        boolean equity=packet.instrumentToken()==769;
+        assertEquals(100.25,packet.lastPrice().doubleValue());
+        assertEquals(5,packet.lastTradedQuantity());
+        assertEquals(99,packet.averagePrice().doubleValue());
+        assertEquals(25,packet.totalBuyQuantity());
+        assertEquals(23,packet.totalSellQuantity());
+        assertEquals(1000000L,packet.totalVolume());
+        assertEquals(equity ? 0L : 5000000L,packet.openInterest());
+        assertEquals(equity ? 0L : 6000000L,packet.oiDayHigh());
+        assertEquals(equity ? 0L : 4000000L,packet.oiDayLow());
+        assertEquals(98,day.dayOpen().doubleValue());
+        assertEquals(110,day.dayHigh().doubleValue());
+        assertEquals(90,day.dayLow().doubleValue());
+        assertEquals(97,day.close().doubleValue());
+        assertEquals(2,day.divisorPowerOfTen());
+        assertEquals(Instant.ofEpochSecond(day.lastTradeSeconds()),packet.lastTradedTimestamp());
+        assertEquals(Instant.ofEpochSecond(day.exchangeSeconds()),packet.exchangeTimestamp());
+        for (int i=0;i<5;i++) {
+            var bid=packet.marketDepth().bids()[i];
+            var ask=packet.marketDepth().asks()[i];
+            assertEquals(50+i,bid.quantity());
+            assertEquals(55+i,ask.quantity());
+            assertEquals(2,bid.orderCount());
+            assertEquals(2,ask.orderCount());
+            assertEquals(0,BigDecimal.valueOf(9900-5L*i,2).compareTo(bid.price()));
+            assertEquals(0,BigDecimal.valueOf(10225+5L*i,2).compareTo(ask.price()));
+        }
+        assertEquals(wire.delivery(),row.provenance().wire().delivery());
+        assertEquals(packet.instrumentToken(),row.instrumentToken());
+        assertEquals(packet.lastTradedQuantity(),row.lastTradedQuantity());
+        assertEquals(0,packet.averagePrice().compareTo(row.averageTradedPrice()));
+        assertEquals(packet.totalBuyQuantity(),row.totalBuyQuantity());
+        assertEquals(packet.totalSellQuantity(),row.totalSellQuantity());
+        assertEquals(packet.totalVolume(),row.volumeTraded());
+        assertEquals(packet.openInterest(),row.openInterest());
+        assertEquals(packet.oiDayHigh(),row.openInterestDayHigh());
+        assertEquals(packet.oiDayLow(),row.openInterestDayLow());
+        assertArrayEquals(packet.marketDepth().bids(),row.marketDepth().bids());
+        assertArrayEquals(packet.marketDepth().asks(),row.marketDepth().asks());
+        assertTrue(packet.marketDepth().sameLevels(row.marketDepth()));
+        assertEquals(packet.systemIngressTimestamp(),row.systemIngressTimestamp());
+        assertEquals(packet.exchangeTimestamp(),row.exchangeTimestamp());
+        assertEquals(packet.lastTradedTimestamp(),row.lastTradedTimestamp());
     }
 }

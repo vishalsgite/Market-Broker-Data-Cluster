@@ -47,6 +47,7 @@ class HybridSelectionTest {
     }
     static void price(Result result,Source who,int expected) {
         var p=result.selected().get(Product.PRICE);
+        assertNotNull(p,() -> "Price withheld: "+result.withheld());
         assertEquals(who,p.source());
         assertEquals(expected,p.number(PRICE).intValueExact());
     }
@@ -182,7 +183,7 @@ class HybridSelectionTest {
         assertTrue(binder.bind("marketdata.hybrid",HybridPolicy.class).get().enabled());
     }
 
-    private static final Rule RECEIPT = new Rule(Group.FUTURE,DHAN,DHAN,DHAN,DHAN,Book.DHAN5,
+    static final Rule RECEIPT = new Rule(Group.FUTURE,DHAN,DHAN,DHAN,DHAN,Book.DHAN5,
             Duration.ofSeconds(15),false);
     static Result retained(State old,int second, MarketObservation... rows) {
         return decide(policy("receipt",RECEIPT),RECEIPT,T.plusSeconds(second),7,old,Inputs.EMPTY,feed(rows));
@@ -240,5 +241,85 @@ class HybridSelectionTest {
         }
         assertEquals(0,fresh.selected().get(Product.OI).number(OI).intValueExact());
         assertFalse(fresh.selected().containsKey(Product.PRICE));
+    }
+
+    @Test void invalidTradeCannotBlockTheNextTwoValidFullPrices() {
+        checkFutureTrade(3);
+    }
+
+    @Test void impossibleTradeCannotSuppressFiftyNineValidPrices() {
+        checkFutureTrade(61);
+    }
+
+    private static void checkFutureTrade(int ahead) {
+        var invalid = full(DHAN,1,1,ahead,100,1000);
+        var first = retained(State.EMPTY,1,invalid);
+        assertFalse(first.selected().containsKey(Product.PRICE));
+        assertEquals("CLOCK_UNAVAILABLE_OR_STALE", first.withheld().get(Product.PRICE));
+        var oi = first.selected().get(Product.OI);
+        assertEquals("RECEIPT_ONLY",oi.clock());
+        assertEquals(5000000,oi.number(OI).intValueExact());
+        assertEquals(T.plusSeconds(ahead),oi.clocks().lastTrade());
+        assertEquals(T.plusSeconds(1),oi.clocks().receipt());
+        assertEquals(T.plusSeconds(16),oi.expiresAt());
+        assertFalse(retained(State.EMPTY,ahead,invalid).selected().containsKey(Product.PRICE));
+        var state = first.next();
+        var withheld = new LinkedHashMap<Integer,String>();
+        for (int second=2; second<=ahead; second++) {
+            var valid = full(DHAN,second,second,second,100+second,1000+second);
+            var step = retained(state,second,valid,invalid);
+            if (!step.selected().containsKey(Product.PRICE)) {
+                withheld.put(second,step.withheld().get(Product.PRICE));
+            } else {
+                price(step,DHAN,100+second);
+                assertEquals(valid.delivery(),step.selected().get(Product.PRICE).delivery());
+                assertEquals("LAST_TRADE",step.selected().get(Product.PRICE).clock());
+                assertEquals(100+second,step.comparison().get(DHAN).number(PRICE).intValueExact());
+            }
+            state=step.next();
+        }
+        System.out.printf("E08R1 trade=%d valid=%d withheld=%d reason=%s final=%s%n",ahead,ahead-1,
+                withheld.size(),withheld.get(2),state.floors().get(Product.PRICE).number());
+        assertTrue(withheld.isEmpty(),withheld::toString);
+    }
+
+    @Test void strongestPlausiblePriceSurvivesDelayedFullAndOiOnly() {
+        var impossible=full(DHAN,1,1,61,100,1000);
+        var good=full(DHAN,2,2,2,102,1200);
+        var delayed=full(DHAN,3,3,1,98,1500);
+        var raw=retained(State.EMPTY,3,delayed,good,impossible);
+        price(raw,DHAN,102);
+        assertEquals(good.delivery(),raw.selected().get(Product.PRICE).delivery());
+        assertEquals(delayed.delivery(),raw.selected().get(Product.OI).delivery());
+        var changed=full(DHAN,4,4,2,103,1500);
+        var tie=retained(raw.next(),4,changed,delayed,good,impossible);
+        price(tie,DHAN,103);
+        assertEquals(changed.delivery(),tie.selected().get(Product.PRICE).delivery());
+        var update=observation(DHAN,5,5,null,null,Kind.OI_ONLY,Map.of(OI,value(0)));
+        var sparse=retained(tie.next(),5,update,changed,impossible);
+        price(sparse,DHAN,103);
+        assertEquals(0,sparse.selected().get(Product.OI).number(OI).intValueExact());
+        assertEquals(T.plusSeconds(17),sparse.selected().get(Product.PRICE).expiresAt());
+        assertEquals("CLOCK_UNAVAILABLE_OR_STALE",retained(sparse.next(),17,update,changed,impossible)
+                .withheld().get(Product.PRICE));
+        var invalid=full(DHAN,6,6,6,0,1600);
+        assertEquals("INCOMPLETE_OR_INVALID",retained(sparse.next(),6,invalid,changed,impossible)
+                .withheld().get(Product.PRICE));
+    }
+
+    @Test void timePassingDoesNotRepairAnImpossibleClockOrSupplyAMissingOne() {
+        var future=full(DHAN,1,1,3,100,1);
+        var clockless=observation(DHAN,2,2,null,null,Kind.LAST_PRICE,Map.of(PRICE,value(101)));
+        var zero=observation(DHAN,3,3,null,null,Kind.OI_ONLY,Map.of(OI,value(0)));
+        var none=retained(State.EMPTY,4,zero,clockless,future);
+        assertEquals("CLOCK_UNAVAILABLE_OR_STALE",none.withheld().get(Product.PRICE));
+        assertFalse(none.selected().containsKey(Product.PRICE));
+        assertFalse(none.comparison().containsKey(DHAN));
+        assertEquals(0,none.selected().get(Product.OI).number(OI).signum());
+        var current=full(DHAN,4,4,4,104,10);
+        var unknown=new MarketObservation(current.scope(),current.delivery(),current.kind(),current.shape(),
+                new Clocks(T.plusSeconds(4),T.plusSeconds(6),null,null,T.plusSeconds(4)),current.fields(),null);
+        assertEquals("STALE_OR_NOT_KNOWN",retained(none.next(),5,unknown,future).withheld().get(Product.PRICE));
+        price(retained(none.next(),6,unknown,future),DHAN,104);
     }
 }

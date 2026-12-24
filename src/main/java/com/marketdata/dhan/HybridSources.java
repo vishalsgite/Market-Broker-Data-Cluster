@@ -137,7 +137,11 @@ record HybridSources(DhanGateway gateway, DhanStore store, WebSocketConnectionMa
                 WITH packets AS (
                   SELECT admission,evidence,
                     row_number() OVER (PARTITION BY product ORDER BY admission DESC) AS receipt_rank,
-                    row_number() OVER (ORDER BY last_trade DESC NULLS LAST,admission DESC) AS price_rank
+                    -- Dhan LTT is whole seconds. received_at can round a nanosecond receipt
+                    -- up to the next second. Use the immutable capture before ranking price.
+                    row_number() OVER (ORDER BY CASE
+                      WHEN extract(epoch FROM last_trade) <= (evidence #>> '{data,capture,receipt_seconds}')::bigint
+                      THEN last_trade END DESC NULLS LAST,admission DESC) AS price_rank
                   FROM dhan_acquisition d
                   WHERE gateway=? AND master=? AND canonical=? AND source_id=? AND received_at>=?
                     AND product IN ('FULL','QUOTE','LAST_PRICE','OI_ONLY','DEPTH')
