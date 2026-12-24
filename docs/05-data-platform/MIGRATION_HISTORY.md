@@ -1,5 +1,7 @@
 # Migration History — Service 1 (Market Broker Data Cluster, MBDC; formerly Market Data Service)
 
+[V65](../../src/main/resources/db/migration/V65__coverage_coordinate_evidence.sql) adds a nullable coordinate-check clock. Old rows keep their status. The MBDC gap reader treats older COMPLETE assessments as PARTIAL until the session grid has been reconciled. SQL consumers should require a non-null `coordinates_checked_at = checked_at` as well as COMPLETE. This measures closed bucket presence only.
+
 [V64](../../src/main/resources/db/migration/V64__hybrid_reference_and_chart_batch.sql) adds immutable reference policies and decisions, an index over V61 captures and operator functions for V62 dated chart approvals. There is no backfill of authority. Preserve these tables and disable hybrid writers before an application rollback.
 
 V63 preserves exact new contract specification boundaries using signed nanosecond residuals on V41 microsecond timestamps. Older rows retain their recorded precision.

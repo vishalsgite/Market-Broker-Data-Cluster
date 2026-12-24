@@ -1,0 +1,395 @@
+ID,Subject,Priority,Evidence,TestOrRelatedBoundary,ScopeOrLimit
+FIELD-01,Kite token + Dhan segment and security ID,P0,VERIFIED_DIRECTLY,HybridGatewayTest,6 overlapping economic instruments. SQL delivery identity equals Kafka. Never deduplicate by price.
+FIELD-02,Canonical ID and native scope,P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,openingBurstAcrossContractsAndExpiries compares keys to independent symbols and segments including two uses of 11.
+FIELD-03,Master and mapping version,P0,VERIFIED_DIRECTLY,RestrictedDhanGrantTest,Exact dated master bindings. Changed version rejected. Replay requires stored roster evidence.
+FIELD-04,Expiry + strike + CE/PE,P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,Two expiries and two strikes 25000 and 25050 in opening readback.
+FIELD-05,Lot and tick,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,Dated terms survive master replacement. No newly inferred lot multiplier.
+FIELD-06,Kite last price,P0,VERIFIED_DIRECTLY,HybridGatewayTest,Index points 25000 and 15. Tradable 100.25. Frame packet component proof against retained SQL wire.
+FIELD-07,Kite last quantity and average price,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteObservationTest,Field mutation at normalized boundary. Preservation beyond that is limited to retained wire evidence.
+FIELD-08,Dhan last price,P0,VERIFIED_DIRECTLY,HybridGatewayTest,100.25 then 101.25 then delayed 99 retained. Current price unchanged on last event.
+FIELD-09,Dhan last quantity and average,P0,PARTIALLY_VERIFIED,NativeContractTest,ShadowFields before and after equality. No new independent value assertion at each destination.
+FIELD-10,Cumulative volume and snapshot OI,P0,VERIFIED_DIRECTLY,HybridGatewayTest,Two feeds report 1000000 and 5000000. One KITE volume and one DHAN OI. Candle volume 0 for unchanged counters.
+FIELD-11,Counter baselines,P0,VERIFIED_DIRECTLY,InMemoryCandleAggregatorTest,100 115 115 145 produces 45. HybridSelectionTest withholds regression. Cross-source increments unsupported.
+FIELD-12,Buy and sell totals,P0,PARTIALLY_VERIFIED,KiteObservationTest,Original wire and normalized identity. No reconciliation against market-wide totals.
+FIELD-13,OI zero absent invalid,P0,VERIFIED_DIRECTLY,HybridSelectionTest,Receipt freshness with zero. Invalid replacement withheld. Sparse packet does not renew OI.
+FIELD-14,OI day high and low,P0,VERIFIED_DIRECTLY,HybridGatewayTest,Dhan ordinary FULL 6000000 and 4000000 on SQL and committed Kafka.
+FIELD-15,Previous OI and previous close,P0,VERIFIED_BY_EXISTING_REGRESSION,NativeContractTest,Reference packet fans out. 4294967295 prior OI distinct from current. Dhan chain previous OI 90 in DhanAcquisitionTest.
+FIELD-16,Open high low close,P0,VERIFIED_DIRECTLY,InMemoryCandleAggregatorTest,Four real contributions 100 105 98 102. Closing OI 0. No inferred full exchange coverage.
+FIELD-17,Dhan day close versus prior close,P0,PARTIALLY_VERIFIED,HybridSelectionTest,Day OHLC is a snapshot. Zero day close unqualified. Actual feed interpretation open.
+FIELD-18,Kite signed index change,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteObservationTest,11 and 12 distinct plus negative and zero. Raw word independent of calculated return.
+FIELD-19,Bid ask rank price size order count,P0,VERIFIED_DIRECTLY,HybridGatewayTest,All ranks of two dedicated books in Kafka including shorter BID replacement. Independent side times.
+FIELD-20,Unsigned five level book,P0,VERIFIED_DIRECTLY,HybridGatewayTest,Fifth bid quantity 4294967295 in v2. Same width in native shadow remains raw only.
+FIELD-21,IV delta gamma theta vega,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,Independent REST envelope retained. Positive delta 0.53 directly checked. Full provider units and all legs require qualification.
+FIELD-22,Rolling IV,P0,VERIFIED_BY_EXISTING_REGRESSION,RollingOptionIngestionPostgresTest,SQL close 126.25 and IV 18.1234 plus archive intent. No fixed option identity.
+FIELD-23,Additional broker products,P1,PARTIALLY_VERIFIED,DhanAcquisitionTest,CAS imbalance -30 separate from CAS index. News headline technical RSI and company readback. No analytical authority.
+FIELD-24,Exchange last trade receipt and availability,P0,VERIFIED_DIRECTLY,HybridSelectionTest,Receipt-only fields preserve unrelated LTT. No OI event timestamp synthesized. Earlier decision replayed by ID in HybridGatewayTest.
+FIELD-25,Producer timestamp,P0,VERIFIED_DIRECTLY,NativeContractTest,Six shadow sends including replay. Independent original receipt. LogAppendTime deployments unverified.
+FIELD-26,Original bytes and replay,P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,Three members after takeover concatenate to exact original frame. Four typed effects.
+FIELD-27,Physical retry versus logical effect,P0,VERIFIED_DIRECTLY,NativeContractTest,Committed records and offsets checked. Shadow and reference never grant candle authority.
+FIELD-28,Coverage and interval status,P0,VERIFIED_DIRECTLY,JdbcCoverageLedgerRepositoryPostgresTest,375 returned rows with one duplicate and one missing slot. Bucket presence never certifies acquisition.
+BOOT-01,Start with all live flags off,P0,PARTIALLY_VERIFIED,MarketDataServiceApplicationTests,startup context
+BOOT-02,Select Kite alone with Dhan disabled,P0,PARTIALLY_VERIFIED,KiteLiveMarketDataProviderTest,provider surface
+BOOT-03,Select Dhan alone without Kite credentials,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanStartupTest,
+BOOT-04,Run historical-only role while live owner exists,P0,PARTIALLY_VERIFIED,GatewayGenerationTest,no claim
+BOOT-05,Start two identical live gateway candidates,P0,VERIFIED_BY_EXISTING_REGRESSION,GatewayGenerationTest,
+BOOT-06,Enable both brokers without an authorized hybrid policy,P0,PARTIALLY_VERIFIED,RestrictedDhanGrantTest,startup gates and policy
+BOOT-07,Apply a supported hybrid configuration,P0,VERIFIED_BY_EXISTING_REGRESSION,HybridGatewayTest,
+BOOT-08,Change one supplier by configuration,P0,PARTIALLY_VERIFIED,HybridSelectionTest,supported groups
+BOOT-09,"Supply invalid channel, negative timeout or zero budget",P0,PARTIALLY_VERIFIED,RestrictedDhanGrantTest,approval pin and mode
+BOOT-10,Enable restricted NIFTY profile and request BANKNIFTY,P0,PARTIALLY_VERIFIED,RestrictedLiveUniverseTest,pinned contract list
+BOOT-11,Select Dhan under a Kite-only permission manifest,P0,VERIFIED_DIRECTLY,RestrictedDhanGrantTest,missing grant
+BOOT-12,Start native and Java writers on the same scope,P0,VERIFIED_BY_EXISTING_REGRESSION,RestrictedDhanGrantTest,
+BOOT-13,Start with a missing required schema migration,P0,PARTIALLY_VERIFIED,FlywayMigrationVersionUniquenessTest,inventory only
+BOOT-14,Upgrade a populated V61 database via V62 and V63,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,retained authority
+BOOT-15,Restart after a failed schema upgrade,P0,PARTIALLY_VERIFIED,GatewayGenerationTest,migration guards only
+BOOT-16,Bind a published deployment example with synthetic credentials,P1,PARTIALLY_VERIFIED,HybridGatewayTest,synthetic configuration
+AUTH-01,Kite BSS has no committed session,P0,PARTIALLY_VERIFIED,HttpBrokerSessionClientTest,
+AUTH-02,Supply a session for another account or application,P0,VERIFIED_BY_EXISTING_REGRESSION,HttpBrokerSessionClientTest,
+AUTH-03,Same BSS generation delivered repeatedly,P0,PARTIALLY_VERIFIED,HttpBrokerSessionClientTest,
+AUTH-04,Rotate Kite session during an in-flight callback,P0,PARTIALLY_VERIFIED,KiteGenerationRecoveryTest,Rotation during pending handshake. In-flight data callback separately fenced.
+AUTH-05,Deliver older session state after a newer generation,P0,VERIFIED_BY_EXISTING_REGRESSION,HttpBrokerSessionClientTest,
+AUTH-06,BSS times out during startup,P0,PARTIALLY_VERIFIED,HttpBrokerSessionClientTest,
+AUTH-07,Lose BSS during an existing session,P0,VERIFIED_BY_EXISTING_REGRESSION,HttpBrokerSessionClientTest,
+AUTH-08,Operator revokes a session or logs out,P0,PARTIALLY_VERIFIED,HttpBrokerSessionClientTest,
+AUTH-09,"Provide empty, whitespace or rejected Dhan credentials",P0,PARTIALLY_VERIFIED,DhanAuthServiceImplTest,credential gate
+AUTH-10,Dhan rejects manual credential during live use,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,simulated rejection
+AUTH-11,Supply valid Dhan token with wrong client ID,P0,REQUIRES_CONTROLLED_LIVE_TEST,RestrictedDhanGrantTest,account pin only
+AUTH-12,Rotate Dhan credentials through future BSS integration,P0,REQUIRES_BSS_INTEGRATION,-,Dhan session lifecycle
+AUTH-13,Kite renewal succeeds while Dhan renewal fails,P0,REQUIRES_BSS_INTEGRATION,-,independent renewal
+AUTH-14,Broker requires a manual login step,P0,REQUIRES_BSS_INTEGRATION,-,manual owner workflow
+AUTH-15,Run auth failure with request logging enabled in a fixture,P1,PARTIALLY_VERIFIED,DhanAuthServiceImplTest,no real secrets in tests
+AUTH-16,Verify all captured outbound requests during a data run,P1,PARTIALLY_VERIFIED,DhanAcquisitionTest,isolated transports
+ID-01,Load a complete approved NIFTY roster,P0,PARTIALLY_VERIFIED,HybridGatewayTest,representative fixture
+ID-02,Empty master or truncated final CSV row,P0,VERIFIED_BY_EXISTING_REGRESSION,MasterIntegrityTest,
+ID-03,"Quoted commas, UTF-8 BOM and reordered optional headers",P0,PARTIALLY_VERIFIED,DhanScripMasterParserTest,quoted commas
+ID-04,Remove a required master column,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanScripMasterParserTest,
+ID-05,Two conflicting rows for same native key,P0,VERIFIED_BY_EXISTING_REGRESSION,MasterIntegrityTest,
+ID-06,Case-only underlying or symbol collision,P0,PARTIALLY_VERIFIED,MasterIdentitySnapshotTest,
+ID-07,Strike 25000 versus 25000.00,P0,PARTIALLY_VERIFIED,MasterIdentitySnapshotTest,equivalence tested
+ID-08,Same symbol on legitimate different exchanges,P0,VERIFIED_BY_EXISTING_REGRESSION,MasterIdentitySnapshotTest,
+ID-09,Same numeric Dhan ID in NSE_EQ and NSE_FNO,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,same numeric index and equity ID
+ID-10,Reuse yesterday’s token for a different expiry,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,
+ID-11,"Same strike and expiry, CE versus PE",P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,opening
+ID-12,"Same strike, side and two actual expiries",P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,opening
+ID-13,"Same expiry and side, two strikes",P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,opening
+ID-14,Future and option share an expiry,P0,PARTIALLY_VERIFIED,HybridGatewayTest,instrument classes
+ID-15,NIFTY spot and India VIX both use index feed,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+ID-16,"Underlying absent, unknown or unsupported alias",P0,PARTIALLY_VERIFIED,MasterIntegrityTest,
+ID-17,Equivalent Kite and Dhan contracts have different native symbols,P0,PARTIALLY_VERIFIED,HybridGatewayTest,
+ID-18,Same contract name but incompatible quantity or multiplier,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,no multiplier inference
+ID-19,Relist a retired contract for historical reading,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+ID-20,Change lot 75 to 65 or tick 0.05 to 0.10,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+ID-21,"Query specification one ns before, at and after boundary",P0,PARTIALLY_VERIFIED,ArchiveVintageTest,point lookup and versions
+ID-22,Change terms twice inside one unsupported SQL microsecond,P0,PARTIALLY_VERIFIED,JdbcInstrumentContractSpecHistoryRepositoryPostgresTest,
+ID-23,Modify returned expiry or chain collection,P0,VERIFIED_BY_EXISTING_REGRESSION,MasterIdentitySnapshotTest,
+ID-24,Invoke a retained old installer after newer activation,P0,VERIFIED_BY_EXISTING_REGRESSION,MasterIdentitySnapshotTest,
+ID-25,Interrupt asynchronous activation halfway and restart,P0,PARTIALLY_VERIFIED,MasterActivationPostgresTest,candidate lifecycle
+ID-26,Roll back to conflicting historical master,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,Rollback and late installation are covered. Conflicting vintage rollback needs a separate check.
+ID-27,New membership becomes known after historical cutoff,P0,PARTIALLY_VERIFIED,JdbcIndexConstituentRepositoryPostgresTest,
+ID-28,Effective corporate action changes share or contract terms,P0,REQUIRES_EXTERNAL_REFERENCE,JdbcCorporateActionRepositoryPostgresTest,effective terms need records
+SUB-01,"Subscribe spot, VIX, eligible equities, futures and both option sides",P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,opening
+SUB-02,No spot price at startup,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+SUB-03,Spot exactly on strike and halfway between strikes,P0,PARTIALLY_VERIFIED,DynamicAtmOptionStrategyTest,
+SUB-04,Spot crosses ATM boundary and then reverses,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+SUB-05,Spot jumps several strikes in one update,P0,PARTIALLY_VERIFIED,AdaptiveSelectionPolicyTest,
+SUB-06,Strike ladder changes or contains a gap,P0,PARTIALLY_VERIFIED,AdaptiveSelectionPolicyTest,
+SUB-07,Weekly and monthly expiry coincide,P0,PARTIALLY_VERIFIED,AdaptiveSelectionPolicyTest,Duplicate expiry exclusion. Independent monthly and weekly coincidence not asserted.
+SUB-08,Holiday moves the actual expiry,P0,PARTIALLY_VERIFIED,DerivativeExpiryResolverTest,expiry calendar only
+SUB-09,Expiry cutoff passes mid-session,P0,PARTIALLY_VERIFIED,RestrictedLiveUniverseTest,
+SUB-10,"Far expiry, missing CE or PE leg",P0,PARTIALLY_VERIFIED,RestrictedLiveUniverseTest,
+SUB-11,Constituent joins or leaves at rebalance,P0,REQUIRES_EXTERNAL_REFERENCE,JdbcIndexConstituentRepositoryPostgresTest,
+SUB-12,Send same subscribe or unsubscribe twice,P0,PARTIALLY_VERIFIED,DhanWebSocketConnectionManagerTest,
+SUB-13,Subscription request sent but no confirmation or price arrives,P0,PARTIALLY_VERIFIED,SubscriptionReconcilerTest,
+SUB-14,Partial broker acceptance or invalid instrument,P0,REQUIRES_CONTROLLED_LIVE_TEST,SubscriptionReconcilerTest,
+SUB-15,At broker request limit and one above,P0,PARTIALLY_VERIFIED,DhanWebSocketConnectionManagerTest,
+SUB-16,At per-socket and total account capacity,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,bounded offline
+SUB-17,One of several sockets loses its assignments,P0,PARTIALLY_VERIFIED,DhanWebSocketConnectionManagerTest,
+SUB-18,Unsubscribe old option while final callback is queued,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,allocation gates
+SUB-19,Change FULL to reduced mode then back,P0,PARTIALLY_VERIFIED,SubscriptionModeRequirementRegistryTest,
+SUB-20,Restart with persistent desired subscriptions,P0,PARTIALLY_VERIFIED,SubscriptionServiceLifecycleTest,
+WIRE-01,"Kite LTP, quote and full equity or derivative packets",P0,VERIFIED_BY_EXISTING_REGRESSION,KiteBinaryPacketDecoderTest,
+WIRE-02,Kite abbreviated and full index packets,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteBinaryPacketDecoderTest,
+WIRE-03,Change only Kite index change from 11 to 12,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteObservationTest,
+WIRE-04,"Kite 208-byte LTP, LTP, FULL frame",P0,PARTIALLY_VERIFIED,KiteBinaryPacketDecoderTest,LTP FULL LTP
+WIRE-05,Test all 207 nonempty truncated prefixes of that frame,P0,PARTIALLY_VERIFIED,KiteBinaryPacketDecoderTest,207 prefixes in alternate order
+WIRE-06,Feed one valid frame split across callbacks,P0,VERIFIED_BY_EXISTING_REGRESSION,WebSocketFrameListenerTest,
+WIRE-07,Send two complete frames back to back,P0,PARTIALLY_VERIFIED,WebSocketFrameListenerTest,
+WIRE-08,"Send only heartbeat, ping and pong traffic",P0,PARTIALLY_VERIFIED,WebSocketFrameListenerTest,
+WIRE-09,Text control or non-market message between binary frames,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanWebSocketFrameListenerTest,
+WIRE-10,Unsupported packet between valid bounded neighbours,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteBinaryPacketDecoderTest,
+WIRE-11,"Corrupt frame count, block length or trailing bytes",P0,VERIFIED_BY_EXISTING_REGRESSION,KiteBinaryPacketDecoderTest,
+WIRE-12,"Dhan ticker, quote and FULL on ordinary socket",P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+WIRE-13,Dhan prior close and prior OI reference packet,P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,rollback burst
+WIRE-14,Dhan OI-only packet after price,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+WIRE-15,Dhan disconnect control with explicit reason,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanWebSocketFrameListenerTest,
+WIRE-16,Dhan dedicated depth packet sent to ordinary decoder,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,shape separation
+WIRE-17,"Unknown Dhan segment, security ID or response code",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,quarantine
+WIRE-18,Nonfinite or out-of-range numeric packet,P0,PARTIALLY_VERIFIED,NativeContractTest,
+WIRE-19,Signed boundary and large unsigned quantity,P0,VERIFIED_DIRECTLY,NativeContractTest,
+WIRE-20,Price in paise versus raw decimal float,P0,PARTIALLY_VERIFIED,KiteObservationTest,
+WIRE-21,Zero or missing source clock,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteBinaryPacketDecoderTest,
+WIRE-22,Multiple packets for one instrument in one frame,P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,OI frames
+WIRE-23,Reconnect reuses initial frame numbers,P0,PARTIALLY_VERIFIED,DeliveryIntegrityTest,
+WIRE-24,One malformed record in an otherwise independent batch,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,bounded members
+DEP-01,Kite FULL with five populated bids and asks,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteBinaryPacketDecoderTest,
+DEP-02,Dhan FULL with five levels,P0,PARTIALLY_VERIFIED,HybridGatewayTest,five ranks and unsigned tail
+DEP-03,Dhan dedicated 20-level channel,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+DEP-04,Dhan dedicated 200-level channel,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+DEP-05,Two specialist symbols near socket limit,P0,PARTIALLY_VERIFIED,RestrictedDhanGrantTest,
+DEP-06,Ask arrives before bid,P0,PARTIALLY_VERIFIED,HybridGatewayTest,bid first
+DEP-07,Fresh ask paired with stale bid,P0,PARTIALLY_VERIFIED,HybridGatewayTest,missing side
+DEP-08,A 20-rank side contracts to two levels,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+DEP-09,Missing middle rank or repeated rank,P0,PARTIALLY_VERIFIED,KiteObservationTest,
+DEP-10,All quantities zero or one side empty at circuit,P0,PARTIALLY_VERIFIED,MarketDepthIntegrityRuleTest,
+DEP-11,Bid prices increase or ask prices decrease down the ladder,P0,PARTIALLY_VERIFIED,HybridSelectionTest,
+DEP-12,Locked or crossed book with asynchronous clocks,P0,PARTIALLY_VERIFIED,MarketDepthIntegrityRuleTest,
+DEP-13,Identical price on two provider books,P0,PARTIALLY_VERIFIED,HybridGatewayTest,no summing
+DEP-14,Five levels arrive after newer twenty-level data,P0,PARTIALLY_VERIFIED,HybridGatewayTest,separate channels
+DEP-15,Primary quote from Kite and secondary Dhan depth,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+DEP-16,Switch specialist socket from old ATM to new ATM,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,pinned specialist roster
+DEP-17,Depth update after reconnect without initial full state,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+DEP-18,Request spot-index order book,P0,PARTIALLY_VERIFIED,HybridSelectionTest,
+DEP-19,Venue reports total buy and sell plus top-five quantities,P0,PARTIALLY_VERIFIED,KiteObservationTest,
+DEP-20,Anonymous large bid or rapidly cancelled wall,P0,NOT_APPLICABLE,-,no participant identity
+REST-01,"Dhan LTP, OHLC and full quote batches",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-02,Kite snapshot omits one requested key,P0,NOT_APPLICABLE,-,no matching operational snapshot in dual fixture
+REST-03,Unexpected security ID or extra segment in batch,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-04,HTTP 200 with failure envelope or malformed JSON,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-05,"HTTP 401, 403 and unavailable paid capability",P0,REQUIRES_CONTROLLED_LIVE_TEST,DhanAuthServiceImplTest,
+REST-06,HTTP 429 from one endpoint family,P0,PARTIALLY_VERIFIED,DhanRequestRateLimiterTest,
+REST-07,"Timeout, 5xx then valid response",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,master restoration
+REST-08,Successful empty response during a session,P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,
+REST-09,Repeated JSON key or duplicate leg with a conflicting payload,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-10,Fetch expiry list then request one selected option chain,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,Loopback expiry list and selected chain requests. No live grant.
+REST-11,Option chain contains wrong expiry or stale response after ATM move,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-12,Only CE or only PE for a configured strike,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-13,"One leg lacks OI, IV, Greeks or bid",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-14,Reference IV 18.1234 versus ratio 0.181234,P0,REQUIRES_CONTROLLED_LIVE_TEST,DhanAcquisitionTest,preserve native units
+REST-15,Negative put delta or negative theta,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,payload and positive delta
+REST-16,Delayed REST snapshot after newer WebSocket price,P0,PARTIALLY_VERIFIED,HybridGatewayTest,separate references
+REST-17,Same underlying and expiry polled repeatedly,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-18,Chain strike outside active subscription window,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-19,Closing auction indicative price and signed imbalance -30,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-20,Auction index versus auction equity message,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+REST-21,Mover list changes rank at next poll,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,independent responses
+REST-22,Technical indicator updates after bar revision,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,provider evidence
+REST-23,"News duplicate, correction, late headline and optional sentiment",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,raw only
+REST-24,"Company ratios, holdings and fundamentals appear after reporting date",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,no point-in-time inference
+HYB-01,Identical Kite and Dhan quote for one contract,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+HYB-02,Different prices 25100 and 25102 on different clocks,P0,PARTIALLY_VERIFIED,HybridGatewayTest,differing call prices
+HYB-03,Both providers report 1000000 volume and 5000000 OI,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+HYB-04,Dhan OI-only update while Kite owns price,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+HYB-05,Primary quote lacks volume while secondary has valid volume,P0,PARTIALLY_VERIFIED,HybridSelectionTest,
+HYB-06,"Primary data is stale, secondary is fresh but unqualified",P0,PARTIALLY_VERIFIED,HybridSelectionTest,Unavailable primary with unqualified alternative. No full timed connection sequence in this test.
+HYB-07,Switch to authorized fallback after primary disconnect,P0,VERIFIED_DIRECTLY,HybridGatewayTest,
+HYB-08,Primary still heartbeats but quote stream is silent,P0,PARTIALLY_VERIFIED,HybridSelectionTest,receipt expiry
+HYB-09,Only one instrument stops on the primary feed,P0,PARTIALLY_VERIFIED,HybridSelectionTest,one contract
+HYB-10,Both sources disconnect or expire simultaneously,P0,PARTIALLY_VERIFIED,HybridSelectionTest,
+HYB-11,Primary recovers with an older first price,P0,VERIFIED_BY_EXISTING_REGRESSION,HybridSelectionTest,
+HYB-12,Repeated disconnect and restore during one candle,P0,PARTIALLY_VERIFIED,HybridGatewayTest,one transition pair
+HYB-13,"Kite counter ends at 1000, Dhan starts at 1150 then 1170",P0,PARTIALLY_VERIFIED,HybridSelectionTest,new baseline only
+HYB-14,Fallback occurs halfway through a minute,P0,PARTIALLY_VERIFIED,HybridGatewayTest,
+HYB-15,Price source available but no permitted depth fallback,P0,PARTIALLY_VERIFIED,HybridGatewayTest,
+HYB-16,Dhan sends only diagnostic observations,P0,PARTIALLY_VERIFIED,HybridGatewayTest,Kafka and decision contracts
+HYB-17,Late callback from retired provider generation,P0,VERIFIED_BY_EXISTING_REGRESSION,KiteGenerationRecoveryTest,
+HYB-18,Replay historical data after provider preference changes,P0,PARTIALLY_VERIFIED,HybridGatewayTest,stored decisions
+HYB-19,Restart during authority handover,P0,PARTIALLY_VERIFIED,HybridGatewayTest,transition replay
+HYB-20,Two systems attempt to own the same hybrid scope,P0,PARTIALLY_VERIFIED,GatewayGenerationTest,single owner
+HYB-21,Kite live runs while Dhan backfills yesterday,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,independent dates
+HYB-22,Kite and Dhan both deliver one overlapping historical bar,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,
+HYB-23,Dhan chain REST covers price missing in WebSocket outage,P0,PARTIALLY_VERIFIED,HybridGatewayTest,no REST price route
+HYB-24,Configuration authorizes an unavailable P0 product,P0,PARTIALLY_VERIFIED,HybridSelectionTest,
+HYB-25,Providers use different observation times and close definitions,P0,PARTIALLY_VERIFIED,HybridSelectionTest,separate clocks
+HYB-26,Missing one source during startup,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,retry gates
+HYB-27,Swap default provider while an old outbox record is pending,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,pending takeover
+HYB-28,Alternate primary per instrument across two contracts,P0,PARTIALLY_VERIFIED,HybridGatewayTest,group assignments
+TIME-01,IST 09:15:00 and UTC 03:45:00 on same day,P0,VERIFIED_DIRECTLY,MultiTimeFrameAggregatorTest,
+TIME-02,Configured seconds versus milliseconds and supported epochs,P0,PARTIALLY_VERIFIED,ExchangeTimestampNormalizerTest,
+TIME-03,Change process default zone and locale,P0,PARTIALLY_VERIFIED,MasterIdentitySnapshotTest,
+TIME-04,Last trade predates quote and receipt,P0,VERIFIED_DIRECTLY,HybridSelectionTest,
+TIME-05,Advance only receipt time on unchanged old value,P0,PARTIALLY_VERIFIED,HybridSelectionTest,Trade ages and sparse receipt tested. No independent single-variable retimestamp of the same capture.
+TIME-06,"Out-of-order prices 100, 102, then delayed 99",P0,PARTIALLY_VERIFIED,HybridGatewayTest,100.25 primary and 101.25 comparison
+TIME-07,Two legitimate prices share one exchange timestamp,P0,VERIFIED_BY_EXISTING_REGRESSION,CommittedCandleReconstructionPostgresTest,
+TIME-08,Known-at time regresses on a new observation,P0,PARTIALLY_VERIFIED,ObservationStateTest,Field-specific stale clock and as-of cuts. No independent regression of knownAt alone.
+TIME-09,Clock drift produces future exchange timestamp,P0,PARTIALLY_VERIFIED,ExchangeTimestampNormalizerTest,
+TIME-10,Wall clock moves backward during a run,P0,PARTIALLY_VERIFIED,HighResolutionNanoClockTest,
+TIME-11,Last instant before and exactly at candle boundary,P0,PARTIALLY_VERIFIED,ArchiveReplayTest,
+TIME-12,"Pre-open, opening, continuous, close and post-close transitions",P0,PARTIALLY_VERIFIED,MarketSessionResolverTest,
+TIME-13,"Holiday, weekend and exceptional trading session",P0,VERIFIED_BY_EXISTING_REGRESSION,TradingCalendarServiceImplTest,
+TIME-14,Trading halt then resume,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,exchange halt
+TIME-15,No trade for illiquid OTM strike,P0,PARTIALLY_VERIFIED,HybridSelectionTest,no trade timestamp
+TIME-16,Overnight rollover with previous-session cache,P0,PARTIALLY_VERIFIED,QuoteActivationTest,
+TIME-17,"As-of query 1 ns before, at and after approval",P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+CND-01,"Use eligible prices 100,105,98,102 in time order",P0,VERIFIED_DIRECTLY,InMemoryCandleAggregatorTest,
+CND-02,Same inputs delivered in shuffled order within allowed lateness,P0,PARTIALLY_VERIFIED,InMemoryCandleAggregatorTest,shuffled prices
+CND-03,Only one qualifying observation in a bucket,P0,VERIFIED_BY_EXISTING_REGRESSION,InMemoryCandleAggregatorTest,
+CND-04,"Only OI, reference or heartbeat in a bucket",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,price isolation
+CND-05,Cumulative baseline 100 then 115 then 145,P0,VERIFIED_DIRECTLY,InMemoryCandleAggregatorTest,
+CND-06,Session starts with counter 100 but no proven baseline,P0,VERIFIED_BY_EXISTING_REGRESSION,InMemoryCandleAggregatorTest,
+CND-07,"Repeated counter, lower counter, and authorized reset",P0,PARTIALLY_VERIFIED,CommittedCandleReconstructionPostgresTest,
+CND-08,OI moves 500 to 510 then 490,P0,PARTIALLY_VERIFIED,InMemoryCandleAggregatorTest,snapshot to zero
+CND-09,"Exact redelivery A, B, A plus new delivery C equal in value to A",P0,PARTIALLY_VERIFIED,DeliveryIntegrityTest,
+CND-10,Late tick after watermark changes high,P0,VERIFIED_BY_EXISTING_REGRESSION,CommittedCandleReconstructionPostgresTest,
+CND-11,Late event changes close but not high,P0,PARTIALLY_VERIFIED,CommittedCandleReconstructionPostgresTest,Late close and successor volume. Unchanged high not independently asserted.
+CND-12,Cancel or supersede an authoritative candle revision,P0,PARTIALLY_VERIFIED,ArchiveReplayTest,revisions
+CND-13,Missing one required child minute in an aggregate,P0,VERIFIED_BY_EXISTING_REGRESSION,CandleCoverageTest,
+CND-14,"Build 5, 15 and 60 minute bars from qualified children",P0,PARTIALLY_VERIFIED,MultiTimeFrameAggregatorTest,
+CND-15,Short final session bucket,P0,VERIFIED_DIRECTLY,MultiTimeFrameAggregatorTest,full windows only
+CND-16,Restart before watermark or finalization,P0,PARTIALLY_VERIFIED,CandleCoverageTest,process recovery
+CND-17,Dhan snapshot minute based on last trade time,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,diagnostic only
+CND-18,Historical backfill overlaps an existing live candle,P0,PARTIALLY_VERIFIED,BackfillWorkerTest,
+CND-19,Missing period has optional imputation enabled,P0,PARTIALLY_VERIFIED,CandleCoverageTest,synthetic exclusion
+HIS-01,Kite fixed chart for a known instrument with OI enabled and disabled,P0,PARTIALLY_VERIFIED,KiteHistoricalClientImplTest,
+HIS-02,Kite continuous daily futures series requested as one contract,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,fixed authority only
+HIS-03,Kite expired option whose old token is now reassigned,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,retained lineage
+HIS-04,Kite mapping changes in flight,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,activation cut
+HIS-05,"Dhan fixed 1, 5, 15, 60 minute and daily requests",P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,
+HIS-06,Request unsupported fixed timeframe such as 25 minutes on Phase 6,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanHistoricalClientTest,Explicit rejection of unsupported 3m intraday. 25m absent from the interval enum.
+HIS-07,Dhan historical job configured with only today’s roster,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+HIS-08,One dated approval and one matching retained Dhan and Kite run,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+HIS-09,Reuse Dhan security ID on two segments,P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,
+HIS-10,Historical approval comes after original decision,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+HIS-11,Submit identical approval twice then conflicting assignment,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+HIS-12,"Use incomplete snapshot, invalid family or unverified evidence reference",P0,PARTIALLY_VERIFIED,ArchiveVintageTest,
+HIS-13,"Bulk mapping dry run with valid rows, conflict and missing authority",P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+HIS-14,Approved bulk import interrupted and retried,P0,PARTIALLY_VERIFIED,ArchiveVintageTest,SQL rollback
+HIS-15,"Daily IST midnight to midnight, only market hours approved",P0,PARTIALLY_VERIFIED,ArchiveVintageTest,
+HIS-16,"From equal to or after to, or partial daily boundary",P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,
+HIS-17,Window crosses an activation or contract specification change,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveVintageTest,
+HIS-18,Request crosses expiry midnight or exceeds allowed retention,P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,
+HIS-19,"At the provider maximum window, one below and one above",P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,90-day split
+HIS-20,Provider returns both ends of adjacent chunks,P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,exclusive end
+HIS-21,Response arrives in reverse order or contains duplicate timestamps,P0,PARTIALLY_VERIFIED,DhanRollingOptionClientTest,
+HIS-22,"Different lengths in OHLCV, OI and timestamp arrays",P0,VERIFIED_BY_EXISTING_REGRESSION,DhanHistoricalClientTest,
+HIS-23,"Off-grid time, OHLC low above high, invalid quantity or NaN",P0,PARTIALLY_VERIFIED,DhanHistoricalClientTest,
+HIS-24,Provider returns zero volume with no OI and close 102.25,P0,PARTIALLY_VERIFIED,KiteHistoricalClientImplTest,
+HIS-25,Request covers holiday or closed interval,P0,PARTIALLY_VERIFIED,HistoricalCoverageGapDetectionServiceTest,
+HIS-26,One missing minute during expected coverage,P0,PARTIALLY_VERIFIED,JdbcCoverageLedgerRepositoryPostgresTest,missing and duplicate isolated without cause attribution
+HIS-27,Backfill interrupted after one chunk persists,P0,VERIFIED_BY_EXISTING_REGRESSION,BackfillWorkerTest,
+HIS-28,Two backfill workers claim the same contract and time range,P0,PARTIALLY_VERIFIED,BackfillTaskCoordinatorTest,
+HIS-29,429 then timeout in a multi-instrument job,P0,PARTIALLY_VERIFIED,BackfillWorkerTest,transient failures
+HIS-30,Same bar revised by broker the following day,P0,PARTIALLY_VERIFIED,ArchiveReplayTest,revisions
+HIS-31,Successful job with omitted last page or partial instruments,P0,PARTIALLY_VERIFIED,JdbcCoverageLedgerRepositoryPostgresTest,grid gaps
+HIS-32,Re-run a completed backfill at the same evidence cutoff,P0,PARTIALLY_VERIFIED,ArchiveReplayTest,replay only
+ROLL-01,Fetch CALL and PUT in separate side-specific envelopes,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanRollingOptionClientTest,
+ROLL-02,Wrong response side or missing expected object,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanRollingOptionClientTest,
+ROLL-03,"ATM, ITM and OTM relative coordinates across two days",P0,PARTIALLY_VERIFIED,RollingOptionIngestionPostgresTest,
+ROLL-04,Rolling strike changes within returned series,P0,PARTIALLY_VERIFIED,DhanRollingOptionClientTest,
+ROLL-05,60-day synthetic job with a 30-day adapter limit,P0,PARTIALLY_VERIFIED,DhanRollingOptionClientTest,
+ROLL-06,"Single-day, exact boundary and 31-day adapter windows",P0,PARTIALLY_VERIFIED,DhanRollingOptionClientTest,
+ROLL-07,Unsupported rounding or absent strike with valid IV,P0,PARTIALLY_VERIFIED,DhanRollingOptionClientTest,
+ROLL-08,Weekly and monthly expiry selections in same week,P0,PARTIALLY_VERIFIED,RollingOptionIngestionPostgresTest,
+ROLL-09,Zero IV versus missing IV versus malformed value,P0,PARTIALLY_VERIFIED,DhanRollingOptionClientTest,
+ROLL-10,Rolling response stored in SQL then archived and reread,P0,PARTIALLY_VERIFIED,RollingOptionIngestionPostgresTest,SQL and archive intent
+ROLL-11,"Request exact historical trade list, historical depth or all Greeks from candles",P0,NOT_APPLICABLE,-,rolling series cannot supply this
+REC-01,Dhan scheduled master download fails with current same-day roster,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-02,Retry before and exactly at configured deadline,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-03,Five failed attempts under default burst policy,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,shortened retry cycle
+REC-04,Master refresh succeeds after outage,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-05,Invalid candidate missing mandatory pair,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-06,Ambiguous subscription send fails midway,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-07,Replaced ordinary and specialist sockets plus REST snapshot,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-08,Old roster after IST date rollover,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-09,Ownership fenced during backoff,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+REC-10,Owner dies during a database transaction,P0,PARTIALLY_VERIFIED,GatewayGenerationTest,
+REC-11,Same owner generation restarts with queued stale callback,P0,PARTIALLY_VERIFIED,KiteGenerationRecoveryTest,
+REC-12,"Drop TCP abruptly, clean close, idle timeout and network restoration",P0,PARTIALLY_VERIFIED,KiteTransportRecoveryTest,
+REC-13,One socket repeatedly flaps while other data is healthy,P0,PARTIALLY_VERIFIED,ReconnectManagerTest,
+REC-14,Broker throttles resubscribe during recovery,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,actual throttling
+REC-15,Kill process after receipt but before first durable record,P0,PARTIALLY_VERIFIED,AdmissionContinuityTest,volatile uncertainty
+REC-16,Kill after durable local spool but before replay,P0,PARTIALLY_VERIFIED,DhanCustodyTest,Child halts after force and on replay. SQL idempotence uses a separate owner takeover test.
+REC-17,Kill after decode but before journal commit,P0,PARTIALLY_VERIFIED,DhanCustodyTest,Child halt at forced receipt callback. SQL rollback with decoded frame exercised separately.
+REC-18,Kill after SQL commit before Kafka send,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,SQL handover
+REC-19,Kill after Kafka acknowledgement before marking SQL row,P0,PARTIALLY_VERIFIED,HistoricalArchiveOutboxPostgresTest,ambiguous ack
+REC-20,Kill after consumer write before offset commit,P0,VERIFIED_BY_EXISTING_REGRESSION,NativeContractTest,
+REC-21,Corrupt or truncate spool tail,P0,VERIFIED_DIRECTLY,DhanCustodyTest,
+REC-22,Disk full or spool unwritable,P0,VERIFIED_DIRECTLY,DhanCustodyTest,Bounded exhaustion and invalid path. No physical disk exhaustion.
+REC-23,Power loss during active checkpoint update,P0,PARTIALLY_VERIFIED,CheckpointManagerImplTest,no host power cut
+REC-24,Replay old spool while live events arrive,P0,PARTIALLY_VERIFIED,AdmissionContinuityTest,
+REC-25,Reconcile 236 previously unresolved coordinates and 3 unconfirmed memory obligations,P0,REQUIRES_EXTERNAL_REFERENCE,AdmissionContinuityTest,original evidence unavailable
+BUS-01,Publish a batch containing multiple instruments,P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,
+BUS-02,Publish one raw packet with several components,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,reference pair
+BUS-03,Same frame with distinct packet positions 0 and 1,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+BUS-04,Same delivery and identical evidence redelivered,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,
+BUS-05,Same ID with different payload,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+BUS-06,Kafka unavailable while SQL outbox grows,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,pending count and retry only
+BUS-07,Rebalance consumer during in-flight batch,P0,PARTIALLY_VERIFIED,CommittedTickPersistenceTest,
+BUS-08,Kafka partition offset 5 held by a conflicting record,P0,PARTIALLY_VERIFIED,DeliveryIntegrityTest,conflict
+BUS-09,Unknown schema version or missing mandatory field,P0,PARTIALLY_VERIFIED,MarketEventSchemaRegistryTest,
+BUS-10,Old supported schema after upgrade,P0,PARTIALLY_VERIFIED,CommittedTickPersistenceTest,
+BUS-11,Replay a quarantined corrected event,P0,PARTIALLY_VERIFIED,SpoolReplayEngineTest,
+BUS-12,Quarantine sink unavailable,P0,PARTIALLY_VERIFIED,RecoveryReviewTest,
+BUS-13,"PostgreSQL unavailable, transaction timeout or ambiguous commit",P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,rollback and repeated receipt
+BUS-14,"Rollback during journal, acquisition and outbox transaction",P0,VERIFIED_DIRECTLY,DhanAcquisitionTest,
+BUS-15,SQL writer with batch rewrite on and off,P0,VERIFIED_BY_EXISTING_REGRESSION,CommittedTickPersistenceTest,
+BUS-16,Compare physical row set against authoritative SQL views after migration,P0,PARTIALLY_VERIFIED,DeliveryIntegrityTest,
+BUS-17,"Time partition switch, compression or retention boundary",P0,PARTIALLY_VERIFIED,TimescaleCompressionPolicyMigrationTest,
+BUS-18,Redis receives newer quote then delayed earlier price,P0,VERIFIED_BY_EXISTING_REGRESSION,RedisQuoteCacheWriterTest,
+BUS-19,Redis cold read fails versus genuine missing key,P0,VERIFIED_BY_EXISTING_REGRESSION,ReviewColdReadTest,
+BUS-20,Redis restart after durable save,P0,PARTIALLY_VERIFIED,QuoteRecoveryTest,
+BUS-21,Concurrent cache writers and stale owner retry,P0,PARTIALLY_VERIFIED,QuoteRecoveryTest,
+BUS-22,Redis TTL expires while market is closed,P0,PARTIALLY_VERIFIED,QuoteRecoveryTest,
+BUS-23,Switch active provider with older pending Kite or Dhan records,P0,PARTIALLY_VERIFIED,DhanAcquisitionTest,handover only
+BUS-24,Downstream consumer paused beyond retention,P0,REQUIRES_DOWNSTREAM_INTEGRATION,-,consumer replay beyond retention
+LAKE-01,Java and Rust decode same supported Kite fixture,P0,PARTIALLY_VERIFIED,NativeContractTest,plus ShadowFields
+LAKE-02,Native supported Dhan shape versus JVM,P0,PARTIALLY_VERIFIED,NativeContractTest,wide raw
+LAKE-03,Native process dies after receipt before acknowledgement,P0,VERIFIED_BY_EXISTING_REGRESSION,NativeContractTest,
+LAKE-04,JVM restarts while sidecar holds old generation,P0,PARTIALLY_VERIFIED,GatewayCustodyTest,
+LAKE-05,Native disk segment rotates during replay,P0,PARTIALLY_VERIFIED,OrderedReplayTest,
+LAKE-06,Shadow or comparison pipeline enabled,P0,PARTIALLY_VERIFIED,NativeContractTest,
+LAKE-07,Flink reads a duplicated archive intent after restart,P0,PARTIALLY_VERIFIED,DataLakeArchiveJobIntegrationTest,retained
+LAKE-08,Flink fails between file creation and snapshot commit,P0,PARTIALLY_VERIFIED,IcebergRowDeltaWriterTest,retained
+LAKE-09,Object store unavailable or corrupt file on read,P0,PARTIALLY_VERIFIED,GarageRemoteArchivePromoterTest,
+LAKE-10,Compaction rewrites historical partitions,P0,PARTIALLY_VERIFIED,IcebergCompactionJobTest,retained
+LAKE-11,Late correction invalidates derived timeframe,P0,PARTIALLY_VERIFIED,DerivationTaskProcessorTest,retained
+LAKE-12,Replay 10000 synthetic submissions with 7500 expected revisions,P0,VERIFIED_BY_EXISTING_REGRESSION,ArchiveReplayTest,
+LAKE-13,Dataset query at original and later cutoffs,P0,PARTIALLY_VERIFIED,ArchiveReplayTest,SQL cutoffs only
+LAKE-14,Manifest published twice or interrupted,P0,PARTIALLY_VERIFIED,DatasetManifestPublicationRecoverySchedulerTest,Retry scheduler and reconciliation only. No crash of the publisher in that fixture.
+LAKE-15,Parquet export and independent readback,P0,PARTIALLY_VERIFIED,ParquetExportWriterTest,retained
+LAKE-16,"Rolling, fixed and continuous datasets queried together",P0,PARTIALLY_VERIFIED,RollingOptionHistoricalQueryServiceTest,kept separate
+LAKE-17,Restore isolated backup and replay post-backup journal,P0,PARTIALLY_VERIFIED,RecoveryReviewTest,local recovery only
+OPS-01,Process healthy but market data delayed,P0,PARTIALLY_VERIFIED,ProviderFreshnessHealthIndicatorTest,
+OPS-02,No updates on one required instrument while others flow,P0,PARTIALLY_VERIFIED,HybridSelectionTest,instrument TTL
+OPS-03,Dhan master retry pending with valid old roster,P0,VERIFIED_BY_EXISTING_REGRESSION,DhanAcquisitionTest,
+OPS-04,Mismatch between expected and active subscriptions,P0,PARTIALLY_VERIFIED,SubscriptionReconcilerTest,
+OPS-05,Repeated identical alert then successful recovery,P0,PARTIALLY_VERIFIED,SlackAlertNotificationChannelTest,
+OPS-06,"Consumer receives quote, reference, OI, depth, candle and correction",P0,REQUIRES_DOWNSTREAM_INTEGRATION,HybridGatewayTest,wire subset
+OPS-07,Analytics-ineligible data reaches test consumer,P0,PARTIALLY_VERIFIED,HybridGatewayTest,explicit flag at producer boundary
+OPS-08,Old policy replayed after configuration change,P0,PARTIALLY_VERIFIED,HybridGatewayTest,immutable decisions
+OPS-09,Verify QFAE ingestion with actual committed consumer readback,P0,REQUIRES_DOWNSTREAM_INTEGRATION,-,QFAE
+OPS-10,Verify GMIE specialist handoff,P0,REQUIRES_DOWNSTREAM_INTEGRATION,-,GMIE
+OPS-11,Verify Sentinel coverage and alerts,P0,REQUIRES_DOWNSTREAM_INTEGRATION,-,Sentinel
+OPS-12,Inspect logs and evidence exports from a representative run,P1,PARTIALLY_VERIFIED,JsonLinesEncoderTest,
+OPS-13,Restore service from approved clean deployment settings,P1,PARTIALLY_VERIFIED,MarketDataServiceApplicationTests,
+OPS-14,Unauthorized internal caller requests protected operational data,P1,VERIFIED_BY_EXISTING_REGRESSION,ServiceApiTokenFilterTest,
+OPS-15,Invalid configuration reload during active feed,P1,PARTIALLY_VERIFIED,HybridSelectionTest,startup only
+LOAD-01,"Cold open then steady 240, 500, 700 and 1000 observations per second",P1,PARTIALLY_VERIFIED,DhanAcquisitionTest,1000 offered only
+LOAD-02,One hot symbol versus broad configured roster at same total rate,P1,PARTIALLY_VERIFIED,DhanAcquisitionTest,different fixtures
+LOAD-03,Short opening burst then normal traffic,P1,PARTIALLY_VERIFIED,DhanAcquisitionTest,isolated burst
+LOAD-04,Multiple sockets with identical timestamps and different frame orders,P1,PARTIALLY_VERIFIED,HybridGatewayTest,separate channels
+LOAD-05,"Concurrent live acquisition, chain polling and historical backfill",P1,PARTIALLY_VERIFIED,HybridGatewayTest,no simultaneous backfill
+LOAD-06,Run with Redis available versus deliberately unavailable in isolation,P1,PARTIALLY_VERIFIED,ReviewColdReadTest,dependency failures
+LOAD-07,"Slow SQL writes, Kafka lag and backpressure",P1,PARTIALLY_VERIFIED,DhanAcquisitionTest,rollback and timeout
+LOAD-08,"Long durable run spanning checkpoint, file rotation and reconnect",P1,PARTIALLY_VERIFIED,AdmissionContinuityTest,no endurance claim
+LOAD-09,"Report p50, p95, p99, p99.9, max, over 250 ms on defined endpoints",P1,NOT_APPLICABLE,-,latency campaign excluded
+LOAD-10,"Delay causes missed cut, stale output or expiry",P0,PARTIALLY_VERIFIED,HybridSelectionTest,TTL tests
+LIVE-01,Kite-only opening session with approved basket,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-02,Dhan-only live session after confirming plan and manual auth,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-03,Subscribe both feeds in a qualified hybrid deployment,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-04,"Select spot, VIX, dated constituents, futures, ATM and non-ATM options",P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-05,"Acquire real 5, 20 and 200 level sides on entitled instruments",P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-06,Correlate Dhan option chain with a timed quote sample,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-07,Compare Kite and Dhan on the same liquid contract,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-08,Inspect provider raw financial values against independent decoder,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-09,Request historical slice from each broker with approved identity,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-10,Acquire rolling expired CE and PE on supported range,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-11,Compare live-built minute with settled broker candle,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-12,Reconcile daily values against permitted official reference,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-13,Observe authorized closing auction if available,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-14,Observe approved reconnect on a dedicated test session,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-15,Observe scheduled master refresh and subsequent session,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-16,Exercise manual session expiry and supported restoration,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-17,Observe approved rolling expiry or constituent change,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-18,"Observe Dhan news, company, technical and movers endpoints",P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-19,End-of-session reconciliation through committed consumer,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization
+LIVE-20,Verify broker source limitations,P0,REQUIRES_CONTROLLED_LIVE_TEST,-,outside authorization

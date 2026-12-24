@@ -241,11 +241,16 @@ KI-76 remains open. R4.2 could continue returning cached admission after a raw c
 * **KI-102** covers implicit rebasing of a regressing counter in committed reconstruction. The worker defers the affected minute and the qualified reader withholds it. Earlier materialized candles require independent reconciliation.
 * **KI-103** covers Dhan chart decimal rounding and duplicate JSON names. MBDC validates the original decimal against SQL precision before use. Earlier converted values and Kite SDK primitive presence cannot be independently certified by reserialization.
 * **KI-70 through KI-72** remain open beyond the [field verification](../verification/VYT-E2E-02A.2e/01-VERDICT.md). Legacy native projections lack a packet ordinal and cannot replace IPC v3. Signed change economics, external consumers, raw retention, clock provenance and actual source coverage still need evidence.
-* **KI-104** remains open for native Kafka producer time. On the 02A.2e isolated topic the Java consumer reported CreateTime with NO_TIMESTAMP on all 45 records from the Rust kafka 0.10.0 producer. Its record has no timestamp parameter. Preserve the original capture receipt separately. A valid envelope does not qualify this transport clock. Require timestamp-capable transport and separate consumer qualification before relying on a native creation time.
+* **KI-104**. The former IPC v3 shadow producer omitted CreateTime. The Phase 8 isolated replay now preserves the original capture and supplies a distinct physical creation time on all 45 records. Production Kafka timestamp policy and the separate legacy publisher are unqualified.
 
 ## Dhan acquisition
 
 * **KI-105** tracks the rolling client rejecting side-specific arrays and submitting oversized requests. [DHAN-03](../verification/VYT-E2E-DHAN-03/04-TEST-RESULTS-AND-REMAINING-GAPS.md) covers both with offline tests. Account-specific range endpoints and retained IV precision still need live evidence.
-* **KI-106** tracks acquisition continuity for the new Dhan route. Delivery evidence begins at SQL commit. A transport break or failure before commit can leave an unresolved interval. Preserve the gateway coverage record and inspect quarantine and pending rows. Never clear coverage with a REST refresh or a later subscription.
+* **KI-106**. Dhan JVM custody now begins at local receipt force before the acquisition SQL transaction. Upstream interruptions, in-memory assembly and validation before force, exhausted storage and lost volumes can leave unresolved coverage. Recover the original directory, inspect pending evidence and retain gateway uncertainty.
 * **KI-107**. A failed scheduled download or ambiguous plan replacement could leave the Dhan gateway without a roster until another notification. [E2E-06](../verification/VYT-E2E-06/03-RECOVERY-AND-REGRESSION-RESULTS.md) verifies automatic recovery offline. KI-106 still applies.
 * **KI-108**. A cutoff one nanosecond before changed terms could return the successor lot and tick. V63 protects new observations and exact query cutoffs. Lost legacy fractions and missing master vintages remain unknown.
+
+## VYT-E2E-08
+
+* **KI-111**. A stale last trade invalidated independent Dhan FULL snapshot fields. [Phase 8](../verification/VYT-E2E-08/01-IMPLEMENTATION-AND-VERDICT.md) verifies product clocks and preserves the raw trade clock. Previous decisions retain their original interpretation.
+* **KI-112**. Counts could conceal missing session coordinates, and epoch-based ten-minute rollups could start before the open. V65, coordinate reconciliation and session-based rollups address new processing. Reconcile legacy ledger entries and review affected old rollups before use.

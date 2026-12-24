@@ -2,9 +2,13 @@
 
 ## Hybrid reference selection
 
-[Hybrid configuration](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md) describes the optional `hybrid-reference` profile, separate Dhan v2 topic and versioned authority rules. The profile restricts configured groups to NIFTY and India VIX. Hybrid and Dhan switches default off. The restricted QFAE profile still rejects dual ingress.
+[Hybrid configuration](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md) describes the optional `hybrid-reference` profile, separate Dhan v2 topic and versioned authority rules. The profile restricts configured groups to NIFTY and India VIX. Hybrid and Dhan switches default off. The restricted QFAE manifest grants Kite only. Dual ingress also requires a separately pinned companion for that IST session. See [Phase 8 operational controls](../verification/VYT-E2E-08/04-NATIVE-AND-OPERATIONAL-READINESS.md) for the approval fields, recovery and rollback. Keep `MBDC_HYBRID_APPROVAL_FILE` and `MBDC_HYBRID_APPROVAL_SHA256` unset outside approved restricted hybrid deployments.
 
 ## Dhan acquisition
+
+Set `DHAN_RECEIPT_DIRECTORY` to a private persistent volume retained through owner replacement. The JVM locks the `jvm-receipts` subdirectory of that path (default `data/dhan`). `DHAN_RECEIPT_BYTES` limits unretired evidence in bytes (default 268435456). An unwriteable path or damaged record blocks admission. Restore the original volume before failover. Preserve damaged evidence separately for review. The `dhanPublication` health component reports SQL availability and pending outbox work. Zero pending publications never certifies coverage.
+
+V65 requires a fresh coordinate check for previous historical ledger completeness claims. `marketdata.historical.coverage.completeness-threshold-ratio` flags severity only. Use the existing scoped reconciliation jobs to recheck affected dates.
 
 For the gateway, `DHAN_MASTER_RETRY_INITIAL` (PT5S), `DHAN_MASTER_RETRY_MAXIMUM` (PT2M), `DHAN_MASTER_RETRY_BURST` (5) and `DHAN_MASTER_RETRY_COOLDOWN` (PT10M) bound retries. `DHAN_MASTER_INSTALL_TIMEOUT_SECONDS` defaults to 60 for the database transaction. `DHAN_HISTORICAL_MASTER_CRON` defaults to disabled (`-`). Set an IST cron only for an authorized historical Dhan role that needs its own dated scrip capture. See [historical approvals and recovery](../verification/VYT-E2E-06/04-REMAINING-GAPS-AND-HANDOFF.md).
 

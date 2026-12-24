@@ -1,0 +1,22 @@
+# Scope for independent acceptance
+
+**Standalone qualification remains partial. BSS integration can proceed in isolation. Live activation stays blocked.** No live account, paid product, trading service, downstream repository or production data was used.
+
+## Remaining work inside MBDC
+
+- Keep Dhan raw and reference consumers separate. The authenticated hybrid POST selects reference groups only on demand. Respect group absence, expiresAt, clock, unit, policy and decision ID. Replayed decisions cannot confer current eligibility. Dhan reference fallback supplies no candle, trade or cumulative increment. No background promotion or reference stream was needed for the existing [consumer contracts](../VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md).
+- Validate owner handover with the deployment storage, real broker session generations and retained outbox. The local receipt depends on a surviving, exclusively mounted directory. Independent node disks, corruption without a good copy and transport or process loss before force require gap handling. Test physical disk and broker faults, network partitions and a multi-service restore independently. Assert coverage, custody and publication separately.
+- Before certifying broader scope, complete the partial matrix cases, including independent destination assertions for all provider quantities, contract units, IV and Greeks, non-price inputs, session transitions, legacy clocks, old rollups and quarantine dispositions. The native v3 shadow still cannot normalize all unsigned Dhan depth widths. JVM schema 2 is the supported path for these values.
+- G04 (economic and knowledge time), G16 (field survival), G24 (vintage and archive identity) and G25 (non-price observations) remain scoped. KI-87 successor protection cannot recover unknown raw observations. KI-98 still requires independent per-candle scope evidence. The original 236 inferred receipt coordinates (105491 through 105726) and the three memory obligations remain open separately. Their overlap is unknown.
+
+## Historical and consumer evidence
+
+Retain V62 dated approvals, V63 precise terms and V64 import checks. A Dhan daily request needs the full approved civil interval. Intraday authority alone cannot prove it. External inputs include historical masters, expiry and specification changes, corporate actions, membership vintages, dated exchange calendars, original availability evidence and any missing archive objects. A rolling option or continuous future cannot stand in for an expired individual contract. OHLCV cannot restore missed ticks or books.
+
+QFAE must explicitly consume and gate versioned references, clocks and quantities before analytical use. GMIE owns interpretation of provider context. Sentinel requires its own membership and alert verification. The Kafka readers exercised here are MBDC fixtures. No downstream acceptance is inferred.
+
+## Required session and live gates
+
+1. Retain existing Kite BSS owner, account, application, consumer and socket grants. Integrate a separate Dhan session source behind `DhanAuthService`. Today `DhanAuthServiceImpl` requires authorized operator-supplied credentials and blocks locally rejected credentials. Bind client to account and provider, route by generation, handle expiry, rejection, independent rotation, revocation and the owner's manual login step. Prove one provider can fail renewal without importing the other's session. Fence late callbacks and reacquire the approved roster under fresh credentials. Keep secrets out of logs and evidence.
+2. Require owner authorization, approved universe, account and product grants, enforced subscription budgets, stable storage and an isolated rollback plan. Validate actual provider packet versions, segment aliases, unsigned ranges, units, day versus previous close, timestamp meaning, sequence, partial sides, 5/20/200 eligibility and reconnect acceptance. Verify REST quotas, chain completeness and IV units, specialist and auction access and real historical retention independently. A client key cannot attest paid entitlement.
+3. Use the 20 LIVE cases in the [catalog map](02-FINANCIAL-FIELD-AND-TEST-COVERAGE.csv) for controlled opening, dual comparison, source audit, expiry, session replacement and end-of-day reconciliation. Also check AUTH-11, SUB-14, REST-05, REST-14, TIME-14 and REC-14. Preserve all gaps until original-fidelity evidence is available. No part of that live plan has been executed here.

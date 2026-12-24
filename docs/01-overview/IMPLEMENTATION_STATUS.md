@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-08
+
+[Standalone verification](../verification/VYT-E2E-08/01-IMPLEMENTATION-AND-VERDICT.md) covers product clocks, Dhan receipt recovery, native shadow timestamps, calendar grids and V65. The restricted Kite manifest remains unchanged. Restricted hybrid also requires an externally pinned Dhan approval. Entitlements, service adoption and live acquisition remain unqualified.
+
 ### VYT-E2E-07
 
 [Hybrid reference selection](../verification/VYT-E2E-07/01-IMPLEMENTATION-AND-VERDICT.md) requires V64. Dual acquisition is opt-in under one gateway. Reference grants can select Dhan fields without authorizing Dhan candle contributions. The restricted manifest remains Kite-only. Consumer adoption, actual account coverage and live financial qualification are open.
