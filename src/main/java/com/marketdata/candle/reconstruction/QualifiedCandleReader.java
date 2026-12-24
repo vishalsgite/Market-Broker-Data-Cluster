@@ -102,7 +102,9 @@ public class QualifiedCandleReader {
                     return withheld(Coverage.INVALID, view.status(), alignment, references);
                 var mapping = mappings.historicalCoverage(provider, row.providerInstrumentToken(),
                         start, start.plus(frame.getDuration()));
-                if (mapping == null || !mapping.isFullyResolved() || !id.equals(mapping.canonicalInstrumentId()))
+                if (mapping == null || !mapping.isFullyResolved() || !id.equals(mapping.canonicalInstrumentId())
+                        || mapping.vintage() != null && mapping.vintage().bindings().stream()
+                                .anyMatch(binding -> binding.available().isAfter(cutoff)))
                     return withheld(Coverage.MAPPING_MISSING, view.status(), alignment, references);
             }
             if (row.recordId() == null || row.providerInstrumentToken() != first.providerInstrumentToken()

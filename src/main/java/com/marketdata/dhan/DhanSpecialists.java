@@ -117,7 +117,7 @@ final class DhanSpecialists {
         private Optional<com.fasterxml.jackson.databind.JsonNode> fresh(DhanStore.Sample sample,Instant now) {
             if (sample == null || now.isBefore(sample.receipt()) || !now.isBefore(((Side)sample.data()).staleAt()))
                 return Optional.empty();
-            return Optional.of(store.json.valueToTree(sample));
+            return Optional.of(store.mapper().valueToTree(sample));
         }
 
         Listener(Channel channel,DhanRoster master) { this.channel=channel; this.master=master; }
@@ -149,7 +149,7 @@ final class DhanSpecialists {
             if (ended || !owner.acceptsLiveWork()) { ws.abort(); return; }
             socket = ws;
             try {
-                ws.sendText(store.json.writeValueAsString(channel.request()),true)
+                ws.sendText(store.mapper().writeValueAsString(channel.request()),true)
                         .whenComplete((s,failure) -> { if (failure==null) ws.request(1); else close(); });
             } catch (Exception e) { close(); }
         }

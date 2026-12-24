@@ -3,6 +3,8 @@ package com.marketdata.historical.archive;
 import com.marketdata.historical.model.HistoricalCandleRecord;
 import com.marketdata.historical.model.HistoricalInterval;
 import com.marketdata.instrument.canonical.*;
+import com.marketdata.config.application.ApplicationProperties;
+import com.marketdata.instrument.snapshot.*;
 import com.marketdata.instrument.service.MasterOverlapTest;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.math.BigDecimal;
@@ -152,6 +154,196 @@ class ArchiveVintageTest {
             f.db.update("UPDATE dhan_historical_instrument_mappings SET exchange_segment='NSE_EQ'");
             assertFalse(service.historicalCoverage(ProviderName.DHAN,TOKEN,START,SWITCH).isFullyResolved());
             System.out.println("A2 CHART SAME_NUMBER,EFFECTIVE_ONLY,REUSED_DENIED,SEGMENT_DENIED");
+        }
+    }
+
+    private static HistoricalContracts upgrade(Lab f) throws Exception {
+        f.db.update("UPDATE provider_instrument_mappings SET effective_from=? WHERE provider_instrument_id='50002'",
+                Timestamp.from(START.minusSeconds(600)));
+        f.db.execute(Files.readString(Path.of("src/main/resources/db/migration/V62__historical_contract_authority.sql")));
+        var history = new HistoricalContracts(f.db);
+        org.springframework.test.util.ReflectionTestUtils.setField(f.app.delegate,"vintages",history);
+        return history;
+    }
+
+    @Test void appliedTermsSurviveReplacementAndReaderRestart() throws Exception {
+        try (var f = new Lab()) {
+            var history = upgrade(f);
+            var old = history.resolve(ProviderName.KITE,50002,START,SWITCH).orElseThrow();
+            var current = history.resolve(ProviderName.KITE,50002,SWITCH,END).orElseThrow();
+            assertEquals(old.instrument().canonicalInstrumentId(),current.instrument().canonicalInstrumentId());
+            assertEquals(1,old.instrument().lotSize());
+            assertEquals(2,current.instrument().lotSize());
+            assertEquals(0,new BigDecimal("0.05").compareTo(old.instrument().tickSize()));
+            assertEquals(0,new BigDecimal("0.10").compareTo(current.instrument().tickSize()));
+            assertTrue(history.resolve(ProviderName.KITE,50002,START,SWITCH.plusNanos(1)).isEmpty());
+            assertTrue(history.resolve(ProviderName.KITE,TOKEN,START.minusSeconds(601),SWITCH).isEmpty());
+            assertTrue(history.resolve(ProviderName.KITE,TOKEN,START,END).isEmpty());
+            var reader = new HistoricalContracts(new JdbcTemplate(f.pg.getPostgresDatabase()));
+            var a = reader.resolve(ProviderName.KITE,TOKEN,START,SWITCH).orElseThrow();
+            var b = reader.resolve(ProviderName.KITE,TOKEN,SWITCH,END).orElseThrow();
+            assertEquals(MasterOverlapTest.expected(1),a.instrument().canonicalInstrumentId());
+            assertEquals(MasterOverlapTest.expected(2),b.instrument().canonicalInstrumentId());
+            assertEquals("CE",a.instrument().optionType().name());
+            assertEquals("PE",b.instrument().optionType().name());
+            assertEquals(70,a.instrument().lotSize());
+            assertEquals(65,b.instrument().lotSize());
+            assertNotEquals(a.instrument().expiryDate(),b.instrument().expiryDate());
+            var expired = b.instrument().expiryDate().plusDays(1).atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
+            assertTrue(reader.resolve(ProviderName.KITE,TOKEN,expired.minusSeconds(60),expired).isPresent());
+            assertTrue(reader.resolve(ProviderName.KITE,TOKEN,expired.minusSeconds(60),expired.plusNanos(1)).isEmpty());
+            var before = SWITCH.minusSeconds(300);
+            f.publisher.publishCandleOrThrow(candle(before),JOB,CHUNK);
+            assertEquals(MasterOverlapTest.expected(1),f.db.queryForObject(
+                    "SELECT canonical_instrument_id::uuid FROM historical_archive_outbox",UUID.class));
+            var auth = mock(com.marketdata.connectivity.session.BrokerSessionClient.class);
+            var api = mock(com.marketdata.historical.client.HistoricalApiClientFactory.class);
+            var limiter = mock(com.marketdata.historical.rateLimit.HistoricalRateLimiter.class);
+            var client = new com.marketdata.historical.client.KiteHistoricalClientImpl(auth,limiter,
+                    com.marketdata.historical.HistoricalTestProperties.create(),api);
+            org.springframework.test.util.ReflectionTestUtils.setField(client,"vintages",history);
+            assertThrows(com.marketdata.historical.client.HistoricalClientException.class,
+                    () -> client.fetchCandles(TOKEN,START,SWITCH,HistoricalInterval.MINUTE,false,true));
+            verifyNoInteractions(auth,api,limiter);
+            f.db.update("UPDATE provider_instrument_mappings SET mapping_status='REVOKED' WHERE canonical_instrument_id=?",
+                    MasterOverlapTest.expected(1));
+            assertTrue(reader.resolve(ProviderName.KITE,TOKEN,START,SWITCH).isEmpty());
+            System.out.println("E06 KITE archived=CE/70/0.05,PE/65/0.10 stable=1/0.05,2/0.10 mixed=denied reusedRequest=denied");
+        }
+    }
+
+    private static UUID snapshot(Lab f, java.time.LocalDate date, boolean partial) {
+        return snapshot(f,date,partial,"STABLE");
+    }
+
+    private static UUID snapshot(Lab f, java.time.LocalDate date, boolean partial, String equitySymbol) {
+        var snapshots = new JdbcInstrumentMasterSnapshotRepository(new NamedParameterJdbcTemplate(f.db));
+        var run = snapshots.startRun(ProviderName.DHAN,date);
+        var entries = new ArrayList<InstrumentMasterSnapshotRepository.PendingEntry>();
+        String csv = """
+                SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,SEM_TICK_SIZE
+                NSE,E,111,EQUITY,%s,1,,,,5
+                NSE,D,111,OPTIDX,NIFTY-OLD,70,2027-01-05,25000.000000,CE,5
+                NSE,D,112,OPTIDX,NIFTY-NEW,65,2027-01-12,25500,PE,10
+                NSE,D,113,OPTIDX,NIFTY-SIDE,70,2027-01-05,25000,PE,5
+                NSE,D,114,OPTIDX,NIFTY-STRIKE,70,2027-01-05,25100,CE,5
+                NSE,D,115,OPTIDX,NIFTY-EXPIRY,70,2027-01-12,25000,CE,5
+                NSE,D,116,OPTIDX,NIFTY-LOT,65,2027-01-05,25000,CE,5
+                NSE,D,117,OPTIDX,NIFTY-TICK,70,2027-01-05,25000,CE,10
+                NSE,D,118,OPTIDX,OTHER-ROOT,70,2027-01-05,25000,CE,5
+                """.formatted(equitySymbol);
+        var stats = com.marketdata.instrument.dhan.DhanScripMasterParser.parse(
+                new java.io.ByteArrayInputStream(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                e -> entries.add(new InstrumentMasterSnapshotRepository.PendingEntry(
+                        Long.toString(e.key().compositeToken()),e.attributes())));
+        assertEquals(9,stats.parsed());
+        var count = snapshots.appendEntries(run,ProviderName.DHAN,date,entries);
+        snapshots.completeRun(run,partial ? 10 : 9,count);
+        return run;
+    }
+
+    private static Instant approve(Lab f, long activation, UUID run, int id, Instant start, Instant end) {
+        return f.db.queryForObject("SELECT approve_dhan_chart(?,50001,?,'NSE_FNO',?,'OPTIDX',?,?,'fixture:contract')",
+                Timestamp.class,activation,run,id,Timestamp.from(start),Timestamp.from(end)).toInstant();
+    }
+
+    @Test void chartApprovalRequiresBothArchivedMastersAndExplicitEvidence() throws Exception {
+        try (var f = new Lab()) {
+            f.db.execute(Files.readString(Path.of("src/main/resources/db/migration/V10__dhan_historical_instrument_mappings.sql")));
+            var history = upgrade(f);
+            var day = START.atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
+            var run = snapshot(f,day,false);
+            var failed = snapshot(f,day,true);
+            var next = snapshot(f,day.plusDays(1),false);
+            var service = f.app.delegate;
+            assertFalse(service.historicalCoverage(ProviderName.DHAN,TOKEN,START,SWITCH).isFullyResolved());
+            var keys = f.db.queryForList("SELECT activation FROM kite_master_activation ORDER BY activation",Long.class);
+            var a = keys.getFirst();
+            for (int id : List.of(112,113,114,115,116,117,118))
+                assertThrows(org.springframework.dao.DataAccessException.class,() -> approve(f,a,run,id,START,SWITCH));
+            for (var bad : List.of(failed,next,UUID.randomUUID()))
+                assertThrows(org.springframework.dao.DataAccessException.class,() -> approve(f,a,bad,111,START,SWITCH));
+            assertThrows(org.springframework.dao.DataAccessException.class,
+                    () -> approve(f,a,run,111,START,SWITCH.plusSeconds(1)));
+            var tx = new org.springframework.transaction.support.TransactionTemplate(
+                    new org.springframework.jdbc.datasource.DataSourceTransactionManager(f.db.getDataSource()));
+            assertThrows(org.springframework.dao.DataAccessException.class, () -> tx.executeWithoutResult(status -> {
+                approve(f,a,run,111,START,SWITCH);
+                approve(f,a,run,111,START.plusSeconds(1),SWITCH);
+            }));
+            assertEquals(0,f.db.queryForObject("SELECT count(*) FROM dhan_chart_approval",Integer.class));
+            var known = approve(f,a,run,111,START,SWITCH);
+            assertEquals(known,approve(f,a,run,111,START,SWITCH));
+            approve(f,keys.getLast(),run,112,SWITCH,END);
+            assertTrue(history.at(ProviderName.DHAN,TOKEN,START,SWITCH,known.minusNanos(1)).isEmpty());
+            var original = history.at(ProviderName.DHAN,TOKEN,START,SWITCH,known).orElseThrow();
+            assertEquals(MasterOverlapTest.expected(1),original.instrument().canonicalInstrumentId());
+            assertEquals(run,original.bindings().getFirst().dhanRun());
+            assertEquals("111",original.bindings().getFirst().securityId());
+            assertEquals(0,original.instrument().strikePrice().compareTo(new BigDecimal("25000.0")));
+            assertFalse(service.historicalCoverage(ProviderName.DHAN,TOKEN,START,SWITCH.plusNanos(1)).isFullyResolved());
+            var named = new NamedParameterJdbcTemplate(f.db);
+            var resolver = new com.marketdata.historical.dhan.DhanInstrumentMappingResolver(
+                    new com.marketdata.historical.dhan.JdbcDhanInstrumentMappingRepository(named),
+                    new com.marketdata.instrument.repository.JdbcInstrumentRepository(named));
+            org.springframework.test.util.ReflectionTestUtils.setField(resolver,"identity",service);
+            var ce = resolver.resolve(TOKEN,START,SWITCH);
+            var pe = resolver.resolve(TOKEN,SWITCH,END);
+            assertEquals("111",ce.securityId());
+            assertEquals("112",pe.securityId());
+            assertEquals("PE",pe.identityOptionRight().name());
+            assertThrows(com.marketdata.historical.client.HistoricalClientException.class,
+                    () -> resolver.requireWindow(ce,SWITCH,END));
+            assertThrows(org.springframework.dao.DataAccessException.class,() ->
+                    f.db.update("UPDATE provider_instrument_master_snapshots SET lot_size=5 WHERE run_id=?",run));
+            assertThrows(org.springframework.dao.DataAccessException.class,() ->
+                    f.db.update("UPDATE dhan_chart_approval SET security_id=333"));
+            assertEquals(2,f.db.queryForObject("SELECT count(*) FROM dhan_chart_approval",Integer.class));
+            org.springframework.test.util.ReflectionTestUtils.setField(resolver,"vintages",history);
+            f.db.queryForObject("""
+                    SELECT approve_dhan_chart(?,50002,?,'NSE_EQ',111,'EQUITY',?,?,'fixture:equity')
+                    """,Timestamp.class,a,run,Timestamp.from(START),Timestamp.from(SWITCH));
+            var base = com.marketdata.historical.HistoricalTestProperties.create();
+            var cfg = new ApplicationProperties(new ApplicationProperties.Provider("dhan",base.provider().kite(),
+                    new ApplicationProperties.Dhan(true,"fixture","SECOND","UNIX_1970","EXCLUSIVE","Asia/Kolkata",3,
+                            false,"","",0,0,"","",false)),
+                    base.ingestion(),base.buffer(),base.health(),base.historical());
+            var requests = new ArrayList<Object>();
+            var client = new com.marketdata.historical.dhan.DhanHistoricalClient(cfg, (path,auth,request) -> {
+                assertEquals("/v2/charts/intraday",path);
+                requests.add(request);
+                return new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(Map.of(
+                        "timestamp",List.of(START.getEpochSecond()),"open",List.of(100),"high",List.of(105),
+                        "low",List.of(96),"close",List.of(102.25),"volume",List.of(0)));
+            },resolver,new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+            var now = f.db.queryForObject("SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date",java.sql.Date.class).toLocalDate();
+            snapshot(f,now,false);
+            var bars = client.fetchCandles(50002,START,START.plusSeconds(60),HistoricalInterval.MINUTE,false,false);
+            assertEquals(1,requests.size());
+            var request = (Map<?,?>)requests.getFirst();
+            assertEquals("NSE_EQ",request.get("exchangeSegment"));
+            assertEquals("111",request.get("securityId"));
+            assertEquals("EQUITY",request.get("instrument"));
+            assertEquals(1,bars.size());
+            var bar = bars.getFirst();
+            assertEquals("DHAN",bar.sourceProvider());
+            assertEquals(0,bar.close().compareTo(new BigDecimal("102.25")));
+            assertEquals(0,bar.volume());
+            assertNull(bar.openInterest());
+            assertEquals(START,bar.bucketStartTime());
+            f.publisher.publishCandleOrThrow(bar,JOB,CHUNK);
+            f.publisher.publishCandleOrThrow(bar,JOB,CHUNK);
+            assertEquals(history.resolve(ProviderName.KITE,50002,START,SWITCH).orElseThrow().instrument().canonicalInstrumentId(),
+                    f.db.queryForObject("SELECT canonical_instrument_id::uuid FROM historical_archive_outbox",UUID.class));
+            snapshot(f,now,false,"REASSIGNED");
+            assertThrows(com.marketdata.historical.client.HistoricalClientException.class,
+                    () -> client.fetchCandles(50002,START,START.plusSeconds(60),HistoricalInterval.MINUTE,false,false));
+            snapshot(f,now,true);
+            assertThrows(com.marketdata.historical.client.HistoricalClientException.class,
+                    () -> client.fetchCandles(50002,START,START.plusSeconds(60),HistoricalInterval.MINUTE,false,false));
+            assertEquals(1,requests.size());
+            assertTrue(history.resolve(ProviderName.DHAN,50002,START,SWITCH).isPresent());
+            System.out.println("E06 DHAN bridge=111/CE,112/PE approval=as-of invalid=denied rollback=empty");
         }
     }
 }

@@ -46,10 +46,13 @@ public class DhanInstrumentProvider implements InstrumentProvider {
             HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
             if (response.statusCode() != 200) {
                 response.body().close();
+                int status = response.statusCode();
+                if (status >= 400 && status < 500 && status != 408 && status != 429)
+                    throw new IllegalArgumentException("Rejected Dhan master request: " + status);
                 throw new MasterDownloadFailedException("Dhan returned non-200 HTTP response: " + response.statusCode());
             }
             return response.body();
-        } catch (MasterDownloadFailedException e) {
+        } catch (MasterDownloadFailedException | IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
             if (e instanceof InterruptedException) {

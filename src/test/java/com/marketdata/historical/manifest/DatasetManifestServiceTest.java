@@ -88,11 +88,14 @@ class DatasetManifestServiceTest {
                 10, 0, 0L, BackfillJobState.FAILED, "rate limited", from, to, "DHAN"
         )));
         when(repository.findFailedChunks(jobId)).thenReturn(List.<BackfillChunkFailure>of());
-        when(canonicalMappingService.resolveMappingCoverage(eq(ProviderName.DHAN), eq("11536"), eq(from), eq(to)))
+        when(canonicalMappingService.historicalCoverage(eq(ProviderName.DHAN), eq(11536L), eq(from), eq(to)))
                 .thenReturn(MappingCoverageResult.noMapping());
 
         DatasetManifest manifest = service.buildManifest(jobId);
 
+        org.mockito.Mockito.verify(canonicalMappingService).historicalCoverage(ProviderName.DHAN,11536L,from,to);
+        org.mockito.Mockito.verify(canonicalMappingService,org.mockito.Mockito.never())
+                .resolveMappingCoverage(ProviderName.DHAN,"11536",from,to);
         assertEquals(null, manifest.canonicalInstrumentId());
         assertEquals(DatasetCompletenessStatus.FAILED, manifest.completenessStatus());
         assertTrue(manifest.isDerivative());

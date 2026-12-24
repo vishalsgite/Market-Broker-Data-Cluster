@@ -28,7 +28,7 @@ import static com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID;
 /** Java operational receiver. Rust receives no second copy of this feed. */
 @Component
 @ConditionalOnProperty(name="marketdata.provider.live-selection", havingValue="DHAN")
-public final class DhanGateway {
+public final class DhanGateway implements org.springframework.boot.actuate.health.HealthIndicator {
     private final ApplicationProperties.Dhan config;
     private final LiveGatewayOwnership owner;
     private final DhanSettings settings;
@@ -72,41 +72,148 @@ public final class DhanGateway {
         this.specialists = new DhanSpecialists(http,auth,store,owner);
     }
 
+    private Clock clock = Clock.systemUTC();
+    private Duration initialDelay;
+    private Duration maxDelay;
+    private int burst;
+    private Duration cooldown;
+    private int failures;
+    private volatile Instant retryAt;
+    private volatile String refresh = "AWAITING_MASTER";
+
+    @Autowired
+    void retryPolicy(@Value("${marketdata.provider.dhan.pro.retry-initial:PT5S}") Duration initial,
+                     @Value("${marketdata.provider.dhan.pro.retry-maximum:PT2M}") Duration maximum,
+                     @Value("${marketdata.provider.dhan.pro.retry-burst:5}") int burst,
+                     @Value("${marketdata.provider.dhan.pro.retry-cooldown:PT10M}") Duration cooldown) {
+        if (initial.compareTo(Duration.ofSeconds(1)) < 0 || maximum.compareTo(initial)<0
+                || cooldown.compareTo(maximum)<0 || cooldown.compareTo(Duration.ofDays(1))>0
+                || burst<1 || burst>30) throw new IllegalArgumentException("Invalid Dhan master retry policy");
+        this.initialDelay = initial;
+        this.maxDelay = maximum;
+        this.burst = burst;
+        this.cooldown = cooldown;
+    }
+
     public synchronized void start(DhanWebSocketConnectionManager manager) {
         sockets = manager;
-        install();
+        refreshMaster();
     }
 
     @Scheduled(cron="${marketdata.provider.dhan.pro.master-cron:0 10 8 * * *}", zone="Asia/Kolkata")
     void requestMaster() { reload.set(true); }
 
-    private synchronized void install() {
-        if (sockets == null || closed) return;
-        owner.requireLiveWork();
-        if (!auth.hasUsableCredentials()) throw new IllegalStateException("Dhan session unavailable");
-        liveness.updateConnectionState(false);
+    private LocalDate today() { return clock.instant().atZone(IST_ZONE_ID).toLocalDate(); }
+
+    private void retire() {
         current = null;
+        liveness.updateConnectionState(false);
         rest.stop();
         specialists.stop();
-        sockets.clearRoster();
         subscribed = Set.of();
-        price.set(null);
-        sources.clear();
-        observedPrices.clear();
-        var roster = new DhanRoster(settings,LocalDate.now(IST_ZONE_ID),master.downloadRoster(),
-                request -> owner.withQuotePin(db -> mappings.registerMapping(request)));
-        owner.requireLiveWork();
-        var initial = roster.plan(null);
-        long maxKeys = initial.size() + 2L*roster.expiries.size()*(1+settings.strikesBelow()+settings.strikesAbove());
-        if (maxKeys > (long) config.maxWebsocketConnections()*config.maxTokensPerConnection())
-            throw new IllegalArgumentException("Insufficient Dhan capacity for configured ATM window");
-        installPlan(initial);
-        store.save(roster,List.of(new DhanStore.Sample(roster.master+"/roster",roster.master,Instant.now(),
-                "ROSTER",null,roster.all.values(),null,List.of())));
-        rest.plan(roster,subscribed);
-        current = roster;
-        sockets.startConnections();
-        specialists.plan(roster);
+        try {
+            // Disconnect fences attempts under the same connection monitor as
+            // onBinary. Wait for old callbacks before discarding their prices.
+            sockets.clearRoster();
+        } finally {
+            price.set(null);
+            sources.clear();
+            observedPrices.clear();
+        }
+    }
+
+    private void failed(RuntimeException failure) {
+        boolean invalid = failure instanceof IllegalArgumentException
+                || failure instanceof org.springframework.dao.DataIntegrityViolationException;
+        if (current == null) interrupted();
+        if (invalid) {
+            refresh = "CANDIDATE_REJECTED";
+            retryAt = null;
+        } else {
+            var delay = initialDelay.multipliedBy(1L << failures);
+            if (delay.compareTo(maxDelay)>0) delay = maxDelay;
+            if (++failures >= burst) {
+                delay = cooldown;
+                failures = 0;
+            }
+            retryAt = clock.instant().plus(delay);
+            refresh = "RETRY_PENDING";
+        }
+        org.slf4j.LoggerFactory.getLogger(DhanGateway.class).warn(
+                "Dhan acquisition {} ({})",refresh,failure.getClass().getSimpleName());
+    }
+
+    private void refreshMaster() {
+        boolean replacing = false;
+        try {
+            owner.requireLiveWork();
+            if (!auth.hasUsableCredentials()) throw new IllegalStateException("Dhan session unavailable");
+            var day = today();
+            refresh = "PREPARING";
+            // A failed download or rolled-back candidate cannot disturb a working session.
+            var rows = master.downloadRoster();
+            var roster = store.install(() -> {
+                var candidate = new DhanRoster(settings,day,rows,mappings::registerMapping);
+                long maxKeys = candidate.plan(null).size() + 2L*candidate.expiries.size()
+                        *(1+settings.strikesBelow()+settings.strikesAbove());
+                if (maxKeys > (long)config.maxWebsocketConnections()*config.maxTokensPerConnection())
+                    throw new IllegalArgumentException("Insufficient Dhan capacity for configured ATM window");
+                if (!day.equals(today()) || closed || !auth.hasUsableCredentials())
+                    throw new IllegalStateException("Dhan activation expired");
+                return candidate;
+            });
+            replacing = true;
+            owner.requireLiveWork();
+            if (current != null) interrupted();
+            retire();
+            if (!day.equals(today()) || closed || !auth.hasUsableCredentials())
+                throw new IllegalStateException("Dhan activation expired");
+            installPlan(roster.plan(null));
+            rest.plan(roster,subscribed);
+            owner.requireLiveWork();
+            current = roster;
+            sockets.startConnections();
+            specialists.plan(roster);
+            refresh = "INSTALLED";
+            retryAt = null;
+            failures = 0;
+        } catch (RuntimeException failure) {
+            // A commit with unknown outcome cannot be treated like a confirmed rollback.
+            if (replacing || failure instanceof org.springframework.transaction.TransactionException
+                    || !canConnect()) retire();
+            failed(failure);
+        }
+    }
+
+    private synchronized void cycle() {
+        if (sockets == null || closed) return;
+        if (!owner.acceptsLiveWork() || !auth.hasUsableCredentials()) {
+            if (current != null) {
+                interrupted();
+                retire();
+                retryAt = clock.instant().plus(initialDelay);
+            }
+            refresh = "AUTHORITY_UNAVAILABLE";
+            return;
+        }
+        if (current != null && !current.day.equals(today())) {
+            interrupted();
+            retire();
+            refresh = "AWAITING_MASTER";
+        }
+        // A queued cron signal cannot punch through an outage cooldown.
+        if (retryAt == null || !clock.instant().isBefore(retryAt)) {
+            if (reload.getAndSet(false) || retryAt != null) refreshMaster();
+        }
+        reconcile();
+    }
+
+    @Override public org.springframework.boot.actuate.health.Health health() {
+        var health = "INSTALLED".equals(refresh) && connected()
+                ? org.springframework.boot.actuate.health.Health.up() : org.springframework.boot.actuate.health.Health.down();
+        var due = retryAt;
+        if (due != null) health.withDetail("nextAttempt",due.toString());
+        return health.withDetail("master",refresh).withDetail("rosterActive",canConnect()).build();
     }
 
     private void installPlan(Set<DhanInstrumentKey> next) {
@@ -120,19 +227,16 @@ public final class DhanGateway {
             subscribed = Set.copyOf(next);
             sockets.subscribe(next);
         } catch (RuntimeException failed) {
+            // A failed send leaves the provider's subscription set unknown.
             interrupted();
-            // Discard ambiguous provider-side allocations before retrying from the master.
-            current = null;
-            rest.stop();
-            specialists.stop();
-            sockets.clearRoster();
-            throw failed;
+            retire();
+            throw new IllegalStateException("Dhan subscription replacement unconfirmed",failed);
         }
     }
 
     public boolean canConnect() {
         var roster = current;
-        return !closed && roster != null && roster.day.equals(LocalDate.now(IST_ZONE_ID))
+        return !closed && roster != null && roster.day.equals(today())
                 && owner.acceptsLiveWork() && auth.hasUsableCredentials();
     }
 
@@ -142,12 +246,16 @@ public final class DhanGateway {
         if (!scheduling.compareAndSet(false,true)) return;
         Thread.ofVirtual().name("dhan-roster").start(() -> {
             try {
-                if (reload.getAndSet(false)) install();
-                reconcile();
+                cycle();
             } catch (RuntimeException failure) {
-                interrupted();
-                org.slf4j.LoggerFactory.getLogger(DhanGateway.class).error(
-                        "Dhan roster reconciliation unavailable ({})",failure.getClass().getSimpleName());
+                synchronized (this) {
+                    if (current == null) failed(failure);
+                    else {
+                        interrupted();
+                        org.slf4j.LoggerFactory.getLogger(DhanGateway.class).warn(
+                                "Dhan reconciliation unavailable ({})",failure.getClass().getSimpleName());
+                    }
+                }
             } finally { scheduling.set(false); }
         });
     }
@@ -155,11 +263,9 @@ public final class DhanGateway {
     synchronized void reconcile() {
         if (current == null) return;
         if (!canConnect()) {
-            rest.stop();
-            specialists.stop();
-            sockets.clearRoster();
-            current = null;
             interrupted();
+            retire();
+            failed(new IllegalStateException("Dhan authority changed"));
             return;
         }
         if (!connected()) liveness.updateConnectionState(false);

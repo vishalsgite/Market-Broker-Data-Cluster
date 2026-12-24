@@ -57,7 +57,7 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
             throw new InvalidHistoricalRequestException("Historical mapping evidence unavailable");
         }
         return mappings.historicalCoverage(historicalClient.providerName(), token, from, to)
-                .resolvedCanonicalInstrumentId().flatMap(contracts::findById)
+                .instrument(contracts)
                 .orElseThrow(() -> new InvalidHistoricalRequestException("No single qualified contract for requested interval"));
     }
     private final ApplicationProperties properties;

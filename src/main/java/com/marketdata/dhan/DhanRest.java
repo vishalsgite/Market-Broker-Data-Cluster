@@ -155,13 +155,13 @@ final class DhanRest {
         var request = HttpRequest.newBuilder(URI.create(url+job.product().path)).timeout(Duration.ofSeconds(15))
                 .header("access-token",auth.getAccessToken().orElseThrow()).header("client-id",auth.getClientId().orElseThrow())
                 .header("Content-Type","application/json").header("Accept","application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(store.json.writeValueAsBytes(job.parameters()))).build();
+                .POST(HttpRequest.BodyPublishers.ofByteArray(store.mapper().writeValueAsBytes(job.parameters()))).build();
         var response = client.send(request,HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode()==401) auth.markCredentialsRejected(401);
         if (response.statusCode()!=200) throw new IllegalStateException("Dhan HTTP unavailable");
         var receipt = Instant.now();
         UUID capture = UUID.randomUUID();
-        var tree = store.json.readTree(response.body());
+        var tree = store.mapper().readTree(response.body());
         if (tree == null || !"success".equalsIgnoreCase(tree.path("status").asText("success"))
                 || !tree.hasNonNull("data")) {
             if (tree != null && "DH-901".equals(tree.path("errorCode").asText())) auth.markCredentialsRejected(901);

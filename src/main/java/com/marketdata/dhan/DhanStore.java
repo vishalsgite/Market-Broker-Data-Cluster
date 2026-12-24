@@ -7,6 +7,8 @@ import com.marketdata.observation.*;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -24,10 +26,13 @@ public class DhanStore {
     private final ObservationJournal journal;
     private final KafkaTemplate<String,Object> kafka;
     private final DhanSettings settings;
-    final ObjectMapper json;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    ObjectMapper mapper() { return json; }
 
-    public DhanStore(LiveGatewayOwnership owner, ObservationJournal journal, ObjectMapper mapper,
+    public DhanStore(LiveGatewayOwnership owner, ObservationJournal journal, ObjectMapper mapper, JdbcTemplate jdbc,
                      @Qualifier("durableKafkaTemplate") KafkaTemplate<String,Object> kafka, DhanSettings settings) {
+        this.jdbc = jdbc;
         this.owner = owner;
         this.journal = journal;
         this.kafka = kafka;
@@ -40,55 +45,72 @@ public class DhanStore {
     record Sample(String id, UUID source, Instant receipt, String product, DhanRoster.Binding binding,
                   Object data, byte[] wire, List<MarketObservation> observations) {}
 
+    // Registration, validation and the roster receipt are a single decision. Never
+    // hold the ownership lock across the master download or socket operations.
+    @Transactional(timeoutString="${marketdata.provider.dhan.pro.install-timeout-seconds:60}")
+    public DhanRoster install(java.util.function.Supplier<DhanRoster> candidate) {
+        jdbc.execute("SET LOCAL synchronous_commit=on");
+        owner.lockCurrentOwner();
+        var roster = candidate.get();
+        write(jdbc,roster,List.of(new Sample(roster.master+"/roster",roster.master,Instant.now(),
+                "ROSTER",null,roster.all.values(),null,List.of())));
+        owner.lockCurrentOwner();
+        return roster;
+    }
+
     void save(DhanRoster roster, List<Sample> batch) {
         owner.withQuotePin(db -> {
-            for (Sample s : batch) {
-                var b = s.binding();
-                var id = b == null ? null : b.canonical();
-                ObjectNode doc = json.createObjectNode().put("schema",1).put("provider","DHAN")
-                        .put("gateway",owner.generation()).put("sourceId",s.source().toString())
-                        .put("master",roster.master.toString()).put("tradingDate",roster.day.toString())
-                        .put("constituents",roster.config.constituentVersion()).put("product",s.product())
-                        .put("delivery",s.id()).put("receipt",s.receipt().toString()).put("analyticsEligible",false);
-                doc.set("binding",json.valueToTree(b));
-                doc.set("data",json.valueToTree(s.data()));
-                doc.set("observations",json.valueToTree(s.observations()));
-                Instant trade = null;
-                BigDecimal price = null;
-                for (MarketObservation o : s.observations()) {
-                    if (o.fields().get(Field.PRICE) instanceof Scalar scalar) {
-                        price = scalar.number();
-                        trade = o.clocks().lastTrade();
-                    }
-                }
-                boolean publish = !Set.of("ROSTER","RESPONSE","QUARANTINE").contains(s.product());
-                if (b != null && db.queryForList("""
-                        SELECT 1 FROM provider_instrument_mappings WHERE provider='DHAN'
-                        AND provider_instrument_id=? AND canonical_instrument_id=? AND mapping_version=?
-                        AND effective_to IS NULL AND validation_status='VALID' AND mapping_status='ACTIVE'
-                        FOR SHARE
-                        """, Long.toString(b.key().compositeToken()), id, b.version()).size() != 1)
-                    throw new IllegalStateException("Dhan mapping no longer active");
-                int inserted = db.update("""
-                        INSERT INTO dhan_acquisition(delivery,gateway,master,source_id,product,canonical,
-                            received_at,last_trade,price,evidence,original,topic)
-                        VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?) ON CONFLICT(delivery) DO NOTHING
-                        """,s.id(),owner.generation(),roster.master,s.source(),s.product(),id,
-                        Timestamp.from(s.receipt()),trade == null ? null : Timestamp.from(trade),
-                        price,doc.toString(),s.wire(),publish ? settings.topic() : null);
-                if (inserted == 0) {
-                    if (!Boolean.TRUE.equals(db.queryForObject("""
-                            SELECT evidence = ?::jsonb AND original IS NOT DISTINCT FROM ?::bytea
-                            FROM dhan_acquisition WHERE delivery=?
-                            """,Boolean.class,doc.toString(),s.wire(),s.id())))
-                        throw new IllegalStateException("Conflicting Dhan delivery");
-                } else {
-                    for (var o : s.observations()) if (!journal.append(o))
-                        throw new IllegalStateException("Dhan journal already contains detached delivery");
-                }
-            }
+            write(db,roster,batch);
             return batch.size();
         });
+    }
+
+    private void write(JdbcTemplate db, DhanRoster roster, List<Sample> batch) {
+        for (Sample s : batch) {
+            var b = s.binding();
+            var id = b == null ? null : b.canonical();
+            ObjectNode doc = json.createObjectNode().put("schema",1).put("provider","DHAN")
+                    .put("gateway",owner.generation()).put("sourceId",s.source().toString())
+                    .put("master",roster.master.toString()).put("tradingDate",roster.day.toString())
+                    .put("constituents",roster.config.constituentVersion()).put("product",s.product())
+                    .put("delivery",s.id()).put("receipt",s.receipt().toString()).put("analyticsEligible",false);
+            doc.set("binding",json.valueToTree(b));
+            doc.set("data",json.valueToTree(s.data()));
+            doc.set("observations",json.valueToTree(s.observations()));
+            Instant trade = null;
+            BigDecimal price = null;
+            for (MarketObservation o : s.observations()) {
+                if (o.fields().get(Field.PRICE) instanceof Scalar scalar) {
+                    price = scalar.number();
+                    trade = o.clocks().lastTrade();
+                }
+            }
+            boolean publish = !Set.of("ROSTER","RESPONSE","QUARANTINE").contains(s.product());
+            if (b != null && db.queryForList("""
+                    SELECT 1 FROM provider_instrument_mappings WHERE provider='DHAN'
+                    AND provider_instrument_id=? AND canonical_instrument_id=? AND mapping_version=?
+                    AND effective_to IS NULL AND validation_status='VALID' AND mapping_status='ACTIVE'
+                    FOR SHARE
+                    """, Long.toString(b.key().compositeToken()), id, b.version()).size() != 1)
+                throw new IllegalStateException("Dhan mapping no longer active");
+            int inserted = db.update("""
+                    INSERT INTO dhan_acquisition(delivery,gateway,master,source_id,product,canonical,
+                        received_at,last_trade,price,evidence,original,topic)
+                    VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?) ON CONFLICT(delivery) DO NOTHING
+                    """,s.id(),owner.generation(),roster.master,s.source(),s.product(),id,
+                    Timestamp.from(s.receipt()),trade == null ? null : Timestamp.from(trade),
+                    price,doc.toString(),s.wire(),publish ? settings.topic() : null);
+            if (inserted == 0) {
+                if (!Boolean.TRUE.equals(db.queryForObject("""
+                        SELECT evidence = ?::jsonb AND original IS NOT DISTINCT FROM ?::bytea
+                        FROM dhan_acquisition WHERE delivery=?
+                        """,Boolean.class,doc.toString(),s.wire(),s.id())))
+                    throw new IllegalStateException("Conflicting Dhan delivery");
+            } else {
+                for (var o : s.observations()) if (!journal.append(o))
+                    throw new IllegalStateException("Dhan journal already contains detached delivery");
+            }
+        }
     }
 
     Optional<JsonNode> quote(DhanRoster roster, DhanRoster.Binding binding, UUID source, String attempt) {

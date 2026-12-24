@@ -123,6 +123,14 @@ marketdata:
       # TICKER (RequestCode 15) | QUOTE (17) | FULL (21, includes 5-level depth + OI)
       subscription-mode: ${DHAN_SUBSCRIPTION_MODE:QUOTE}
       instruments-url: ${DHAN_INSTRUMENTS_URL:https://images.dhan.co/api-data/api-scrip-master.csv}
+      # Optional independent capture for the Dhan historical role (IST, off by default).
+      historical-master-cron: "${DHAN_HISTORICAL_MASTER_CRON:-}"
+      pro:
+        retry-initial: ${DHAN_MASTER_RETRY_INITIAL:PT5S}
+        retry-maximum: ${DHAN_MASTER_RETRY_MAXIMUM:PT2M}
+        retry-burst: ${DHAN_MASTER_RETRY_BURST:5}
+        retry-cooldown: ${DHAN_MASTER_RETRY_COOLDOWN:PT10M}
+        install-timeout-seconds: ${DHAN_MASTER_INSTALL_TIMEOUT_SECONDS:60}
       # Mandate section 10: Dhan's rolling-option historical endpoint (ATM-relative strike
       # series, never an exact-contract series). Off by default: this integration's request/
       # response shape cannot be credential-verified against live Dhan docs in this environment

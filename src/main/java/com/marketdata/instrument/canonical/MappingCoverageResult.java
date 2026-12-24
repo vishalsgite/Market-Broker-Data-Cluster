@@ -13,8 +13,18 @@ import java.util.UUID;
 public record MappingCoverageResult(
         MappingCoverageStatus status,
         UUID canonicalInstrumentId,
-        List<UUID> distinctCanonicalIds
+        List<UUID> distinctCanonicalIds,
+        HistoricalContracts.Selection vintage
 ) {
+    public MappingCoverageResult(MappingCoverageStatus status, UUID id, List<UUID> ids) {
+        this(status, id, ids, null);
+    }
+
+    public Optional<CanonicalInstrument> instrument(CanonicalInstrumentRepository catalog) {
+        if (!isFullyResolved()) return Optional.empty();
+        return vintage == null ? catalog.findById(canonicalInstrumentId) : Optional.of(vintage.instrument());
+    }
+
 
     public MappingCoverageResult {
         distinctCanonicalIds = List.copyOf(distinctCanonicalIds);

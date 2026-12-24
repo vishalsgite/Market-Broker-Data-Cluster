@@ -43,6 +43,7 @@ public class MasterOverlapTest {
         db.execute(specs.substring(specs.indexOf("CREATE TABLE instrument_contract_spec_versions"),
                 specs.indexOf("CREATE TABLE corporate_actions")));
         db.execute(migration("V47__allow_nontradable_index_sizes"));
+        db.execute(migration("V63__observed_specification_precision"));
         for (String ddl : List.of("V45__live_gateway_ownership","V54__gateway_generation",
                 "V55__quote_authority")) db.execute(migration(ddl));
     }
@@ -427,6 +428,70 @@ public class MasterOverlapTest {
                 assertTrue(ids.isEmpty());
                 assertEquals(1,r.db.queryForObject("SELECT count(*) FROM instrument_master_snapshot_runs WHERE total_persisted=1024",Integer.class));
                 System.out.println("R22 WIDE 1024,501,1024,0,0,1");
+            }
+        }
+    }
+
+    @Test void twoIndicesAndFutureRequireIndependentDatedApproval() throws Exception {
+        try (var pg=EmbeddedPostgres.builder().start()) {
+            var sql=new JdbcTemplate(pg.getPostgresDatabase());
+            migrate(sql);
+            sql.execute(migration("V62__historical_contract_authority"));
+            try (var r=new Run(pg.getPostgresDatabase())) {
+                var v=UUID.randomUUID();
+                var day=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+                var expiry=day.plusDays(17);
+                var tick=new BigDecimal("0.05");
+                var instruments=List.of(
+                        new Instrument(51001,v,101,"NIFTY 50","NIFTY 50",BigDecimal.ZERO,tick,1,
+                                InstrumentType.INDEX,"INDICES","NSE",true),
+                        new Instrument(51002,v,102,"INDIA VIX","INDIA VIX",BigDecimal.ZERO,tick,1,
+                                InstrumentType.INDEX,"INDICES","NSE",true),
+                        new Instrument(51003,v,103,"FUTURE","NIFTY",BigDecimal.ZERO,tick,65,
+                                InstrumentType.FUT,"NFO-FUT","NFO",true));
+                var futures=List.of(new DerivativeContract(51003,v,"NIFTY",expiry,null,null,65,tick,
+                        "FUTURES","FUTURE","NFO"));
+                r.repo.createMasterVersion(MasterVersionRecord.createInitial(v,"fixture://indices"));
+                r.repo.persistAndActivate(v,instruments,futures);
+                r.resolver.reloadCache(instruments,futures);
+                r.listener.onInstrumentMasterSynced(new InstrumentMasterSyncedEvent(v,instruments,futures));
+                r.join();
+                assertTrue(r.authority.ready(v));
+                var source=r.ctx.getBean(InstrumentMasterSnapshotRepository.class);
+                var run=source.startRun(ProviderName.DHAN,day);
+                var entries=new ArrayList<InstrumentMasterSnapshotRepository.PendingEntry>();
+                var csv="""
+                        SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,SEM_TICK_SIZE
+                        NSE,I,1,INDEX,NIFTY 50,1,,,,5
+                        NSE,I,2,INDEX,INDIA VIX,1,,,,5
+                        NSE,D,1,FUTIDX,NIFTY-F,65,%s,,,5
+                        """.formatted(expiry);
+                com.marketdata.instrument.dhan.DhanScripMasterParser.parse(new java.io.ByteArrayInputStream(
+                        csv.getBytes(java.nio.charset.StandardCharsets.UTF_8)),e -> entries.add(
+                        new InstrumentMasterSnapshotRepository.PendingEntry(
+                                Long.toString(e.key().compositeToken()),e.attributes())));
+                source.completeRun(run,3,source.appendEntries(run,ProviderName.DHAN,day,entries));
+                var history=new HistoricalContracts(sql);
+                var start=sql.queryForObject("SELECT clock_timestamp()",java.sql.Timestamp.class);
+                var end=java.sql.Timestamp.from(start.toInstant().plusNanos(1000));
+                for (int key=1;key<=3;key++) {
+                    var token=51000L+key;
+                    var kite=history.resolve(ProviderName.KITE,token,start.toInstant(),end.toInstant()).orElseThrow();
+                    var activation=kite.bindings().getFirst().activation();
+                    assertEquals(key==3 ? InstrumentClass.FUTURE : InstrumentClass.INDEX,kite.instrument().instrumentClass());
+                    assertEquals(instruments.get(key-1).tradingSymbol(),kite.instrument().tradingSymbol());
+                    assertTrue(history.resolve(ProviderName.DHAN,token,start.toInstant(),end.toInstant()).isEmpty());
+                    if (key==1) assertThrows(org.springframework.dao.DataAccessException.class,() -> sql.queryForObject(
+                            "SELECT approve_dhan_chart(?,51001,?,'IDX_I',2,'INDEX',?,?,'wrong index')",
+                            java.sql.Timestamp.class,activation,run,start,end));
+                    sql.queryForObject("SELECT approve_dhan_chart(?,?,?,?,?,?,?,?,'fixture:exchange-pair')",
+                            java.sql.Timestamp.class,activation,token,run,key==3?"NSE_FNO":"IDX_I",key==3?1:key,
+                            key==3?"FUTIDX":"INDEX",start,end);
+                    var dhan=history.resolve(ProviderName.DHAN,token,start.toInstant(),end.toInstant()).orElseThrow();
+                    assertEquals(kite.instrument(),dhan.instrument());
+                    assertEquals(key==3?expiry:null,dhan.instrument().expiryDate());
+                    assertEquals(key==3?"NSE_FNO":"IDX_I",dhan.bindings().getFirst().segment());
+                }
             }
         }
     }

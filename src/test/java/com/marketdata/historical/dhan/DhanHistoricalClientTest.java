@@ -62,7 +62,7 @@ class DhanHistoricalClientTest {
         meters = new SimpleMeterRegistry();
         properties = dhanProperties("SECOND", "INCLUSIVE", true, "test-token");
         client = new DhanHistoricalClient(properties, transport, resolver, meters);
-        when(resolver.resolve(TOKEN)).thenReturn(mapping(InstrumentType.EQ, null));
+        when(resolver.resolve(eq(TOKEN),any(),any())).thenReturn(mapping(InstrumentType.EQ, null));
     }
 
     @Test
@@ -329,7 +329,7 @@ class DhanHistoricalClientTest {
 
     @Test
     void rejectsExpiredDerivativeContractsAndHealthDoesNotProbeTheProvider() {
-        when(resolver.resolve(TOKEN)).thenReturn(new DhanInstrumentMapping(TOKEN, UUID.randomUUID(),
+        when(resolver.resolve(eq(TOKEN),any(),any())).thenReturn(new DhanInstrumentMapping(TOKEN, UUID.randomUUID(),
                 "SEC-1", "NSE_FNO", "OPTIDX", "NFO", "NFO-OPT", "INDEX", "INDEX-OLD",
                 InstrumentType.CE, LocalDate.of(2024, 1, 25), new BigDecimal("100"),
                 OptionType.CE, 50, new BigDecimal("0.05")));
@@ -513,6 +513,9 @@ class DhanHistoricalClientTest {
     @Configuration
     @Import({KiteHistoricalClientImpl.class, DhanHistoricalClient.class, DhanRequestRateLimiter.class})
     static class ProviderConditions {
+        @Bean com.marketdata.instrument.canonical.HistoricalContracts vintages() {
+            return mock(com.marketdata.instrument.canonical.HistoricalContracts.class);
+        }
         @Bean com.marketdata.instrument.canonical.CanonicalInstrumentMappingService identity() {
             return mock(com.marketdata.instrument.canonical.CanonicalInstrumentMappingService.class);
         }
@@ -533,7 +536,7 @@ class DhanHistoricalClientTest {
         var option=new DhanInstrumentMapping(TOKEN,UUID.randomUUID(),"SEC-1","NSE_FNO","OPTIDX",
                 "NFO","NFO-OPT","INDEX","INDEX25000CE",InstrumentType.CE,expiry,new BigDecimal("25000"),
                 OptionType.CE,50,new BigDecimal("0.05"));
-        when(resolver.resolve(TOKEN)).thenReturn(option);
+        when(resolver.resolve(eq(TOKEN),any(),any())).thenReturn(option);
         var from=expiry.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
         when(transport.post(anyString(),anyString(),any())).thenReturn(response(Long.toString(from.getEpochSecond())));
         boolean rejected=false;

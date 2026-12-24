@@ -110,4 +110,38 @@ class DhanInstrumentMappingSyncServiceSnapshotTest {
 
         assertEquals(1, summary.registered());
     }
+
+    @Test
+    void malformedRosterCannotQualifyALaterHistoricalRequest() {
+        when(snapshotRecorder.beginSnapshot(ProviderName.DHAN)).thenReturn(session);
+        String csv = DhanScripMasterParserTest.csv(DhanScripMasterParserTest.EQUITY,
+                DhanScripMasterParserTest.OPTION.replace("35000","invalid"));
+        when(instrumentProvider.downloadInstrumentsStream()).thenReturn(
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+        var service = new DhanInstrumentMappingSyncService(
+                mappingService, DhanTestProperties.liveEnabled(), instrumentProvider, snapshotRecorder);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,service::downloadRoster);
+        verify(session).fail("Dhan acquisition incomplete");
+        org.mockito.Mockito.verifyNoInteractions(mappingService);
+    }
+
+    @Test
+    void chartRoleCapturesWithoutActivatingLiveMappings() {
+        var config = mock(com.marketdata.config.application.ApplicationProperties.class,org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        when(config.historical().enabled()).thenReturn(true);
+        when(config.provider().dhan().enabled()).thenReturn(true);
+        when(snapshotRecorder.beginSnapshot(ProviderName.DHAN)).thenReturn(session);
+        when(instrumentProvider.downloadInstrumentsStream()).thenReturn(new ByteArrayInputStream(
+                DhanScripMasterParserTest.csv(DhanScripMasterParserTest.EQUITY).getBytes(StandardCharsets.UTF_8)));
+        var service = new DhanInstrumentMappingSyncService(mappingService,config,instrumentProvider,snapshotRecorder);
+        service.archiveForCharts();
+        org.mockito.Mockito.verifyNoInteractions(instrumentProvider);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"historical","dhan");
+        service.archiveForCharts();
+        verify(session).complete(1);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"live","DHAN");
+        service.archiveForCharts();
+        verify(instrumentProvider,times(1)).downloadInstrumentsStream();
+        org.mockito.Mockito.verifyNoInteractions(mappingService);
+    }
 }

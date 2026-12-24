@@ -242,8 +242,9 @@ public class DatasetManifestService {
         // A -> unmapped -> A history -- both produce exactly one distinct id. Use the
         // continuous-coverage check instead, which additionally detects that gap as well as
         // A -> B -> A / overlapping-conflict identity transitions.
-        MappingCoverageResult coverage = canonicalMappingService.resolveMappingCoverage(
-                providerName.get(), tokenStr, job.startTime(), job.endTime());
+        MappingCoverageResult coverage = providerName.get() == ProviderName.DHAN
+                ? canonicalMappingService.historicalCoverage(ProviderName.DHAN, job.instrumentToken(), job.startTime(), job.endTime())
+                : canonicalMappingService.resolveMappingCoverage(providerName.get(), tokenStr, job.startTime(), job.endTime());
 
         return switch (coverage.status()) {
             case FULLY_RESOLVED -> coverage.canonicalInstrumentId();

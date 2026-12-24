@@ -44,6 +44,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DhanAcquisitionTest {
+    @org.springframework.boot.test.context.TestConfiguration
+    @org.springframework.transaction.annotation.EnableTransactionManagement
+    static class Transactions {}
+
     static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Kolkata"));
     static final LocalDate EXPIRY = TODAY.plusDays(6);
     static final int TRADE = (int)TODAY.atTime(10,0).atZone(ZoneId.of("Asia/Kolkata")).toEpochSecond();
@@ -62,10 +66,12 @@ class DhanAcquisitionTest {
             NSE,D,35,OPTIDX,ROOT-OLD,65,2000-01-01,25050,PE,5,M
             """.formatted(EXPIRY);
 
-    static DhanSettings settings() {
+    static DhanSettings settings() { return settings(false); }
+
+    private static DhanSettings settings(boolean recovery) {
         return new DhanSettings("SPOT","VIX","ROOT","test-1", List.of("STOCK"),1,1,1,List.of(),0,0,
                 List.of("STOCK"),List.of("ROOT-FUT"),List.of("SPOT","STOCK"),4,Duration.ofSeconds(4),
-                true,false,EnumSet.allOf(DhanSettings.Product.class),List.of("RSI_14"),"5",10,
+                true,false,recovery ? Set.of(DhanSettings.Product.LTP) : EnumSet.allOf(DhanSettings.Product.class),List.of("RSI_14"),"5",10,
                 Duration.ofMinutes(1),Duration.ofMinutes(5),TOPIC);
     }
 
@@ -93,6 +99,21 @@ class DhanAcquisitionTest {
     }
 
     @Test void configuredSocketToSqlKafkaAndRestArchive() throws Exception {
+        exercise(false);
+    }
+
+    @Test void scheduledRefreshRecoversWithoutAnotherNotification() throws Exception {
+        exercise(true);
+    }
+
+    private static void tick(DhanGateway gateway) throws Exception {
+        var busy = (java.util.concurrent.atomic.AtomicBoolean)ReflectionTestUtils.getField(gateway,"scheduling");
+        gateway.tick();
+        org.awaitility.Awaitility.await().pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(1))
+                .atMost(Duration.ofSeconds(20)).until(() -> !busy.get());
+    }
+
+    private void exercise(boolean recovery) throws Exception {
         var broker = new EmbeddedKafkaKraftBroker(1,1,TOPIC);
         broker.afterPropertiesSet();
         try (var pg = EmbeddedPostgres.builder().start(); var ctx = new AnnotationConfigApplicationContext()) {
@@ -106,7 +127,7 @@ class DhanAcquisitionTest {
             var mapping = new CanonicalInstrumentMappingServiceImpl(new JdbcCanonicalInstrumentRepository(named),
                     new JdbcProviderInstrumentMappingRepository(named),event -> {});
             var props = DhanTestProperties.with(DhanTestProperties.liveDhan("fixture","123",1,12,"FULL"));
-            var settings = settings();
+            var settings = settings(recovery);
             var loader = mock(DhanInstrumentMappingSyncService.class);
             var entries = new ArrayList<DhanScripMasterParser.Entry>();
             DhanScripMasterParser.parse(new ByteArrayInputStream(CSV.getBytes(StandardCharsets.UTF_8)),entries::add);
@@ -116,6 +137,16 @@ class DhanAcquisitionTest {
             var http = mock(HttpClient.class);
             var builder = mock(WebSocket.Builder.class,RETURNS_SELF);
             when(http.newWebSocketBuilder()).thenReturn(builder);
+            if (recovery) {
+                @SuppressWarnings("unchecked")
+                HttpResponse<byte[]> ltp = mock(HttpResponse.class);
+                when(ltp.statusCode()).thenReturn(200);
+                when(ltp.body()).thenReturn("""
+                        {"data":{"IDX_I":{"11":{"last_price":25000.15},"12":{"last_price":14.1}},
+                        "NSE_EQ":{"11":{"last_price":150}},"NSE_FNO":{"21":{"last_price":25001}}}}
+                        """.getBytes(StandardCharsets.UTF_8));
+                doReturn(ltp).when(http).send(any(),any());
+            }
             when(builder.buildAsync(any(),any())).thenAnswer(inv -> {
                 WebSocket.Listener listener = inv.getArgument(1);
                 var socket = mock(WebSocket.class);
@@ -131,11 +162,15 @@ class DhanAcquisitionTest {
             var producer = new KafkaProducerConfig(JSON,kafka).durableKafkaTemplate();
             TestPropertySourceUtils.addInlinedPropertiesToEnvironment(ctx,"marketdata.provider.live-selection=DHAN");
             var beans = ctx.getBeanFactory();
+            beans.setConversionService(new org.springframework.boot.convert.ApplicationConversionService());
             beans.registerSingleton("liveGatewayOwnership",owner);
             beans.registerSingleton("durableKafkaTemplate",producer);
             beans.registerSingleton("wsHttpClient",http);
             beans.registerSingleton("mapper",JSON);
             beans.registerSingleton("db",db);
+            beans.registerSingleton("transactionManager",
+                    new org.springframework.jdbc.datasource.DataSourceTransactionManager(db.getDataSource()));
+            ctx.register(Transactions.class);
             beans.registerSingleton("config",props);
             beans.registerSingleton("settings",settings);
             beans.registerSingleton("master",loader);
@@ -164,6 +199,105 @@ class DhanAcquisitionTest {
             verify(clients.get(1)).sendText(contains("\"SecurityId\":\"21\""),eq(true));
             verify(clients.get(2)).sendText(contains("\"InstrumentCount\":1"),eq(true));
             verify(clients.get(3)).sendText(contains("\"InstrumentCount\":2"),eq(true));
+            if (recovery) {
+                var downloads = new java.util.concurrent.atomic.AtomicInteger();
+                doAnswer(call -> {
+                    if (downloads.incrementAndGet()==1) throw new java.io.UncheckedIOException(new IOException("fixture"));
+                    return entries;
+                }).when(loader).downloadRoster();
+                gateway.retryPolicy(Duration.ofSeconds(1),Duration.ofSeconds(2),3,Duration.ofSeconds(10));
+                var start = Instant.ofEpochSecond(TRADE);
+                java.util.function.LongConsumer at = offset -> ReflectionTestUtils.setField(gateway,"clock",
+                        Clock.fixed(start.plusSeconds(offset),ZoneOffset.UTC));
+                at.accept(0);
+                gateway.requestMaster();
+                tick(gateway);
+                assertTrue(gateway.canConnect());
+                assertEquals("RETRY_PENDING",gateway.health().getDetails().get("master"));
+                for (int i=0;i<59;i++) tick(gateway);
+                assertEquals(1,downloads.get());
+                assertEquals(4,sockets.size());
+                at.accept(1);
+                tick(gateway);
+                assertEquals(2,downloads.get());
+                assertEquals(8,sockets.size());
+                assertTrue(gateway.canConnect());
+                assertEquals("INSTALLED",gateway.health().getDetails().get("master"));
+                System.out.println("E06 REFRESH initial=4 retained=true cycles=60 autonomous=1 available=true");
+                verify(clients.get(4),never()).sendText(contains("\"SecurityId\":\"31\""),eq(true));
+                when(clients.get(4).sendText(contains("\"RequestCode\":21"),eq(true)))
+                        .thenReturn(CompletableFuture.failedFuture(new IOException("ambiguous")));
+                sockets.get(4).onBinary(clients.get(4),packet(2,16,0,11).putFloat(25000).putInt(0).flip(),true);
+                tick(gateway);
+                assertFalse(gateway.canConnect());
+                assertEquals("RETRY_PENDING",gateway.health().getDetails().get("master"));
+                at.accept(2);
+                tick(gateway);
+                assertEquals(12,sockets.size());
+                var replacement = (DhanRoster)ReflectionTestUtils.getField(gateway,"current");
+                assertSame(replacement,ReflectionTestUtils.getField(ReflectionTestUtils.getField(gateway,"rest"),"active"));
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(15)).until(() -> {
+                    tick(gateway);
+                    return db.queryForObject("""
+                            SELECT count(*) FROM dhan_acquisition WHERE product='REST_LTP'
+                              AND master=? AND canonical=? AND evidence#>>'{data,result,last_price}'='25000.15'
+                            """,Integer.class,replacement.master,replacement.spot().canonical()) == 1;
+                });
+                verify(clients.get(9)).sendText(contains("\"SecurityId\":\"21\""),eq(true));
+                verify(clients.get(10)).sendText(contains("\"InstrumentCount\":1"),eq(true));
+                verify(clients.get(11)).sendText(contains("\"InstrumentCount\":2"),eq(true));
+                verify(clients.get(8),never()).sendText(contains("\"SecurityId\":\"31\""),eq(true));
+                sockets.get(8).onBinary(clients.get(8),packet(2,16,0,11).putFloat(25000).putInt(0).flip(),true);
+                tick(gateway);
+                tick(gateway);
+                verify(clients.get(8),times(1)).sendText(contains("\"SecurityId\":\"31\""),eq(true));
+                assertEquals("UNRESOLVED",owner.health().getDetails().get("marketCoverage"));
+
+                var invalid = new ArrayList<DhanScripMasterParser.Entry>();
+                String incomplete = CSV.replace("NSE,E,11,","NSE,E,901,").replace("ROOT-PUT2","OTHER-PUT2");
+                DhanScripMasterParser.parse(new ByteArrayInputStream(incomplete.getBytes(StandardCharsets.UTF_8)),invalid::add);
+                doReturn(invalid).when(loader).downloadRoster();
+                gateway.requestMaster();
+                tick(gateway);
+                assertEquals("CANDIDATE_REJECTED",gateway.health().getDetails().get("master"));
+                assertSame(replacement,ReflectionTestUtils.getField(gateway,"current"));
+                assertEquals(0,db.queryForObject("""
+                        SELECT count(*) FROM provider_instrument_mappings
+                        WHERE provider='DHAN' AND provider_instrument_id=?
+                        """,Integer.class,Long.toString((1L<<32)|901L)));
+                assertEquals(3,count(db,"dhan_acquisition where product='ROSTER'"));
+                var attempts = new java.util.concurrent.atomic.AtomicInteger();
+                doAnswer(call -> {
+                    attempts.incrementAndGet();
+                    throw new java.io.UncheckedIOException(new IOException("offline"));
+                }).when(loader).downloadRoster();
+                at.accept(20);
+                tick(gateway);
+                assertEquals(0,attempts.get());
+                gateway.requestMaster();
+                for (long seconds : new long[]{20,21,22,23,32}) {
+                    at.accept(seconds);
+                    if (seconds==32) gateway.requestMaster();
+                    tick(gateway);
+                }
+                assertEquals(3,attempts.get());
+                assertEquals(12,sockets.size());
+                at.accept(33);
+                tick(gateway);
+                assertEquals(4,attempts.get());
+                at.accept(86400);
+                tick(gateway);
+                assertFalse(gateway.canConnect());
+                assertNull(ReflectionTestUtils.getField(gateway,"current"));
+                assertEquals(1,GatewayGenerationTest.fence(db,owner.executionId(),owner.generation()));
+                owner.checkRegistration();
+                at.accept(86500);
+                tick(gateway);
+                assertEquals(5,attempts.get());
+                assertEquals(12,sockets.size());
+                ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy();
+                return;
+            }
             var listener = sockets.getFirst();
             var ws = clients.getFirst();
             listener.onBinary(ws,packet(2,16,0,11).putFloat(25000.25f).putInt(0).flip(),true);

@@ -107,7 +107,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
             throw new HistoricalClientException("Dhan historical continuous-contract requests are unsupported");
         }
         Integer dhanInterval = interval(interval);
-        DhanInstrumentMapping mapping = mappingResolver.resolve(instrumentToken);
+        DhanInstrumentMapping mapping = mappingResolver.resolve(instrumentToken,from,to);
         if ((mapping.identityInstrumentType() == InstrumentType.CE
                 || mapping.identityInstrumentType() == InstrumentType.PE
                 || mapping.identityInstrumentType() == InstrumentType.FUT)

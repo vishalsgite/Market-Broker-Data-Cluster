@@ -233,4 +233,64 @@ class JdbcInstrumentContractSpecHistoryRepositoryPostgresTest {
         assertThat(repository.resolveAsOf(canonicalInstrumentId, ProviderName.KITE, first.plusSeconds(1)))
                 .get().extracting(InstrumentContractSpecVersion::lotSize).isEqualTo(250);
     }
+
+    @Test
+    void nextLotAndTickMustNotLeakAcrossTheLastNanosecond() {
+        Instant change = Instant.parse("2026-01-02T04:00:00.123456Z");
+        repository.appendIfChanged(canonicalInstrumentId, ProviderName.KITE, "101", 75,
+                new BigDecimal("0.05"), ContractTradingStatus.ACTIVE, "INR", change.minusSeconds(60), "before");
+        repository.appendIfChanged(canonicalInstrumentId, ProviderName.KITE, "101", 65,
+                new BigDecimal("0.10"), ContractTradingStatus.ACTIVE, "INR", change, "after");
+        var before = change.minusNanos(1);
+        var single = repository.resolveAsOf(canonicalInstrumentId,ProviderName.KITE,before).orElseThrow();
+        var batch = repository.resolveObservedBatch(java.util.List.of(canonicalInstrumentId),ProviderName.KITE,before);
+        System.out.printf("E06 SPEC before single=%d batch=%d tick=%s%n",single.lotSize(),batch.getFirst().lotSize(),single.tickSize());
+        assertThat(single.lotSize()).isEqualTo(75);
+        assertThat(single.tickSize()).isEqualByComparingTo("0.05");
+        assertThat(batch).containsExactly(single);
+        var after = repository.resolveAsOf(canonicalInstrumentId,ProviderName.KITE,change).orElseThrow();
+        assertThat(after.lotSize()).isEqualTo(65);
+        assertThat(after.tickSize()).isEqualByComparingTo("0.10");
+        assertThat(repository.resolveObservedBatch(java.util.List.of(canonicalInstrumentId),ProviderName.KITE,change))
+                .containsExactly(after);
+    }
+
+    @Test
+    void populatedUpgradeAndSubMicrosecondObservationKeepTheirOwnClocks() throws Exception {
+        var base = java.nio.file.Path.of("src/main/resources/db/migration");
+        var ddl = java.nio.file.Files.readString(base.resolve("V41__reference_data_foundation.sql"));
+        try (var connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            var jdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection,true));
+            jdbc.execute("CREATE SCHEMA earlier");
+            jdbc.execute("SET LOCAL search_path = earlier, public");
+            jdbc.execute(ddl.substring(ddl.indexOf("CREATE TABLE instrument_contract_spec_versions"),
+                    ddl.indexOf("CREATE TABLE corporate_actions")));
+            jdbc.update("""
+                    INSERT INTO instrument_contract_spec_versions(canonical_instrument_id,provider,provider_instrument_id,
+                        lot_size,tick_size,effective_from,source_observed_at,source_lineage)
+                    VALUES (?,'KITE','101',75,0.05,'2026-01-01 00:00Z','2026-01-01 00:00Z','earlier')
+                    """,canonicalInstrumentId);
+            jdbc.execute(java.nio.file.Files.readString(base.resolve("V63__observed_specification_precision.sql")));
+            var upgraded = new JdbcInstrumentContractSpecHistoryRepository(new NamedParameterJdbcTemplate(jdbc));
+            var changed = Instant.parse("2026-01-02T04:00:00.123456231Z");
+            upgraded.appendIfChanged(canonicalInstrumentId, ProviderName.KITE,"101",65,new BigDecimal("0.10"),
+                    ContractTradingStatus.ACTIVE,"INR",changed,"latest");
+            var prior = upgraded.resolveAsOf(canonicalInstrumentId,ProviderName.KITE,changed.minusNanos(1)).orElseThrow();
+            assertThat(prior.lotSize()).isEqualTo(75);
+            assertThat(prior.effectiveTo()).isEqualTo(changed);
+            var successor = upgraded.resolveAsOf(canonicalInstrumentId,ProviderName.KITE,changed).orElseThrow();
+            assertThat(successor.lotSize()).isEqualTo(65);
+            assertThat(successor.sourceObservedAt()).isEqualTo(changed);
+            assertThat(upgraded.resolveObservedBatch(java.util.List.of(canonicalInstrumentId),ProviderName.KITE,changed))
+                    .containsExactly(successor);
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> upgraded.appendIfChanged(
+                    canonicalInstrumentId,ProviderName.KITE,"101",20,new BigDecimal("0.10"),
+                    ContractTradingStatus.ACTIVE,"INR",changed.plusNanos(1),"collision"));
+            assertThat(upgraded.history(canonicalInstrumentId,ProviderName.KITE)).hasSize(2);
+            assertThat(upgraded.resolveAsOf(canonicalInstrumentId,ProviderName.KITE,changed.plusNanos(1)))
+                    .contains(successor);
+            connection.rollback();
+        }
+    }
 }

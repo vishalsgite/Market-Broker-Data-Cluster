@@ -29,8 +29,35 @@ public class DhanInstrumentMappingResolver {
         this.instruments = instruments;
     }
 
+    public DhanInstrumentMapping resolve(long token, java.time.Instant from, java.time.Instant to) {
+        if (identity == null) return resolve(token); // standalone V10 validation
+        return approved(token,selection(token,from,to));
+    }
+
+    private com.marketdata.instrument.canonical.HistoricalContracts.Selection selection(
+            long token, java.time.Instant from, java.time.Instant to) {
+        var range = identity.historicalCoverage(com.marketdata.instrument.canonical.ProviderName.DHAN,token,from,to);
+        if (!range.isFullyResolved() || range.vintage()==null)
+            throw new HistoricalClientException("Dhan mapping_missing: no approved chart binding for period");
+        return range.vintage();
+    }
+
+    private DhanInstrumentMapping approved(long token,
+            com.marketdata.instrument.canonical.HistoricalContracts.Selection selection) {
+        var c = selection.instrument();
+        var key = selection.bindings().getFirst();
+        var mapping = new DhanInstrumentMapping(token,key.version(),key.securityId(),key.segment(),key.family(),
+                c.exchange(),c.segment(),c.expiryDate()==null ? null : c.underlying(),c.tradingSymbol(),
+                selection.type(),c.expiryDate(),c.strikePrice(),c.optionType(),c.lotSize(),c.tickSize());
+        return validate(token,List.of(mapping));
+    }
+
+    /** Diagnostic read of pre-V62 reference data. Insufficient for a chart request. */
     public DhanInstrumentMapping resolve(long token) {
-        List<DhanInstrumentMapping> found = mappings.findByInstrumentToken(token);
+        return validate(token, mappings.findByInstrumentToken(token));
+    }
+
+    private DhanInstrumentMapping validate(long token, List<DhanInstrumentMapping> found) {
         if (found == null || found.isEmpty()) {
             throw new HistoricalClientException("Dhan mapping_missing: no configured provider mapping for canonical instrument");
         }
@@ -99,10 +126,15 @@ public class DhanInstrumentMappingResolver {
     @org.springframework.beans.factory.annotation.Autowired
     private com.marketdata.instrument.canonical.CanonicalInstrumentMappingService identity;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.instrument.canonical.HistoricalContracts vintages;
+
     public void requireWindow(DhanInstrumentMapping mapping, java.time.Instant from, java.time.Instant to) {
-        if (identity == null || !identity.historicalCoverage(com.marketdata.instrument.canonical.ProviderName.DHAN,
-                mapping.instrumentToken(), from, to).isFullyResolved()
-                || !mapping.equals(resolve(mapping.instrumentToken())))
+        if (identity == null || vintages == null)
             throw new HistoricalClientException("Dhan historical period identity unavailable");
+        var selected = selection(mapping.instrumentToken(),from,to);
+        if (!mapping.equals(approved(mapping.instrumentToken(), selected))
+                || !vintages.currentDhanKey(selected.bindings().getFirst()))
+            throw new HistoricalClientException("Dhan chart key unavailable or reassigned");
     }
 }

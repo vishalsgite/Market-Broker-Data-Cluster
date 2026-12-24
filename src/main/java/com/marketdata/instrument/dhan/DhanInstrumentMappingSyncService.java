@@ -88,14 +88,34 @@ public class DhanInstrumentMappingSyncService {
     private String live = "KITE";
 
     // The operational gateway installs exactly the master used to plan subscriptions.
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.historical-selection:kite}")
+    private String historical = "kite";
+
+    /** Opt-in snapshot capture for a historical-only role. No live mapping or subscription. */
+    @org.springframework.scheduling.annotation.Scheduled(
+            cron="${marketdata.provider.dhan.historical-master-cron:-}", zone="Asia/Kolkata")
+    void archiveForCharts() {
+        if (!"DHAN".equalsIgnoreCase(historical) || "DHAN".equalsIgnoreCase(live)
+                || !properties.historical().enabled() || !properties.provider().dhan().enabled()) return;
+        downloadRoster();
+    }
+
     public synchronized java.util.List<DhanScripMasterParser.Entry> downloadRoster() {
         var rows = new java.util.ArrayList<DhanScripMasterParser.Entry>();
         var archive = beginSnapshotSafely(ProviderName.DHAN);
-        DhanScripMasterParser.parse(instrumentProvider.downloadInstrumentsStream(), entry -> {
-            rows.add(entry);
-            recordSnapshotEntrySafely(archive,Long.toString(entry.key().compositeToken()),entry.attributes());
-        });
-        completeSnapshotSafely(archive,rows.size());
+        try {
+            var stats = DhanScripMasterParser.parse(instrumentProvider.downloadInstrumentsStream(), entry -> {
+                rows.add(entry);
+                recordSnapshotEntrySafely(archive,Long.toString(entry.key().compositeToken()),entry.attributes());
+            });
+            if (stats.skippedMalformed() != 0 || rows.isEmpty())
+                throw new IllegalArgumentException("Invalid Dhan master entries");
+            completeSnapshotSafely(archive,rows.size());
+        } catch (RuntimeException failure) {
+            try { archive.fail("Dhan acquisition incomplete"); }
+            catch (RuntimeException ignored) { log.warn("Dhan snapshot unavailable"); }
+            throw failure;
+        }
         return rows;
     }
 
@@ -155,7 +175,7 @@ public class DhanInstrumentMappingSyncService {
             recordSnapshotEntrySafely(snapshotSession, providerInstrumentId, entry.attributes());
             snapshotted.incrementAndGet();
         });
-        completeSnapshotSafely(snapshotSession, snapshotted.get());
+        completeSnapshotSafely(snapshotSession, snapshotted.get()+stats.skippedMalformed());
         SyncSummary summary = new SyncSummary(stats.rows(), registered.get(), invalid.get(), failed.get(),
                 stats.skippedUnsupported(), stats.skippedMalformed());
         log.info("Dhan scrip master mapping sync from {} complete: {}", instrumentProvider.getSourceUrl(), summary);

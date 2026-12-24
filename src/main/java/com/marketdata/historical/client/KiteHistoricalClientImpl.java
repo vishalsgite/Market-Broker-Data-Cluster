@@ -37,6 +37,22 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
                     .toFormatter();
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.instrument.canonical.HistoricalContracts vintages;
+
+    // A fixed chart request names only a token on the wire. Its current holder
+    // must corroborate the independently qualified historical range.
+    private java.util.UUID fixedContract(long token, Instant from, Instant to) {
+        if (vintages == null) return null; // standalone transport adapter
+        var historical = vintages.resolve(providerName(), token, from, to)
+                .orElseThrow(() -> new HistoricalClientException("Kite historical contract unavailable"));
+        var now = Instant.now();
+        var id = historical.instrument().canonicalInstrumentId();
+        return vintages.resolve(providerName(), token, now, now.plusNanos(1))
+                .map(current -> current.instrument().canonicalInstrumentId()).filter(id::equals)
+                .orElseThrow(() -> new HistoricalClientException("Kite chart key expired or reassigned"));
+    }
+
     private final BrokerSessionClient sessions;
     private final HistoricalRateLimiter rateLimiter;
     private final ApplicationProperties properties;
@@ -70,6 +86,7 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
         if (continuous) {
             throw new HistoricalClientException("Continuous futures cannot be attached to one fixed contract");
         }
+        var pinned = fixedContract(instrumentToken, from, to);
         rateLimiter.acquirePermit();
         var credentials = sessions.current()
                 .orElseThrow(() -> new HistoricalClientException("Cannot query Historical API: No valid active session token"));
@@ -92,6 +109,8 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
                     fetchOpenInterest
             );
 
+            if (!java.util.Objects.equals(pinned, fixedContract(instrumentToken, from, to)))
+                throw new HistoricalClientException("Kite chart identity changed during request");
             return mapToHistoricalCandles(instrumentToken, interval, rawData, fetchOpenInterest);
         } catch (KiteException ke) {
             if (ke instanceof TokenException && ke.code == 403) {

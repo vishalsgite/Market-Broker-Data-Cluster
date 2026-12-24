@@ -50,7 +50,7 @@ public class HistoricalArchiveEventPublisher {
         UUID id = range.canonicalInstrumentId();
         if (pinned != null && !id.equals(pinned))
             throw new IllegalStateException("Archive identity differs from captured identity");
-        return canonicalInstrumentRepository.findById(id)
+        return range.instrument(canonicalInstrumentRepository)
                 .filter(instrument -> id.equals(instrument.canonicalInstrumentId()))
                 .orElseThrow(() -> new IllegalStateException("Missing canonical instrument for archive"));
     }

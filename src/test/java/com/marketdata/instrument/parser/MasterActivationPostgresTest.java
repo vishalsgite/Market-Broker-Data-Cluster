@@ -94,6 +94,7 @@ class MasterActivationPostgresTest {
             sql.execute(v41.substring(v41.indexOf("CREATE TABLE instrument_contract_spec_versions"),
                     v41.indexOf("CREATE TABLE corporate_actions")));
             sql.execute(ddl("V47__allow_nontradable_index_sizes"));
+        sql.execute(ddl("V63__observed_specification_precision"));
             context.register(Transactions.class);
             context.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(dataSource));
             context.registerBean(NamedParameterJdbcTemplate.class, () -> new NamedParameterJdbcTemplate(dataSource));

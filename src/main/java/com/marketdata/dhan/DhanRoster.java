@@ -79,6 +79,14 @@ final class DhanRoster {
                 strikes.computeIfAbsent(a.expiryDate(),k -> new TreeSet<>()).add(id.strike());
             }
         }
+        // Validate the selected grid before registration commits, including strikes
+        // not yet subscribed. A later ATM move must not discover a missing side.
+        for (var contract : contracts.keySet()) {
+            for (var side : OptionType.values()) {
+                if (!contracts.containsKey(new Contract(contract.expiry(),contract.strike(),side)))
+                    throw new IllegalArgumentException("Dhan master has an incomplete option pair");
+            }
+        }
         require(config.spot(),INDEX);
         if (config.context() != null && !config.context().isBlank()) require(config.context(),INDEX);
         for (String name : config.constituents()) require(name,EQUITY);

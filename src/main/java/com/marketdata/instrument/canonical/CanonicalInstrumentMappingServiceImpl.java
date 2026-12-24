@@ -35,6 +35,8 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
     // application requires the authority bean and installs the V56 schema.
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private org.springframework.jdbc.core.JdbcTemplate db;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private HistoricalContracts vintages;
     private final CanonicalInstrumentRepository canonicalInstrumentRepository;
     private final ProviderInstrumentMappingRepository mappingRepository;
     private final ApplicationEventPublisher eventPublisher;
@@ -207,12 +209,8 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
             return matches.size()==1 ? Optional.of(matches.getFirst().canonicalId()) : Optional.empty();
         }
         List<ProviderInstrumentMapping> history = mappingRepository.findMappingHistory(provider, providerInstrumentId);
-        for (ProviderInstrumentMapping mapping : history) {
-            if (isResolvableAsOfHistorically(mapping, asOf)) {
-                return Optional.of(mapping.canonicalInstrumentId());
-            }
-        }
-        return Optional.empty();
+        var matching = history.stream().filter(m -> isResolvableAsOfHistorically(m, asOf)).limit(2).toList();
+        return matching.size() == 1 ? Optional.of(matching.getFirst().canonicalInstrumentId()) : Optional.empty();
     }
 
     private static boolean isResolvableAsOfHistorically(ProviderInstrumentMapping mapping, Instant asOf) {
@@ -461,6 +459,10 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
 
     @Override
     public MappingCoverageResult historicalCoverage(ProviderName provider, long token, Instant from, Instant to) {
+        if (vintages != null && (provider == ProviderName.KITE || provider == ProviderName.DHAN))
+            return vintages.resolve(provider, token, from, to).map(HistoricalContracts.Selection::coverage)
+                    .orElseGet(MappingCoverageResult::noMapping);
+        // Compatibility for standalone pre-V62 readers. Never retry an unresolved V62 query against V10.
         if (provider == ProviderName.KITE)
             return resolveMappingCoverage(provider, Long.toString(token), from, to);
         if (db == null || provider != ProviderName.DHAN || !from.isBefore(to))

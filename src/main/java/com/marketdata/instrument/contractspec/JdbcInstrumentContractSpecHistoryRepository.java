@@ -30,6 +30,23 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    // JDBC rounds fractional microseconds to nearest. That can move a cutoff
+    // into the next contract. Keep a conservative SQL clock plus its residual.
+    private static int delta(Instant value) {
+        int nanos = value.getNano() % 1000;
+        return nanos == 0 ? 0 : nanos - 1000;
+    }
+
+    private static Timestamp ceiling(Instant value) {
+        return Timestamp.from(value.minusNanos(delta(value)));
+    }
+
+    private static final String AT_CUTOFF = """
+            AND (effective_from, start_delta_ns) <= (:asOf, :delta)
+            AND (source_observed_at, start_delta_ns) <= (:asOf, :delta)
+            AND (effective_to IS NULL OR (effective_to, end_delta_ns) > (:asOf, :delta))
+            """;
+
     private static final RowMapper<InstrumentContractSpecVersion> ROW_MAPPER = (ResultSet rs, int rowNum) -> {
         try {
             Timestamp effTo = rs.getTimestamp("effective_to");
@@ -45,9 +62,9 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
                     rs.getDate("listing_date") == null ? null : rs.getDate("listing_date").toLocalDate(),
                     rs.getDate("delisting_date") == null ? null : rs.getDate("delisting_date").toLocalDate(),
                     rs.getString("currency"),
-                    rs.getTimestamp("effective_from").toInstant(),
-                    effTo == null ? null : effTo.toInstant(),
-                    rs.getTimestamp("source_observed_at").toInstant(),
+                    rs.getTimestamp("effective_from").toInstant().plusNanos(rs.getInt("start_delta_ns")),
+                    effTo == null ? null : effTo.toInstant().plusNanos(rs.getInt("end_delta_ns")),
+                    rs.getTimestamp("source_observed_at").toInstant().plusNanos(rs.getInt("start_delta_ns")),
                     pubAt == null ? null : pubAt.toInstant(),
                     rs.getString("source_lineage"),
                     rs.getInt("record_version"));
@@ -80,7 +97,7 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
                         canonicalInstrumentId, provider);
                 return;
             }
-            if (!observedAt.isAfter(current.effectiveFrom())) {
+            if (observedAt.isBefore(current.effectiveFrom())) {
                 // Stale/out-of-order observation (e.g. a replayed older sync run): never
                 // corrupts already-recorded history.
                 log.debug("Ignoring stale contract spec observation for {}/{} at {} (current effectiveFrom={})",
@@ -95,14 +112,18 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
             if (unchanged) {
                 return;
             }
-            jdbcTemplate.update("""
-                UPDATE instrument_contract_spec_versions SET effective_to = :effTo
+            if (ceiling(observedAt).equals(ceiling(current.effectiveFrom())))
+                throw new IllegalStateException("Conflicting contract specifications in one SQL microsecond");
+            int closed = jdbcTemplate.update("""
+                UPDATE instrument_contract_spec_versions SET effective_to = :effTo, end_delta_ns = :delta
                 WHERE canonical_instrument_id = :id AND provider = :provider AND effective_from = :curFrom
+                  AND effective_to IS NULL
             """, new MapSqlParameterSource()
-                    .addValue("effTo", Timestamp.from(observedAt))
+                    .addValue("effTo", ceiling(observedAt)).addValue("delta", delta(observedAt))
                     .addValue("id", canonicalInstrumentId)
                     .addValue("provider", provider.name())
-                    .addValue("curFrom", Timestamp.from(current.effectiveFrom())));
+                    .addValue("curFrom", ceiling(current.effectiveFrom())));
+            if (closed != 1) throw new IllegalStateException("Contract specification changed concurrently");
             insert(canonicalInstrumentId, provider, providerInstrumentId, lotSize, tickSize, tradingStatus,
                     currency, observedAt, sourceLineage, current.recordVersion() + 1);
             return;
@@ -120,12 +141,11 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
         String sql = """
             INSERT INTO instrument_contract_spec_versions (
                 canonical_instrument_id, provider, provider_instrument_id, lot_size, tick_size,
-                trading_status, currency, effective_from, source_observed_at, source_lineage, record_version
+                trading_status, currency, effective_from, source_observed_at, start_delta_ns, source_lineage, record_version
             ) VALUES (
                 :id, :provider, :providerInstrumentId, :lotSize, :tickSize,
-                :tradingStatus, :currency, :effFrom, :observedAt, :lineage, :recordVersion
+                :tradingStatus, :currency, :effFrom, :observedAt, :delta, :lineage, :recordVersion
             )
-            ON CONFLICT (canonical_instrument_id, provider, effective_from) DO NOTHING
         """;
         jdbcTemplate.update(sql, new MapSqlParameterSource()
                 .addValue("id", canonicalInstrumentId)
@@ -135,8 +155,9 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
                 .addValue("tickSize", tickSize)
                 .addValue("tradingStatus", tradingStatus.name())
                 .addValue("currency", currency)
-                .addValue("effFrom", Timestamp.from(observedAt))
-                .addValue("observedAt", Timestamp.from(observedAt))
+                .addValue("effFrom", ceiling(observedAt))
+                .addValue("observedAt", ceiling(observedAt))
+                .addValue("delta", delta(observedAt))
                 .addValue("lineage", sourceLineage)
                 .addValue("recordVersion", recordVersion));
     }
@@ -151,13 +172,12 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
         String sql = """
             SELECT * FROM instrument_contract_spec_versions
             WHERE canonical_instrument_id = :id AND provider = :provider
-              AND effective_from <= :asOf
-              AND (effective_to IS NULL OR effective_to > :asOf)
+            """ + AT_CUTOFF + """
             ORDER BY effective_from DESC LIMIT 1
         """;
         List<InstrumentContractSpecVersion> result = jdbcTemplate.query(sql, new MapSqlParameterSource()
                 .addValue("id", canonicalInstrumentId).addValue("provider", provider.name())
-                .addValue("asOf", Timestamp.from(asOf)), ROW_MAPPER);
+                .addValue("asOf", ceiling(asOf)).addValue("delta", delta(asOf)), ROW_MAPPER);
         return result.isEmpty() ? Optional.empty() : Optional.of(result.getFirst());
     }
 
@@ -167,11 +187,10 @@ public class JdbcInstrumentContractSpecHistoryRepository implements InstrumentCo
         return jdbcTemplate.query("""
                 SELECT DISTINCT ON (canonical_instrument_id) * FROM instrument_contract_spec_versions
                 WHERE canonical_instrument_id IN (:ids) AND provider = :provider
-                  AND effective_from <= :asOf AND source_observed_at <= :asOf
-                  AND (effective_to IS NULL OR effective_to > :asOf)
+                """ + AT_CUTOFF + """
                 ORDER BY canonical_instrument_id, effective_from DESC
                 """, new MapSqlParameterSource().addValue("ids", canonicalIds)
-                .addValue("provider", provider.name()).addValue("asOf", Timestamp.from(asOf)), ROW_MAPPER);
+                .addValue("provider", provider.name()).addValue("asOf", ceiling(asOf)).addValue("delta", delta(asOf)), ROW_MAPPER);
     }
 
     @Override
