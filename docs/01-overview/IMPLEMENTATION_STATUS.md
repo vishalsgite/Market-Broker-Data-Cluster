@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-08-R1
+
+[Dhan price eligibility and field verification](../verification/VYT-E2E-08-R1/01-IMPLEMENTATION-AND-VERDICT.md) covers impossible last-trade clocks, retained prices and targeted Kite and Dhan field readback. Dhan remains reference-only for hybrid decisions. Kite retains analytical candle authority. BSS integration and controlled live qualification remain separate.
+
 ### VYT-E2E-08
 
 [Standalone verification](../verification/VYT-E2E-08/01-IMPLEMENTATION-AND-VERDICT.md) covers product clocks, Dhan receipt recovery, native shadow timestamps, calendar grids and V65. The restricted Kite manifest remains unchanged. Restricted hybrid also requires an externally pinned Dhan approval. Entitlements, service adoption and live acquisition remain unqualified.

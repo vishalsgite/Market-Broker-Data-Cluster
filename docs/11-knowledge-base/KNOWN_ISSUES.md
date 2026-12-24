@@ -254,3 +254,7 @@ KI-76 remains open. R4.2 could continue returning cached admission after a raw c
 
 * **KI-111**. A stale last trade invalidated independent Dhan FULL snapshot fields. [Phase 8](../verification/VYT-E2E-08/01-IMPLEMENTATION-AND-VERDICT.md) verifies product clocks and preserves the raw trade clock. Previous decisions retain their original interpretation.
 * **KI-112**. Counts could conceal missing session coordinates, and epoch-based ten-minute rollups could start before the open. V65, coordinate reconciliation and session-based rollups address new processing. Reconcile legacy ledger entries and review affected old rollups before use.
+
+## VYT-E2E-08-R1
+
+* **KI-113**. A Dhan last trade later than its own receipt could hide valid prices until the trade clock caught up. [E08-R1-01](../verification/VYT-E2E-08-R1/01-IMPLEMENTATION-AND-VERDICT.md) fixes retained price ranking and reference selection. The original timestamp, independent snapshot fields and previously recorded decisions remain intact.

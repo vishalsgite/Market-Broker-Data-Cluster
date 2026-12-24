@@ -1,0 +1,17 @@
+Phase8_group,Provider_and_fixture,Independent_expectations,Evidence_path,Offline_status,Meaning_and_limits
+FIELD-07,Kite equity and derivatives FULL,"LTP 100.25, last quantity 5, average 99, volume 1000000",K,PASS,NSE fixture divides prices by 100. Provider quantity counters remain unscaled.
+FIELD-09,Dhan future FULL and QUOTE,"LTP 100.25, last quantity 2, average 99.5, cumulative 21000",D,PASS,Little-endian float prices. Last trade is distinct from receipt. No exchange clock supplied.
+FIELD-12,Kite FULL,"Buy 25, sell 23",K,PASS,Order in this packet is buy then sell. Provider totals only.
+FIELD-12,Dhan FULL and QUOTE,"Sell 501, buy 600. Hybrid sell 23, buy 25",D + H,PASS,Sell precedes buy. No assumption about market-wide totals or lot conversion.
+OI,Kite FULL,"Snapshot/high/low 5000000/6000000/4000000 for derivatives, 0/0/0 for equity",K,PASS,Provider fields. Zero on a wire does not establish applicable derivatives exposure.
+OI,"Dhan FULL, QUOTE and OI_ONLY","FULL snapshot/high/low 0/55/0. QUOTE absent. Hybrid OI 5000000 to 0, then 5100000 on delayed trade",D + H,PASS,Receipt freshness only. Independent of price. No summation.
+FIELD-15,Dhan future REFERENCE,Prior close 94 and prior OI 88,D,PASS,"One packet, two typed delivery components. No price trade."
+FIELD-15,Kite FULL,"Open/high/low 98/110/90, prior close 97",K,PASS,Normalized wire evidence. No prior OI asserted for this packet.
+FIELD-17,Dhan future and call,Open/high/low 98/104/97. FULL raw close 0 marked UNKNOWN. QUOTE close 96.75. Hybrid call FULL close 97.25,D + H,PASS,Day close stays separate from the explicit prior reference. LIVE VALIDATION REQUIRED for session semantics.
+BOOK,Kite FULL,Rank index i=0..4. Bids 99.00-0.05i by 50+i. Asks 102.25+0.05i by 55+i. Two orders per level,K,PASS,"Prices, quantities, orders and sides. Typed SQL readback and committed payload agree."
+BOOK,Dhan FULL and specialist,"Bids 99-i by 11+i, asks 102+i by 18+i, orders 3/4. Future fifth bid quantity 4294967295. Specialist sides 20 and 200 then bid contracts to 2",H,PASS,Five levels indexed 0..4. No stale level fill. Separate specialist sides.
+FIELD-21,Dhan REST CE / PE,"Strike 25000, IDs 31/32, last 12.1/12.5, previous close 11.25/13.05, OI 0/101, prior OI 90/0, volume 22/73, previous_volume 17/82",R,PASS,"Matched side, underlying, expiry, master, raw leg, receipt and delivery. Provider keys retained when supplied."
+FIELD-21,Dhan REST CE / PE,"Bid 12.05/12.45 by 9/6, ask 12.15/12.55 by 4/11",R,PASS,Independent snapshots. No order book reconstruction.
+FIELD-21,Dhan REST CE / PE,"IV 13.125/15.375, delta 0.53/-0.43, gamma 0.011234567890123456789/0.0185, theta -3.15/-4.25, vega 9.81/8.77",R,PASS,"Exact provider decimals. LIVE VALIDATION REQUIRED for units, scale and calculation conventions."
+FIELD-21,Dhan REST sparse CE and rejection,"25050 ID 33, last 5.15, OI 0, null previous_volume and theta, absent prior OI, IV, bid quantity and delta. Missing leg counts 2 then 3",R,PASS,"Negative OI, nonnumeric delta and incorrect leg ID rejected. No absent leg invented."
+FIELD-23,Dhan context sample,"Auction imbalance -30, index 25003, mover ID 11, RSI_14 52.5, company name and headline fixture",C,PARTIAL,Selected SQL and consumer values. Product-wide semantics and entitlement require live qualification.
