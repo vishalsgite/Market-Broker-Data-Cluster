@@ -16,13 +16,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import static com.marketdata.connectivity.ownership.QuoteAuthorityTest.*;
 
 class QuoteActivationTest {
-    private static QuoteSnapshot quoteAt(int master,int n,Instant time) {
+    private static QuoteSnapshot quoteAt(int master,int n,Instant time,long frame) {
         var q=QuoteOrderingTest.expected(50001,n,n==3?8:184);
         var e=q.evidence();
         return new QuoteSnapshot(50001,q.lastPrice(),null,q.volume(),q.openInterest(),q.highPrice(),q.lowPrice(),
                 q.openPrice(),q.closePrice(),time,MasterOverlapTest.expected(master).toString(),
                 new QuoteSnapshot.Evidence(MasterOverlapTest.roster(master).versionId(),e.exchangeTime(),
-                        e.source(),e.delivery(),null,null,false,"NFO","NFO-OPT"),null);
+                        e.source(),new com.marketdata.observation.Delivery("KITE",e.delivery().generation(),frame,0,0),
+                        null,null,false,"NFO","NFO-OPT"),null);
     }
 
     private static Instant now(JdbcTemplate jdbc) {
@@ -48,7 +49,7 @@ class QuoteActivationTest {
                 m.activate(1);
                 assertTrue(m.authority.live(50001,false).isEmpty());
                 m.run(1);
-                for(int i=1;i<=3;i++) writer.updateQuoteCache(quoteAt(1,i,now(sql)));
+                for(int i=1;i<=3;i++) writer.updateQuoteCache(quoteAt(1,i,now(sql),i));
                 assertEquals(1,queue.size());
                 queue.remove().run();
                 var winner=writer.getLatestQuote(50001).orElseThrow();
@@ -60,7 +61,7 @@ class QuoteActivationTest {
                 assertEquals(QuoteOrderingTest.px(92),winner.prior().low());
                 assertEquals(QuoteOrderingTest.px(100),winner.prior().close());
                 assertEquals(QuoteOrderingTest.BASE.plusSeconds(2),winner.evidence().exchangeFloor());
-                var old=quoteAt(1,5,now(sql));
+                var old=quoteAt(1,5,now(sql),5);
                 writer.updateQuoteCache(old);
                 m.activate(2);
                 assertTrue(writer.getLatestQuote(50001).isEmpty());
@@ -70,7 +71,7 @@ class QuoteActivationTest {
                 writer.updateQuoteCache(old);
                 queue.remove().run();
                 assertTrue(writer.getLatestQuote(50001).isEmpty());
-                var fresh=quoteAt(2,3,now(sql));
+                var fresh=quoteAt(2,3,now(sql),6);
                 writer.updateQuoteCache(fresh);
                 queue.remove().run();
                 var cold=cache(template,Runnable::run,owner);
@@ -90,7 +91,7 @@ class QuoteActivationTest {
                     try {assertTrue(leave.await(20,TimeUnit.SECONDS));}
                     catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
                 };
-                writer.updateQuoteCache(quoteAt(2,5,now(sql)));
+                writer.updateQuoteCache(quoteAt(2,5,now(sql),7));
                 var write=workers.submit(queue.remove());
                 assertTrue(entered.await(10,TimeUnit.SECONDS));
                 var roll=workers.submit(()->m.activate(1));
@@ -109,14 +110,14 @@ class QuoteActivationTest {
                 // A reused token's current head is B. A's economic floor must
                 // survive rollback even if Redis has evicted A's old keys.
                 markers.delete(List.of(oldAlias,oldAlias+":ts",oldAlias+":authority"));
-                cold.updateQuoteCache(quoteAt(1,4,now(sql)));
+                cold.updateQuoteCache(quoteAt(1,4,now(sql),8));
                 var regressed=cold.getLatestQuote(50001);
                 System.out.println("R22 REBIND "+regressed.map(q->q.lastPrice().toPlainString()).orElse("WITHHELD"));
                 assertTrue(regressed.isEmpty(),"earlier exchange time crossed A to B to A");
-                var back=quoteAt(1,6,now(sql));
+                var back=quoteAt(1,6,now(sql),9);
                 cold.updateQuoteCache(back);
                 assertEquals(back,writer.getLatestQuote(50001).orElseThrow());
-                writer.updateQuoteCache(quoteAt(1,7,now(sql)));
+                writer.updateQuoteCache(quoteAt(1,7,now(sql),10));
                 m.activate(2);
                 revoke(sql,owner);
                 queue.remove().run();
@@ -134,7 +135,7 @@ class QuoteActivationTest {
                     var reader=cache(template,Runnable::run,successor);
                     ReflectionTestUtils.setField(reader,"mapping",restart.authority);
                     assertTrue(reader.getLatestQuote(50001).isEmpty());
-                    var first=quoteAt(2,8,now(restart.db));
+                    var first=quoteAt(2,8,now(restart.db),11);
                     reader.updateQuoteCache(first);
                     assertEquals(first,reader.getLatestQuote(50001).orElseThrow());
                     System.out.println("R22 QUOTE 103,1000,200,101,106,92,100,10:00:02,ABA,RESTART");

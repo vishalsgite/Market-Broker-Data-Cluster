@@ -10,6 +10,10 @@ import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.BiFunction;
+import java.util.EnumMap;
+import com.marketdata.normalization.model.TimestampSource;
+import com.marketdata.observation.Delivery;
 
 /**
  * One instance per gateway lifetime. Only admission and bookkeeping take this
@@ -18,7 +22,23 @@ import java.util.function.Predicate;
 public final class QuoteOrder {
     public enum State { IDLE, PENDING, UNCERTAIN, STOPPED }
 
-    private record Job(long position, QuoteSnapshot quote, Predicate<QuoteSnapshot> publish, Consumer<RuntimeException> failed) {}
+    public enum Outcome {
+        COMMITTED, DUPLICATE, STALE, FILTERED, INVALID, MAPPING_PENDING, MAPPING_ABSENT,
+        MAPPING_UNAVAILABLE, IDENTITY_CONFLICT, AUTHORITY_REVOKED, DEPENDENCY_UNAVAILABLE,
+        RETRYABLE, INDETERMINATE, UNRESOLVED_PREDECESSOR, CAPABILITY_UNKNOWN, QUARANTINED,
+        RECOVERED, MASTER_RECOVERY, SOURCE_RECOVERY, OVERLOAD, INTERRUPTED, UNEXPECTED, UNRECORDED;
+
+        public boolean failure() {
+            return this != COMMITTED && this != DUPLICATE && this != STALE && this != FILTERED;
+        }
+    }
+
+    private final EnumMap<Outcome,Long> outcomes = new EnumMap<>(Outcome.class);
+    public synchronized void record(Outcome outcome) { outcomes.merge(outcome,1L,Long::sum); }
+    public synchronized Map<Outcome,Long> outcomes() { return Map.copyOf(outcomes); }
+
+    private record Job(long position, QuoteSnapshot quote,
+                       BiFunction<QuoteSnapshot,Gap,Outcome> publish, Consumer<RuntimeException> failed) {}
     private static final class Lane {
         final ArrayDeque<Job> jobs = new ArrayDeque<>();
     }
@@ -37,10 +57,26 @@ public final class QuoteOrder {
 
     // A confirmed complete successor is a new independent baseline. A partial
     // packet cannot repair an earlier missing OHLC/OI observation.
-    private record Gap(long first, QuoteSnapshot latest, Instant floor, boolean history, boolean conflict) {
-        static boolean fields(QuoteSnapshot q) {
-            return q.openPrice()!=null || q.volume()!=null || q.openInterest()!=null;
+    /** Materiality is specific to the daily quote projection. Zero is a value. */
+    public static boolean material(QuoteSnapshot q) {
+        return q.openPrice()!=null || q.highPrice()!=null || q.lowPrice()!=null || q.closePrice()!=null
+                || q.volume()!=null || q.openInterest()!=null;
+    }
+
+    public enum Capability {
+        INDEX, EQUITY, DERIVATIVE, UNKNOWN;
+        public boolean complete(QuoteSnapshot q) {
+            var e=q.evidence();
+            return this!=UNKNOWN && q.available() && q.prior()==null && q.lastPrice()!=null
+                    && e!=null && e.source()==TimestampSource.EXCHANGE_WIRE && e.exchangeTime()!=null
+                    && e.delivery()!=null && e.masterVersion()!=null && q.canonicalInstrumentId()!=null
+                    && q.openPrice()!=null && q.closePrice()!=null && q.highPrice()!=null && q.lowPrice()!=null
+                    && (this==INDEX ? q.volume()==null && q.openInterest()==null : q.volume()!=null)
+                    && (this!=DERIVATIVE || q.openInterest()!=null);
         }
+    }
+
+    public record Gap(long first, QuoteSnapshot latest, Instant floor, boolean history) {
         static boolean same(QuoteSnapshot a, QuoteSnapshot b) {
             var x=a.evidence();
             var y=b.evidence();
@@ -51,24 +87,33 @@ public final class QuoteOrder {
                     && x.delivery().provider().equals(y.delivery().provider())
                     && x.delivery().generation().equals(y.delivery().generation());
         }
-        static Gap add(Gap old, long position, QuoteSnapshot input) {
-            var time = input.evidence()==null ? null : input.evidence().exchangeFloor();
-            if (old==null) return new Gap(position,input,time,fields(input),false);
-            boolean mixed = old.conflict || !same(input,old.latest);
-            boolean advance = !mixed && input.evidence().delivery().comparePosition(old.latest.evidence().delivery())>0;
+
+        static Gap add(Gap old,long position,QuoteSnapshot input) {
+            var time=input.evidence()==null ? null : input.evidence().exchangeFloor();
+            if (old==null) return new Gap(position,input,time,material(input));
+            boolean advance=same(input,old.latest) && input.lastUpdated().isAfter(old.latest.lastUpdated())
+                    || input.lastUpdated().equals(old.latest.lastUpdated()) && same(input,old.latest)
+                    && input.evidence().delivery().comparePosition(old.latest.evidence().delivery())>0;
             return new Gap(Math.min(old.first,position),advance ? input : old.latest,
                     old.floor!=null && (time==null || old.floor.isAfter(time)) ? old.floor : time,
-                    old.history || fields(input), mixed);
+                    old.history || material(input));
         }
-        boolean repairs(QuoteSnapshot q) {
+
+        public boolean repairs(QuoteSnapshot q,Capability shape,boolean pinned) {
             var e=q.evidence();
-            return !conflict && same(latest,q) && q.available()
-                    && !q.lastUpdated().isBefore(latest.lastUpdated())
-                    && (q.equals(latest) || e.delivery().comparePosition(latest.evidence().delivery())>0)
-                    && e.source()==com.marketdata.normalization.model.TimestampSource.EXCHANGE_WIRE
-                    && e.exchangeTime()!=null && (floor==null || !e.exchangeTime().isBefore(floor))
-                    && (!history || q.openInterest()!=null && q.volume()!=null && q.openPrice()!=null
-                    && q.closePrice()!=null && q.highPrice()!=null && q.lowPrice()!=null);
+            if (!q.available() || q.prior()!=null || e==null || e.delivery()==null
+                    || e.source()!=TimestampSource.EXCHANGE_WIRE || e.exchangeTime()==null
+                    || q.lastUpdated().isBefore(latest.lastUpdated())) return false;
+            boolean unchanged=same(latest,q);
+            if (!unchanged && (!pinned || !q.lastUpdated().isAfter(latest.lastUpdated()))) return false;
+            var previous=latest.evidence()==null ? null : latest.evidence().delivery();
+            if (previous!=null && previous.provider().equals(e.delivery().provider())) {
+                if (previous.generation().equals(e.delivery().generation())) {
+                    if (!q.equals(latest) && e.delivery().comparePosition(previous)<=0) return false;
+                } else if (!e.delivery().generation().equals(Delivery.generationInProcess())) return false;
+            }
+            return (floor==null || !e.exchangeTime().isBefore(floor))
+                    && (unchanged && !history || shape.complete(q));
         }
     }
 
@@ -103,10 +148,23 @@ public final class QuoteOrder {
 
     public void submit(QuoteSnapshot q, Executor executor, Predicate<QuoteSnapshot> publish,
                        Consumer<RuntimeException> onFailure) {
+        submitPublication(q,executor,(next,gap)->{
+            // Compatibility callback has no authority for a new binding.
+            var e=next.evidence();
+            Capability shape=e!=null && "KITE".equals(e.delivery()==null?null:e.delivery().provider())
+                    && "INDICES".equals(e.segment()) ? Capability.INDEX : Capability.DERIVATIVE;
+            if (gap!=null && !gap.repairs(next,shape,false)) return Outcome.UNRESOLVED_PREDECESSOR;
+            return publish.test(next)?Outcome.COMMITTED:Outcome.INDETERMINATE;
+        },onFailure);
+    }
+
+    public void submitPublication(QuoteSnapshot q, Executor executor,
+            BiFunction<QuoteSnapshot,Gap,Outcome> publish, Consumer<RuntimeException> onFailure) {
         long token=q.instrumentToken();
         Lane start;
         synchronized (this) {
             if (stopped || outstanding>=capacity) {
+                record(Outcome.OVERLOAD);
                 failed(q);
                 start=null;
             } else {
@@ -126,6 +184,7 @@ public final class QuoteOrder {
         try {
             executor.execute(() -> drain(token,start));
         } catch (RuntimeException rejected) {
+            record(Outcome.RETRYABLE);
             cancel(token,start,rejected);
         }
     }
@@ -157,22 +216,35 @@ public final class QuoteOrder {
             try {
                 if (stopped() || Thread.currentThread().isInterrupted())
                     throw new IllegalStateException("Quote dispatch interrupted");
-                if (gap!=null && !gap.repairs(job.quote)) {
-                    // Preserve the missing predecessor. Include any newer evidence
-                    // from the withheld job when qualifying a subsequent repair.
-                    throw new IllegalStateException("Quote predecessor unresolved");
-                }
-                boolean applied=job.publish.test(job.quote);
+                Outcome outcome=Objects.requireNonNull(job.publish.apply(job.quote,gap));
                 synchronized (this) {
-                    if (applied && gap!=null && gaps.get(token)==gap) gaps.remove(token);
+                    record(outcome);
+                    if (outcome==Outcome.COMMITTED && gap!=null && gaps.get(token)==gap) {
+                        gaps.remove(token);
+                        record(Outcome.RECOVERED);
+                        var a=gap.latest.evidence();
+                        var b=job.quote.evidence();
+                        if (a!=null && b!=null && !Objects.equals(a.masterVersion(),b.masterVersion()))
+                            record(Outcome.MASTER_RECOVERY);
+                        if (a!=null && b!=null && a.delivery()!=null && b.delivery()!=null
+                                && !a.delivery().generation().equals(b.delivery().generation()))
+                            record(Outcome.SOURCE_RECOVERY);
+                    }
                 }
+                if (outcome.failure()) throw new Unconfirmed(outcome);
             } catch (RuntimeException failure) {
+                if (!(failure instanceof Unconfirmed)) record(Thread.currentThread().isInterrupted()
+                        ? Outcome.INTERRUPTED : Outcome.UNEXPECTED);
                 failed(job.position,job.quote);
                 job.failed.accept(failure);
             } finally {
                 synchronized (this) { outstanding--; }
             }
         }
+    }
+
+    private static final class Unconfirmed extends IllegalStateException {
+        Unconfirmed(Outcome reason) { super(reason.name()); }
     }
 
     public synchronized void close() {

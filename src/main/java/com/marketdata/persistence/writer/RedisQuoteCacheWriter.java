@@ -4,6 +4,9 @@ import com.marketdata.observability.metrics.PathTiming;
 import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.common.models.QuoteSnapshot;
 import com.marketdata.connectivity.ownership.QuoteOrder;
+import com.marketdata.connectivity.ownership.QuoteOrder.Outcome;
+import com.marketdata.connectivity.ownership.QuoteOrder.Capability;
+import static com.marketdata.persistence.writer.QuoteRecovery.nanos;
 import com.marketdata.observability.metrics.MarketDataMetricsFacade;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -142,12 +145,22 @@ public class RedisQuoteCacheWriter {
     }
 
     public void updateQuoteCache(QuoteSnapshot snapshot) {
-        if (snapshot == null || snapshot.lastUpdated()==null) return;
+        if (snapshot == null || snapshot.lastUpdated()==null) {
+            order().record(Outcome.INVALID);
+            return;
+        }
         var e=snapshot.evidence();
         if (e!=null && e.delivery()!=null) {
-            if (e.exchangeFloor()!=null && e.exchangeFloor().isAfter(snapshot.lastUpdated())) return;
+            if (e.exchangeFloor()!=null && e.exchangeFloor().isAfter(snapshot.lastUpdated())) {
+                order().record(Outcome.INVALID);
+                return;
+            }
             if (snapshot.canonicalInstrumentId()!=null && (e.masterVersion()==null
-                    || !validMapping(snapshot.canonicalInstrumentId()))) return;
+                    || !validMapping(snapshot.canonicalInstrumentId()))) {
+                order().record(Outcome.IDENTITY_CONFLICT);
+                order().failed(snapshot);
+                return;
+            }
         }
         // The standalone constructor has no live authority. Preserve the isolated
         // reader/serializer contract for callers without Spring gateway wiring.
@@ -155,11 +168,12 @@ public class RedisQuoteCacheWriter {
                 && !l1QuoteCache.containsKey(snapshot.instrumentToken())
                 && !loadCold(snapshot.instrumentToken(),true)) return;
         if (gateway != null && !gateway.acceptsLiveWork()) {
+            order().record(Outcome.AUTHORITY_REVOKED);
             order().failed(snapshot);
             unavailable(new IllegalStateException("Quote admission fenced"));
             return;
         }
-        order().submit(snapshot, virtualThreadExecutor, this::publish, this::unavailable);
+        order().submitPublication(snapshot, virtualThreadExecutor, this::publish, this::unavailable);
     }
 
     /** Batch variant: dispatches each snapshot through the same CAS path. No single-caller
@@ -251,35 +265,53 @@ public class RedisQuoteCacheWriter {
 
     // The immutable receipt and master select the activation even through ABA.
     // Pin the live decision until the Redis command and SQL proof finish.
-    private Long activation(QuoteSnapshot q) {
-        var e=q.evidence();
-        if (e==null || e.delivery()==null || !"KITE".equals(e.delivery().provider())) return null;
-        var current=mapping.live(q.instrumentToken(),true).orElse(null);
-        if (current==null || !current.master().equals(e.masterVersion())
-                || !current.canonical().toString().equals(q.canonicalInstrumentId())
-                || !current.venue().equals(e.venue()) || !current.segment().equals(e.segment())) return null;
-        return mapping.historical(q.instrumentToken(),e.masterVersion(),q.lastUpdated(),Instant.now())
-                .filter(current::equals).isPresent()?current.activation():null;
+    private record Result(QuoteSnapshot quote, Outcome outcome) {
+        Result(Outcome outcome) { this(null,outcome); }
     }
 
-    private boolean publish(QuoteSnapshot input) {
-        QuoteSnapshot result;
-        if (gateway==null) {
-            // Standalone projections also require a positive CAS response.
-            synchronized (l1QuoteCache) {
-                result=write(null,input);
-                if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
+    private Outcome publish(QuoteSnapshot input, QuoteOrder.Gap gap) {
+        Result result;
+        try {
+            if (gateway==null) {
+                synchronized (l1QuoteCache) {
+                    result=write(null,input,gap);
+                    if (result.quote()!=null) l1QuoteCache.put(input.instrumentToken(),result.quote());
+                }
+            } else {
+                try (var interval=PathTiming.start(CACHE_CHECK)) {
+                    gateway.checkBatch();
+                }
+                result=gateway.withQuotePin(jdbc->write(jdbc,input,gap));
+                if (result.quote()!=null) l1QuoteCache.put(input.instrumentToken(),result.quote());
             }
-        } else {
-            try (var interval=PathTiming.start(CACHE_CHECK)) {
-                gateway.checkBatch();
-            }
-            result=gateway.withQuotePin(jdbc->write(jdbc,input));
-            if (result!=null) l1QuoteCache.put(input.instrumentToken(),result);
+        } catch (QuoteRecovery.MappingFailure unavailable) {
+            result=new Result(Outcome.MAPPING_UNAVAILABLE);
+        } catch (org.springframework.transaction.TransactionException | org.springframework.dao.QueryTimeoutException failure) {
+            result=new Result(Outcome.INDETERMINATE);
+        } catch (org.springframework.dao.TransientDataAccessException failure) {
+            result=new Result(Outcome.RETRYABLE);
+        } catch (org.springframework.dao.DataAccessException failure) {
+            result=new Result(Outcome.DEPENDENCY_UNAVAILABLE);
+        } catch (RuntimeException failure) {
+            result=new Result(gateway!=null && !gateway.acceptsLiveWork()?Outcome.AUTHORITY_REVOKED:Outcome.UNEXPECTED);
+            log.warn("Quote transaction failed ({})",failure.getClass().getSimpleName());
         }
-        if (result==null) metricsFacade.incrementRedisQuoteStaleRejected();
-        else metricsFacade.incrementRedisQuoteWrites();
-        return result!=null;
+        Outcome outcome=result.outcome();
+        if (outcome==Outcome.COMMITTED) metricsFacade.incrementRedisQuoteWrites();
+        else if (outcome==Outcome.STALE) metricsFacade.incrementRedisQuoteStaleRejected();
+        else if (mapping!=null && outcome.failure() && QuoteOrder.material(input)) {
+            // A failed write transaction must roll back first. Record its conservative
+            // bound separately. A failure here still leaves the owner's local barrier.
+            try {
+                boolean recorded=gateway.withQuotePin(db->QuoteRecovery.record(
+                        db,mapping,input,gateway.generation(),outcome));
+                if (!recorded) order().record(Outcome.UNRECORDED);
+            } catch (RuntimeException unavailable) {
+                order().record(Outcome.UNRECORDED);
+                unavailable(unavailable);
+            }
+        }
+        return outcome;
     }
 
     private void unavailable(RuntimeException failure) {
@@ -308,11 +340,6 @@ public class RedisQuoteCacheWriter {
                 && (event(b).isEmpty() || (!event(a).isEmpty() && event(a).compareTo(event(b))>=0));
     }
 
-    private static java.math.BigDecimal epochNanos(Instant time) {
-        return time==null?null:java.math.BigDecimal.valueOf(time.getEpochSecond()).movePointRight(9)
-                .add(java.math.BigDecimal.valueOf(time.getNano()));
-    }
-
     // Claim the canonical clock inside the same transaction as the V55 receipt.
     // A later command failure rolls both back. This carries no price or prior data.
     private boolean advanceClock(JdbcTemplate jdbc,QuoteSnapshot quote) {
@@ -324,15 +351,20 @@ public class RedisQuoteCacheWriter {
                 WHERE prior.valid_until<=clock_timestamp() OR
                      (excluded.receipt_ns>=prior.receipt_ns AND (prior.exchange_floor_ns IS NULL OR
                        excluded.exchange_floor_ns>=prior.exchange_floor_ns))
-                """,java.util.UUID.fromString(quote.canonicalInstrumentId()),epochNanos(quote.lastUpdated()),
-                epochNanos(quote.evidence().exchangeFloor()),QUOTE_TTL.toSeconds())==1;
+                """,java.util.UUID.fromString(quote.canonicalInstrumentId()),nanos(quote.lastUpdated()),
+                nanos(quote.evidence().exchangeFloor()),QUOTE_TTL.toSeconds())==1;
     }
 
     @SuppressWarnings("unchecked")
-    private QuoteSnapshot write(JdbcTemplate jdbc,QuoteSnapshot input) {
+    private Result write(JdbcTemplate jdbc,QuoteSnapshot input,QuoteOrder.Gap gap) {
         long token=input.instrumentToken();
-        Long activation=mapping==null ? null : activation(input);
-        if (mapping!=null && activation==null) return null;
+        var binding=mapping==null ? null : QuoteRecovery.qualify(mapping,input);
+        if (binding!=null && binding.refusal()!=null) return new Result(binding.refusal());
+        Long activation=binding==null ? null : binding.binding().activation();
+        UUID id=binding==null ? null : binding.binding().canonical();
+        var shape=id==null ? Capability.DERIVATIVE : QuoteRecovery.capability(jdbc,id);
+        if (shape==Capability.UNKNOWN) return new Result(Outcome.CAPABILITY_UNKNOWN);
+        if (id!=null && QuoteRecovery.invalid(input,shape)) return new Result(Outcome.INVALID);
         Head old=null;
         QuoteSnapshot prior;
         if (jdbc==null) prior=l1QuoteCache.get(token);
@@ -345,19 +377,39 @@ public class RedisQuoteCacheWriter {
         }
         boolean rotate=jdbc!=null && (old==null || old.generation()!=gateway.generation());
         boolean rebind=activation!=null && old!=null && !activation.equals(old.activation());
-        if (rebind) {
-            if (!input.lastUpdated().isAfter(prior.lastUpdated()) || !input.available() || input.prior()!=null)
-                return null;
-            // The same economic contract still has a floor. A reused token
-            // has a different economic identity and must start with no history.
-            if (input.canonicalInstrumentId().equals(prior.canonicalInstrumentId())
-                    && prior.evidence()!=null && event(prior.evidence()).compareTo(event(input.evidence()))>0)
-                return null;
+        var previous=prior==null || prior.evidence()==null ? null : prior.evidence().delivery();
+        var incoming=input.evidence()==null ? null : input.evidence().delivery();
+        if (incoming!=null && incoming.equals(previous)) {
+            return new Result(QuoteRecovery.exact(input,prior)?Outcome.DUPLICATE:Outcome.IDENTITY_CONFLICT);
+        }
+        if (prior!=null && input.lastUpdated().isBefore(prior.lastUpdated())) return new Result(Outcome.STALE);
+        boolean sourceChange=id!=null && previous!=null && !incoming.generation().equals(previous.generation());
+        if (sourceChange && !incoming.generation().equals(com.marketdata.observation.Delivery.generationInProcess()))
+            return new Result(Outcome.IDENTITY_CONFLICT);
+        var pending=id==null ? null : QuoteRecovery.pending(jdbc,id);
+        if (gap!=null && !gap.repairs(input,shape,id!=null)
+                || pending!=null && (!shape.complete(input) || !pending.allows(input))
+                || (sourceChange || id!=null && rotate && old!=null) && !shape.complete(input))
+            return new Result(Outcome.UNRESOLVED_PREDECESSOR);
+        if (rebind || sourceChange) {
+            if (!input.lastUpdated().isAfter(prior.lastUpdated())) return new Result(Outcome.STALE);
+            if (input.canonicalInstrumentId().equals(prior.canonicalInstrumentId()) && prior.evidence()!=null
+                    && event(prior.evidence()).compareTo(event(input.evidence()))>0)
+                return new Result(Outcome.STALE);
             prior=null;
         }
-        if (prior!=null && !(rotate?eligibleSuccessor(input,prior):isStrictlyNewer(input,prior))) return null;
-        var selected=prior==null || rotate ? input : input.advance(prior);
-        if (activation!=null && !advanceClock(jdbc,selected)) return null;
+        if (prior!=null && !(rotate?eligibleSuccessor(input,prior):isStrictlyNewer(input,prior)))
+            return new Result(Outcome.STALE);
+        var selected=prior==null || rotate || gap!=null && gap.history() || pending!=null ? input : input.advance(prior);
+        // A prior canonical key can also outlive its raw token. Only one
+        // currently qualified token may legitimately take over this alias.
+        boolean moved=id!=null && old==null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT FROM kite_quote_clock WHERE canonical_instrument_id=? AND valid_until>clock_timestamp())
+                """,Boolean.class,id));
+        if (moved && (!shape.complete(input) || jdbc.queryForObject("""
+                SELECT count(*) FROM kite_activation_binding WHERE activation=? AND canonical_instrument_id=?
+                """,Integer.class,activation,id)!=1)) return new Result(Outcome.UNRESOLVED_PREDECESSOR);
+        if (activation!=null && !advanceClock(jdbc,selected)) return new Result(Outcome.STALE);
         byte[] data=((RedisSerializer<Object>)redisTemplate.getValueSerializer()).serialize(selected);
         if (data==null) throw new IllegalStateException("No serialized value");
         Head proof=jdbc==null ? null : new Head(gateway.generation(),
@@ -366,9 +418,9 @@ public class RedisQuoteCacheWriter {
             if (!decode(proof,token).equals(selected)) throw new IllegalStateException("Lossy quote codec");
             gateway.requireLiveWork();
         }
-        if (!command(selected,data,proof,rebind?"2":rotate?"1":"0",false)) {
+        if (!command(selected,data,proof,rebind || sourceChange || moved?"2":rotate?"1":"0",false)) {
             if (jdbc!=null) throw new IllegalStateException("Quote destination did not confirm selection");
-            return null;
+            return new Result(Outcome.STALE);
         }
         if (jdbc!=null) {
             int inserted=jdbc.update("""
@@ -384,7 +436,8 @@ public class RedisQuoteCacheWriter {
                     """,activation,token,proof.revision())!=1)
                 throw new IllegalStateException("Conflicting activation receipt");
         }
-        return selected;
+        if (pending!=null) QuoteRecovery.repaired(jdbc,id,proof.revision());
+        return new Result(selected,Outcome.COMMITTED);
     }
 
     private boolean command(QuoteSnapshot value,byte[] data,Head proof,String rotation,boolean read) {
@@ -419,8 +472,12 @@ public class RedisQuoteCacheWriter {
         Head proof=head(jdbc,token);
         if (proof==null || proof.generation()!=gateway.generation()) return Optional.empty();
         var quote=decode(proof,token);
-        if (mapping!=null && (proof.activation()==null || !proof.activation().equals(activation(quote))))
-            return Optional.empty();
+        if (mapping!=null) {
+            var decision=QuoteRecovery.qualify(mapping,quote);
+            if (decision.refusal()!=null || proof.activation()==null
+                    || !proof.activation().equals(decision.binding().activation())
+                    || QuoteRecovery.pending(jdbc,decision.binding().canonical())!=null) return Optional.empty();
+        }
         if (!quote.available() || !command(quote,proof.payload(),proof,null,true)) return Optional.empty();
         return Optional.of(quote);
     }

@@ -272,7 +272,8 @@ public class LiveGatewayOwnership implements HealthIndicator {
     @Override public Health health() {
         boolean valid = acceptsLiveWork();
         var status = valid || state == State.HISTORICAL || state == State.STANDBY ? Health.up() : Health.down();
-        return status.withDetail("quotePending", quoteOrder.outstanding())
+        return status.withDetail("quoteOutcomes", quoteOrder.outcomes())
+                .withDetail("quotePending", quoteOrder.outstanding())
                 .withDetail("quoteUncertain", quoteOrder.uncertain())
                 .withDetail("quoteFailures", quoteOrder.failures()).withDetail("quoteStopped", quoteOrder.stopped())
                 .withDetail("role", role).withDetail("generation", generation)

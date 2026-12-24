@@ -37,6 +37,16 @@ public final class TickCustody {
         }
     }
 
+    /** Opaque in-process proof. It is valid only for this exact admitted payload. */
+    public static final class Binding {
+        private final MarketEventEnvelope<NormalizedTick> envelope;
+        private Binding(Entry entry) { envelope=entry.envelope; }
+        public String canonicalFor(NormalizedTick tick) {
+            if (envelope.payload()!=tick) throw new IllegalArgumentException("Different admission");
+            return envelope.metadata().canonicalInstrumentId();
+        }
+    }
+
     public final class Ticket {
         private final Delivery id;
         private final Entry entry;
@@ -52,6 +62,9 @@ public final class TickCustody {
         }
 
         public boolean retry() { return retry; }
+
+        /** The immutable identity in the original admission envelope, including on retry. */
+        public Binding binding() { return new Binding(entry); }
 
         public synchronized void cancelAdmission() {
             if (used || retry) throw new IllegalStateException("Cannot cancel publication");

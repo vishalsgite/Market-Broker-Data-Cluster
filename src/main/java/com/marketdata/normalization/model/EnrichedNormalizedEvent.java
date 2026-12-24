@@ -17,8 +17,25 @@ public record EnrichedNormalizedEvent(
         Integer totalBuyQuantity,
         Integer totalSellQuantity,
         OrderBookDepth orderBookDepth,
-        NormalizationContext context
+        NormalizationContext context,
+        @com.fasterxml.jackson.annotation.JsonIgnore com.marketdata.publishing.service.TickCustody.Binding admission
 ) {
+    public EnrichedNormalizedEvent(NormalizedTick tick, RawTickType sourceTickType, BigDecimal dayOpen,
+            BigDecimal dayHigh, BigDecimal dayLow, BigDecimal previousClose, Integer totalBuyQuantity,
+            Integer totalSellQuantity, OrderBookDepth orderBookDepth, NormalizationContext context) {
+        this(tick, sourceTickType, dayOpen, dayHigh, dayLow, previousClose, totalBuyQuantity,
+                totalSellQuantity, orderBookDepth, context, null);
+    }
+
+    public EnrichedNormalizedEvent admitted(com.marketdata.publishing.service.TickCustody.Ticket ticket) {
+        return new EnrichedNormalizedEvent(tick, sourceTickType, dayOpen, dayHigh, dayLow, previousClose,
+                totalBuyQuantity, totalSellQuantity, orderBookDepth, context, ticket.binding());
+    }
+
+    public String admittedCanonical() {
+        return admission==null ? null : admission.canonicalFor(tick);
+    }
+
     public com.marketdata.observation.MarketObservation observation(
             com.marketdata.observation.MarketObservation.Scope scope, java.time.Instant knownAt) {
         var instrument = Objects.requireNonNull(context.instrument(), "Unresolved instrument");

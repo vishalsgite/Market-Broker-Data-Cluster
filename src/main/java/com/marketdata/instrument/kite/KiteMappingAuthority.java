@@ -85,6 +85,12 @@ public class KiteMappingAuthority implements HealthIndicator {
                 r.getObject(3,UUID.class),r.getLong(4),r.getString(5),r.getString(6)),token).stream().findFirst();
     }
 
+    /** Use the same authority clock as applied_at. Never infer a cut before capture. */
+    public Optional<Binding> recorded(long token, UUID master, Instant captured) {
+        var now=db.queryForObject("SELECT clock_timestamp()",Timestamp.class);
+        return historical(token,master,captured,now.toInstant());
+    }
+
     /** A capture date and knowledge cut qualify a specific activation. No current-token fallback. */
     public Optional<Binding> historical(long token, UUID master, Instant captured, Instant known) {
         if (master==null || captured==null || known==null || known.isBefore(captured)) return Optional.empty();

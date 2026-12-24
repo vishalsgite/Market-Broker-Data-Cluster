@@ -48,7 +48,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "mbdc.recovery.kafka-test", matches = "true")
-class CommittedTickPersistenceTest {
+public class CommittedTickPersistenceTest {
     private static final String TOPIC = "marketdata.ticks.normalized";
     private static final String KEY = UUID.randomUUID().toString();
 
@@ -94,18 +94,7 @@ class CommittedTickPersistenceTest {
                      "transactional.id", "isolated-accepted-source"), new StringSerializer(), new StringSerializer())) {
             var source = postgres.getPostgresDatabase();
             var jdbc = new JdbcTemplate(source);
-            jdbc.execute("""
-                    CREATE TABLE market_ticks (
-                      tick_id uuid, time timestamptz, system_ingress_time timestamptz, instrument_token bigint,
-                      last_price numeric, last_traded_quantity int, volume_traded bigint, average_traded_price numeric,
-                      open_interest bigint, open_interest_day_high bigint, open_interest_day_low bigint,
-                      total_buy_quantity int, total_sell_quantity int, exchange_timestamp timestamptz, market_depth jsonb,
-                      canonical_instrument_id uuid, last_traded_timestamp timestamptz, PRIMARY KEY(time,instrument_token,tick_id))
-                    """);
-            jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
-                    "src/main/resources/db/migration/V49__tick_observation_provenance.sql")));
-            jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
-                    "src/main/resources/db/migration/V50__market_tick_deliveries.sql")));
+            installTicks(jdbc);
             var repository = new JdbcTimescaleTickRepository(jdbc, new NamedParameterJdbcTemplate(source), json);
             var manager = new DataSourceTransactionManager(source);
             var topics = new KafkaTopicProperties(TOPIC, "candle", "quality", "system");
@@ -209,6 +198,82 @@ class CommittedTickPersistenceTest {
         } finally {
             broker.destroy();
         }
+    }
+
+    /** Send the exact normalization envelopes, including a duplicate, before the local batch replay. */
+    public static void reconcile(List<MarketEventEnvelope<NormalizedTick>> events,
+                                 List<com.marketdata.persistence.entity.TickEntity> ticks, JdbcTemplate jdbc,
+                                 LiveGatewayOwnership owner) throws Exception {
+        var broker = new EmbeddedKafkaKraftBroker(1, 1, TOPIC);
+        broker.brokerProperties(Map.of("transaction.state.log.min.isr", "1",
+                "transaction.state.log.replication.factor", "1", "offsets.topic.replication.factor", "1"));
+        broker.afterPropertiesSet();
+        String bootstrap=broker.getBrokersAsString();
+        var properties=new KafkaProperties();
+        properties.setBootstrapServers(List.of(bootstrap));
+        var json=new com.marketdata.config.application.JacksonConfig().objectMapper();
+        try (var admin=Admin.create(Map.of("bootstrap.servers",bootstrap));
+             var writer=new KafkaProducer<String,String>(Map.of("bootstrap.servers",bootstrap,
+                     "transactional.id","quote-route"),new StringSerializer(),new StringSerializer())) {
+            var source=jdbc.getDataSource();
+            installTicks(jdbc);
+            var repository=new JdbcTimescaleTickRepository(jdbc,new NamedParameterJdbcTemplate(source),json);
+            var topics=new KafkaTopicProperties(TOPIC,"candle","quality","system");
+            var id=admin.describeTopics(List.of(TOPIC)).allTopicNames().get(10,TimeUnit.SECONDS).get(TOPIC).topicId();
+            writer.initTransactions();
+            writer.beginTransaction();
+            long last=-1;
+            for (int n:List.of(0,1,2,1)) {
+                var event=events.get(n);
+                last=writer.send(new ProducerRecord<>(TOPIC,event.metadata().canonicalInstrumentId(),
+                        json.writeValueAsString(event))).get(10,TimeUnit.SECONDS).offset();
+            }
+            writer.commitTransaction();
+            owner.checkRegistration();
+            var listener=new CommittedTickPersistence().committedTickPersistenceListener(properties,topics,admin,owner,
+                    new LiveMarketDataProvider(),json,new DefaultPersistenceEntityMapper(),repository,
+                    new DataSourceTransactionManager(source),id.toString());
+            final long bound=last;
+            listener.start();
+            try {
+                await(()->groupOffset(admin,listener.getGroupId())>bound);
+            } finally {
+                listener.stop();
+            }
+            assertThat(sqlIds(jdbc)).containsExactlyInAnyOrderElementsOf(ticks.stream().map(t->t.tickId()).toList());
+            repository.batchInsertTicks(ticks);
+            var result=new java.util.ArrayList<com.marketdata.persistence.entity.TickEntity>();
+            repository.replay(ticks.getFirst().instrumentToken(),ticks.getFirst().time().minusSeconds(1),
+                    ticks.getLast().time().plusSeconds(2),result::add);
+            assertThat(result).hasSize(3);
+            for (var actual:result) {
+                var expected=ticks.stream().filter(t->t.tickId().equals(actual.tickId())).findFirst().orElseThrow();
+                assertThat(actual.canonicalInstrumentId()).isEqualTo(expected.canonicalInstrumentId());
+                assertThat(actual.systemIngressTimestamp()).isEqualTo(expected.systemIngressTimestamp());
+                assertThat(actual.lastPrice()).isEqualByComparingTo(expected.lastPrice());
+                assertThat(actual.openInterest()).isEqualTo(expected.openInterest());
+                assertThat(actual.volumeTraded()).isEqualTo(expected.volumeTraded());
+                assertThat(actual.provenance().wire().delivery()).isEqualTo(expected.provenance().wire().delivery());
+            }
+            System.out.println("R23 KAFKA 3,4,3,3,COMMITTED,REPLAYED");
+        } finally {
+            broker.destroy();
+        }
+    }
+
+    private static void installTicks(JdbcTemplate jdbc) throws Exception {
+        jdbc.execute("""
+                CREATE TABLE market_ticks (
+                  tick_id uuid, time timestamptz, system_ingress_time timestamptz, instrument_token bigint,
+                  last_price numeric, last_traded_quantity int, volume_traded bigint, average_traded_price numeric,
+                  open_interest bigint, open_interest_day_high bigint, open_interest_day_low bigint,
+                  total_buy_quantity int, total_sell_quantity int, exchange_timestamp timestamptz, market_depth jsonb,
+                  canonical_instrument_id uuid, last_traded_timestamp timestamptz, PRIMARY KEY(time,instrument_token,tick_id))
+                """);
+        jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V49__tick_observation_provenance.sql")));
+        jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/db/migration/V50__market_tick_deliveries.sql")));
     }
 
     private static Set<UUID> sqlIds(JdbcTemplate jdbc) {

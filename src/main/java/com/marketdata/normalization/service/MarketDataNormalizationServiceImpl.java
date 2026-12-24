@@ -104,12 +104,13 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.marketdata.instrument.kite.KiteMappingAuthority mapping;
 
-    private boolean qualified(Instrument observed) {
+    private boolean qualified(Instrument observed, String reserved) {
         if (mapping==null) return true;
         if (observed==null) return false;
         try {
             return mapping.live(observed.instrumentToken(),false)
-                    .filter(b->b.master().equals(observed.versionId()) && b.venue().equals(observed.exchange())
+                    .filter(b->b.canonical().toString().equals(reserved)
+                            && b.master().equals(observed.versionId()) && b.venue().equals(observed.exchange())
                             && b.segment().equals(observed.segment())).isPresent();
         } catch (org.springframework.dao.DataAccessException unavailable) {
             return false;
@@ -158,7 +159,8 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         Instrument resolvedInstrument = enrichedEvent.context().instrument();
         QualityCheckResult qualityResult;
         try {
-            boolean eligible=qualified(resolvedInstrument);
+            if (ticket != null) enrichedEvent = enrichedEvent.admitted(ticket);
+            boolean eligible=qualified(resolvedInstrument, enrichedEvent.admittedCanonical());
             qualityResult = instrumentResolver.withCurrentInstrument(tick.instrumentToken(),
                     current -> qualityValidator.validate(tick, PIPELINE_SOURCE_KITE_WS,
                             eligible && Objects.equals(resolvedInstrument, current.orElse(null)) ? resolvedInstrument : null));

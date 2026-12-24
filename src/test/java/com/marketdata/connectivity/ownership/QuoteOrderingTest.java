@@ -285,6 +285,8 @@ class QuoteOrderingTest {
             items.add(variant(expected(t,50,8),new Delivery("KITE",SOURCE,500,1,0),tail.lastUpdated(),MASTER,
                     canonical(t),"NFO","NFO-OPT",null,null));
             for(var input:items) {
+                // This isolated context has no production scheduling of authority checks.
+                f.owner.checkRegistration();
                 f.writer.updateQuoteCacheBatch(List.of(input,input,items.getFirst()));
                 assertEquals(1,f.dispatch.release("321"));
                 serial.add(input);

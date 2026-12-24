@@ -34,8 +34,8 @@ public class CanonicalInstrumentIdResolver {
         var wire=tick.wireObservation();
         if (wire==null || wire.delivery()==null || !provider.name().equals(wire.delivery().provider()))
             return Optional.empty();
-        return qualified(()->resolver.authority.historical(tick.instrumentToken(),wire.masterVersion(),
-                tick.systemIngressTimestamp(),Instant.now()).map(b->b.canonical().toString()));
+        return qualified(()->resolver.authority.recorded(tick.instrumentToken(),wire.masterVersion(),
+                tick.systemIngressTimestamp()).map(b->b.canonical().toString()));
     }
 
     public static Optional<String> interval(CanonicalInstrumentIdResolver resolver, ProviderName provider,

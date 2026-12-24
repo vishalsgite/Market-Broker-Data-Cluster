@@ -51,7 +51,12 @@ public class PersistenceEventListener {
         var wire = event.tick().wireObservation();
         boolean authorized = wire == null || wire.delivery() == null || owner.name().equals(wire.delivery().provider());
         String canonicalId = authorized
-                ? CanonicalInstrumentIdResolver.captured(canonicalIdResolver, owner, event.tick()).orElse(null) : null;
+                ? event.admittedCanonical() : null;
+        // The admitted event already carries the decision used by the Kafka ticket.
+        // Standalone event callers still need a point-in-time lookup.
+        if (authorized && canonicalId == null) {
+            canonicalId = CanonicalInstrumentIdResolver.captured(canonicalIdResolver, owner, event.tick()).orElse(null);
+        }
 
         // 1. Update L1 + L2 Redis Quote Snapshot Cache
         QuoteSnapshot snapshot = mapper.toQuoteSnapshot(event).withCanonicalInstrumentId(canonicalId);

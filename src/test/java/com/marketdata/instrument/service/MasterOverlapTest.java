@@ -32,6 +32,7 @@ public class MasterOverlapTest {
     public static void migrate(JdbcTemplate db) throws Exception {
         previous(db);
         db.execute(migration("V56__kite_master_activation"));
+        db.execute(migration("V57__kite_quote_recovery"));
     }
     static void previous(JdbcTemplate db) throws Exception {
         String base=migration("V1__initial_schema");
@@ -283,6 +284,12 @@ public class MasterOverlapTest {
                 r.restart();
                 assertEquals(expected(1),r.authority.live(50001,false).orElseThrow().canonical());
                 assertEquals(1,r.db.queryForObject("SELECT count(*) FROM kite_master_activation",Integer.class));
+                var v57=migration("V57__kite_quote_recovery");
+                r.db.execute(v57);
+                assertEquals(0,r.db.queryForObject("SELECT count(*) FROM kite_quote_recovery",Integer.class));
+                assertEquals(expected(1),r.authority.live(50001,false).orElseThrow().canonical());
+                assertThrows(org.springframework.dao.DataAccessException.class,()->r.db.execute(v57));
+                System.out.println("R23 UPGRADE V56,V57,UNCHANGED_BINDING,NO_INFERRED_REPAIR");
                 System.out.println("R22 UPGRADE V55,V56,CONFLICT_ROLLED_BACK,QUALIFIED_ON_RESTART,1");
             }
         }
