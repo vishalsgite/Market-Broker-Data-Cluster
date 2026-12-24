@@ -15,7 +15,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ArchiveRevisionHistory {
     public enum Status { AVAILABLE, NO_EVIDENCE, BEFORE_KNOWLEDGE, UNKNOWN_KNOWLEDGE, CONFLICT }
-    public record View(Status status, HistoricalArchiveRecord value) {}
+    /** Diagnostic archive availability. No projection or acquisition proof is implied. */
+    public record View(Status status, HistoricalArchiveRecord value) {
+        public boolean eligibleForTrustedAnalytics() { return false; }
+    }
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -53,7 +56,6 @@ public class ArchiveRevisionHistory {
         for (var r : candidates) {
             // PostgreSQL may index two nanosecond keys at one microsecond.
             if (!bucket.equals(r.bucketStartTime())) continue;
-            if (r.knownAt() == null) return new View(Status.UNKNOWN_KNOWLEDGE, null);
             try {
                 r.checkCompletion();
             } catch (IllegalArgumentException impossible) {
@@ -61,6 +63,7 @@ public class ArchiveRevisionHistory {
             }
             // Validate the chain before applying the cutoff. A backdated higher revision
             // must not win merely because its real predecessor is still in the future.
+            if (r.knownAt() == null) return new View(Status.UNKNOWN_KNOWLEDGE, null);
             if ((r.archiveSequence() == 0) != HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL.equals(r.sourceSystem())
                     || r.archiveSequence() != (previous == null ? 0 : previous.archiveSequence() + 1)
                     || previous != null && (r.knownAt().isBefore(previous.knownAt())

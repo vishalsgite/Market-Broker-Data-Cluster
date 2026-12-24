@@ -140,12 +140,7 @@ public record HistoricalArchiveRecord(
                 || (knownAt != null && (knownAt.isBefore(bucketEndTime) || knownAt.isAfter(ingestedAt)))) {
             throw new IllegalArgumentException("Invalid completed candle chronology");
         }
-        if (knownAt != null) {
-            for (var frame : com.marketdata.candle.model.TimeFrame.values()) {
-                if ((frame.name().equals(interval) || frame.getCode().equals(interval))
-                        && !bucketEndTime.equals(bucketStartTime.plus(frame.getDuration())))
-                    throw new IllegalArgumentException("Incomplete archive interval");
-            }
-        }
+        if (!com.marketdata.candle.model.TimeFrame.declared(interval, provider).spans(bucketStartTime, bucketEndTime, provider))
+            throw new IllegalArgumentException("Incomplete archive interval");
     }
 }

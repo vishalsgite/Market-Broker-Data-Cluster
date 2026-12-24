@@ -67,20 +67,12 @@ public final class ArchiveRecordValidator {
                     || record.getKnownAt().isAfter(record.getIngestedAt()))) {
             return Optional.of("invalid completed candle chronology");
         }
-        if (record.getKnownAt() != null) {
-            long seconds = switch (record.getInterval()) {
-                case "ONE_MINUTE", "MINUTE", "1m" -> 60;
-                case "THREE_MINUTE", "3m" -> 180;
-                case "FIVE_MINUTE", "5m" -> 300;
-                case "TEN_MINUTE", "10m" -> 600;
-                case "FIFTEEN_MINUTE", "15m" -> 900;
-                case "THIRTY_MINUTE", "30m" -> 1800;
-                case "ONE_HOUR", "SIXTY_MINUTE", "1h" -> 3600;
-                case "ONE_DAY", "DAY", "1d" -> 86400;
-                default -> -1;
-            };
-            if (seconds <= 0 || !record.getBucketStartTime().plusSeconds(seconds).equals(record.getBucketEndTime()))
+        try {
+            var frame = com.marketdata.datalake.derive.TimeFrame.declared(record.getInterval(), record.getProvider());
+            if (!frame.spans(record.getBucketStartTime(), record.getBucketEndTime(), record.getProvider()))
                 return Optional.of("unverified completed interval");
+        } catch (IllegalArgumentException | java.time.DateTimeException unsupported) {
+            return Optional.of("invalid interval declaration");
         }
         if (record.getBucketStartTime().getNano()%1000 != 0 || record.getBucketEndTime().getNano()%1000 != 0)
             return Optional.of("bucket exceeds Iceberg timestamp precision");

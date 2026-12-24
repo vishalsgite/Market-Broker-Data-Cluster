@@ -14,6 +14,8 @@ public final class ArchiveRecordRowConverter {
     }
 
     public static Row toRow(ArchiveCandleRecord record) {
+        com.marketdata.datalake.model.ArchiveRecordValidator.validate(record)
+                .ifPresent(reason -> { throw new IllegalArgumentException(reason); });
         Row row = new Row(24);
         row.setField(0, record.getRecordId());
         row.setField(1, record.getCanonicalInstrumentId());

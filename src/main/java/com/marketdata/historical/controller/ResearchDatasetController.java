@@ -183,7 +183,8 @@ public class ResearchDatasetController {
         List<HistoricalCandleResponseDto> pageItems = paginate(all, page, validatedSize);
         PageResponseDto<HistoricalCandleResponseDto> pageResponse =
                 PageResponseDto.of(pageItems, page, validatedSize, all.size());
-        return ResponseEntity.ok(new HistoricalCandleQueryResponseDto(
+        return ResponseEntity.ok().header("X-MBDC-Candle-Scope", "UNVERIFIED_V1")
+                .body(new HistoricalCandleQueryResponseDto(
                 pageResponse, outcome.resolvedSnapshotId(), outcome.truncated()));
     }
 

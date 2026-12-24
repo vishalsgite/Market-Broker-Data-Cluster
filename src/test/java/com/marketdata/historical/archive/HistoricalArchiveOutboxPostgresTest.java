@@ -569,4 +569,115 @@ class HistoricalArchiveOutboxPostgresTest {
         org.mockito.Mockito.verifyNoInteractions(kafka);
         assertEquals(2L,repository.claimBatch(1).getFirst().claimGeneration());
     }
+
+    private static HistoricalArchiveRecord shortBar(String interval, Instant known) {
+        var r = timed(0, known);
+        return new HistoricalArchiveRecord(2, r.recordId(), r.canonicalInstrumentId(), r.provider(),
+                r.providerInstrumentToken(), r.exchange(), r.segment(), r.tradingSymbol(), interval,
+                r.bucketStartTime(), r.bucketStartTime().plusSeconds(1), r.open(), r.high(), r.low(),
+                r.close(), r.volume(), r.openInterest(), r.sourceJobId(), r.sourceChunkId(),
+                r.ingestedAt(), r.sourceSystem(), 0, known);
+    }
+
+    private static boolean accepts(Runnable check) {
+        try {
+            check.run();
+            return true;
+        } catch (IllegalArgumentException rejected) {
+            return false;
+        }
+    }
+
+    @Test
+    void declaredWidthsProtectBothNewAndImportedRows() throws Exception {
+        var json = new ObjectMapper().registerModule(new JavaTimeModule());
+        var history = new ArchiveRevisionHistory(jdbc, json);
+        var start = ArchiveReplayTest.EVENT;
+        var known = start.plusSeconds(2);
+        var accepted = new java.util.ArrayList<String>();
+        for (String name : List.of("ONE_MINUTE", "MINUTE", "SIXTY_MINUTE", "DAY", "UNKNOWN")) {
+            var bar = shortBar(name, known);
+            var id = HistoricalArchiveRecord.computeLogicalEventId(bar.canonicalInstrumentId(),
+                    "KITE", name, start, bar.sourceSystem(), 0);
+            boolean model = accepts(bar::checkCompletion);
+            boolean outbox = accepts(() -> repository.insertPending(bar));
+            if (!outbox) {
+                // Deliberately bypass admission to emulate an old imported row.
+                jdbc.update("""
+                        INSERT INTO historical_archive_outbox(logical_event_id, canonical_instrument_id,
+                            provider, instrument_token, timeframe, bucket_start_time, source_system, revision,
+                            source_job_id, source_chunk_id, payload, status)
+                        VALUES (?,?,'KITE',?,?,?,?,0,?,?,CAST(? AS jsonb),'PENDING')
+                        """, id, UUID.fromString(bar.canonicalInstrumentId()), bar.providerInstrumentToken(),
+                        name, java.sql.Timestamp.from(start), bar.sourceSystem(), bar.sourceJobId(),
+                        bar.sourceChunkId(), json.writeValueAsString(bar));
+            }
+            var view = history.liveAt(UUID.fromString(bar.canonicalInstrumentId()), "KITE", name, start, known);
+            System.out.printf("D1 WIDTH %s model=%s outbox=%s sql=%s%n", name, model, outbox, view.status());
+            if (model || outbox || view.status() != ArchiveRevisionHistory.Status.CONFLICT
+                    || view.value() != null) accepted.add(name);
+        }
+        assertEquals(List.of(), accepted);
+    }
+
+    @Test
+    void absenceOfKnowledgeCannotRelaxHistoricalDuration() {
+        var start = ArchiveReplayTest.EVENT;
+        var one = BigDecimal.ONE;
+        var failures = new java.util.ArrayList<String>();
+        for (var interval : com.marketdata.historical.model.HistoricalInterval.values()) {
+            var bar = shortBar(interval.name(), null);
+            boolean archived = accepts(bar::checkCompletion);
+            boolean built = false, completed = false;
+            try {
+                var candle = new com.marketdata.historical.model.HistoricalCandleRecord(
+                        101, start, start.plusSeconds(1), interval, one, one, one, one, 0L, null);
+                built = true;
+                completed = accepts(() -> candle.requireCompletedAt(start.plusSeconds(86400)));
+            } catch (IllegalArgumentException rejected) {
+                // The constructor is the earliest possible refusal.
+            }
+            System.out.printf("D1 NULL %s dto=%s completed=%s archive=%s%n", interval, built, completed, archived);
+            if (built || completed || archived) failures.add(interval.name());
+        }
+        assertEquals(List.of(), failures);
+    }
+
+    @org.junit.jupiter.api.Test
+    void intervalV1Compatibility() {
+        var start = java.time.Instant.parse("2026-12-14T18:30:00Z");
+        int count = 0;
+        for (var line : java.util.List.of(
+                "60 ONE_MINUTE MINUTE minute 1m", "180 THREE_MINUTE 3minute 3m",
+                "300 FIVE_MINUTE 5minute 5m", "600 TEN_MINUTE 10minute 10m",
+                "900 FIFTEEN_MINUTE 15minute 15m", "1800 THIRTY_MINUTE 30minute 30m",
+                "3600 ONE_HOUR SIXTY_MINUTE 60minute 1h", "86400 ONE_DAY DAY day 1d")) {
+            var vector = line.split(" ");
+            var end = start.plusSeconds(Long.parseLong(vector[0]));
+            for (int i = 1; i < vector.length; i++) {
+                var frame = com.marketdata.candle.model.TimeFrame.declared(vector[i], "KITE");
+                org.junit.jupiter.api.Assertions.assertTrue(frame.spans(start, end));
+                org.junit.jupiter.api.Assertions.assertFalse(frame.spans(start, end.minusNanos(1)));
+                org.junit.jupiter.api.Assertions.assertFalse(frame.spans(start, end.plusNanos(1)));
+                count++;
+            }
+        }
+        for (int m : new int[]{1, 5, 15, 60}) {
+            var frame = com.marketdata.candle.model.TimeFrame.declared(String.valueOf(m), "DHAN");
+            org.junit.jupiter.api.Assertions.assertTrue(frame.spans(start, start.plusSeconds(m * 60L)));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> com.marketdata.candle.model.TimeFrame.declared(String.valueOf(m), "KITE"));
+        }
+        for (String invalid : new String[]{null, "", " ", "1M", "3", "3600", "UNKNOWN", "minute "}) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> com.marketdata.candle.model.TimeFrame.declared(invalid, "DHAN"));
+        }
+        var day = com.marketdata.candle.model.TimeFrame.ONE_DAY;
+        var open = java.time.Instant.parse("2026-12-15T03:45:00Z");
+        var midnight = java.time.Instant.parse("2026-12-15T18:30:00Z");
+        org.junit.jupiter.api.Assertions.assertTrue(day.spans(open, midnight, "DHAN"));
+        org.junit.jupiter.api.Assertions.assertFalse(day.spans(open, midnight, "KITE"));
+        org.junit.jupiter.api.Assertions.assertFalse(day.spans(midnight.minusSeconds(1), midnight, "DHAN"));
+        System.out.println("D1 VECTORS aliases=" + count + " dhan=4 invalid=8");
+    }
 }

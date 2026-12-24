@@ -160,4 +160,62 @@ class ArchiveRecordDeserializationSchemaTest {
             assertThat(old.record().getKnownAt()).isNull();
         }
     }
+
+    @Test
+    void oneSecondDoesNotRepresentAnySupportedCandle() throws Exception {
+        var accepted = new java.util.ArrayList<String>();
+        for (String name : List.of("ONE_MINUTE", "MINUTE", "THREE_MINUTE", "FIVE_MINUTE",
+                "TEN_MINUTE", "FIFTEEN_MINUTE", "THIRTY_MINUTE", "SIXTY_MINUTE", "DAY", "UNKNOWN")) {
+            for (boolean known : List.of(true, false)) {
+                var candle = sampleRecord();
+                candle.setInterval(name);
+                candle.setBucketEndTime(candle.getBucketStartTime().plusSeconds(1));
+                candle.setKnownAt(known ? candle.getBucketStartTime().plusSeconds(2) : null);
+                boolean valid = com.marketdata.datalake.model.ArchiveRecordValidator.validate(candle).isEmpty();
+                var bytes = ArchiveJsonMapper.get().writeValueAsBytes(candle);
+                boolean decoded = collect(new ConsumerRecord<>("archive", 0, 0L, null, bytes)).get(0).isValid();
+                System.out.printf("D1 FLINK %s known=%s model=%s decoded=%s%n", name, known, valid, decoded);
+                if (valid || decoded) accepted.add(name + "/" + known);
+            }
+        }
+        assertThat(accepted).isEmpty();
+    }
+
+    @org.junit.jupiter.api.Test
+    void intervalV1Compatibility() {
+        var start = java.time.Instant.parse("2026-12-14T18:30:00Z");
+        int count = 0;
+        for (var line : java.util.List.of(
+                "60 ONE_MINUTE MINUTE minute 1m", "180 THREE_MINUTE 3minute 3m",
+                "300 FIVE_MINUTE 5minute 5m", "600 TEN_MINUTE 10minute 10m",
+                "900 FIFTEEN_MINUTE 15minute 15m", "1800 THIRTY_MINUTE 30minute 30m",
+                "3600 ONE_HOUR SIXTY_MINUTE 60minute 1h", "86400 ONE_DAY DAY day 1d")) {
+            var vector = line.split(" ");
+            var end = start.plusSeconds(Long.parseLong(vector[0]));
+            for (int i = 1; i < vector.length; i++) {
+                var frame = com.marketdata.datalake.derive.TimeFrame.declared(vector[i], "KITE");
+                org.junit.jupiter.api.Assertions.assertTrue(frame.spans(start, end));
+                org.junit.jupiter.api.Assertions.assertFalse(frame.spans(start, end.minusNanos(1)));
+                org.junit.jupiter.api.Assertions.assertFalse(frame.spans(start, end.plusNanos(1)));
+                count++;
+            }
+        }
+        for (int m : new int[]{1, 5, 15, 60}) {
+            var frame = com.marketdata.datalake.derive.TimeFrame.declared(String.valueOf(m), "DHAN");
+            org.junit.jupiter.api.Assertions.assertTrue(frame.spans(start, start.plusSeconds(m * 60L)));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> com.marketdata.datalake.derive.TimeFrame.declared(String.valueOf(m), "KITE"));
+        }
+        for (String invalid : new String[]{null, "", " ", "1M", "3", "3600", "UNKNOWN", "minute "}) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> com.marketdata.datalake.derive.TimeFrame.declared(invalid, "DHAN"));
+        }
+        var day = com.marketdata.datalake.derive.TimeFrame.ONE_DAY;
+        var open = java.time.Instant.parse("2026-12-15T03:45:00Z");
+        var midnight = java.time.Instant.parse("2026-12-15T18:30:00Z");
+        org.junit.jupiter.api.Assertions.assertTrue(day.spans(open, midnight, "DHAN"));
+        org.junit.jupiter.api.Assertions.assertFalse(day.spans(open, midnight, "KITE"));
+        org.junit.jupiter.api.Assertions.assertFalse(day.spans(midnight.minusSeconds(1), midnight, "DHAN"));
+        System.out.println("D1 VECTORS aliases=" + count + " dhan=4 invalid=8");
+    }
 }

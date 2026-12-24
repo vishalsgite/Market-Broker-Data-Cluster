@@ -137,6 +137,8 @@ public final class IcebergHistoricalQueryReader {
         List<Record> authoritativeRecords = IcebergRowDeltaWriter.selectAuthoritativeCandidates(matchedRecords);
         List<QueryRow> matched = new ArrayList<>(authoritativeRecords.size());
         for (Record row : authoritativeRecords) {
+            if ("S1-DERIVED-PARTIAL-V1".equals(row.getField("source_system")))
+                throw new IllegalStateException("Partial constituents cannot be returned as a completed candle");
             matched.add(toQueryRow(row));
         }
 

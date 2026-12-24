@@ -225,7 +225,7 @@ public class CommittedCandleReconstruction {
                 open, high, low, observations.getLast().price(), volume, oi, observations.size(), true, false, now);
     }
 
-    private static CandleBar rollUp(long token, TimeFrame frame, List<CandleBar> minutes, Instant now) {
+    static CandleBar rollUp(long token, TimeFrame frame, List<CandleBar> minutes, Instant now) {
         var first = minutes.getFirst();
         var last = minutes.getLast();
         var high = first.high();
@@ -252,8 +252,12 @@ public class CommittedCandleReconstruction {
     }
 
     private static UUID identity(CommittedCandleStore.Key key, CandleBar bar, int sequence) {
+        return identity(key, bar.bucketStartTime(), bar.timeFrame(), sequence);
+    }
+
+    static UUID identity(CommittedCandleStore.Key key, Instant start, TimeFrame frame, int sequence) {
         String coordinate = "mbdc-committed-candle-v1/" + key.provider() + "/" + key.canonicalId() + "/" + key.token()
-                + "/" + bar.bucketStartTime() + "/" + bar.timeFrame().getCode() + "/" + sequence;
+                + "/" + start + "/" + frame.getCode() + "/" + sequence;
         return UUID.nameUUIDFromBytes(coordinate.getBytes(StandardCharsets.UTF_8));
     }
 }

@@ -1,6 +1,7 @@
 package com.marketdata.ingestion.service;
 
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
+import com.marketdata.candle.reconstruction.CandleCoverageLedger.Reason;
 import com.marketdata.ingestion.buffer.IngestionRingBuffer;
 import com.marketdata.ingestion.metrics.IngestionMetricsRecorder;
 import com.marketdata.ingestion.model.IngestionStats;
@@ -48,7 +49,7 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
         accept(payload, offset, length, connectionId, ingressNanos, receivedAt, com.marketdata.observation.Delivery.accept());
     }
 
-    @Override public void deliveryInterrupted() { ownership.coverageLost(); }
+    @Override public void deliveryInterrupted() { ownership.coverageLost(Reason.TRANSPORT_INTERRUPTED); }
 
     @Override
     public void handleCapturedFrame(byte[] payload, String connectionId, long ingressNanos, java.time.Instant receivedAt,
@@ -63,6 +64,7 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
             return;
         }
         if (payload == null || offset < 0 || length <= 0 || offset > payload.length - length) {
+            ownership.coverageLost(Reason.QUARANTINED);
             metrics.recordPacketCorrupt("INVALID_SLICE");
             return;
         }
@@ -82,7 +84,7 @@ public class MarketDataIngestionServiceImpl implements ReceivedFrameSink {
         if (!queued) {
             // The buffer reports an overflow. This is an uninspected frame,
             // not evidence of malformed provider data.
-            deliveryInterrupted();
+            ownership.coverageLost(Reason.ADMISSION_REFUSED);
         }
     }
 

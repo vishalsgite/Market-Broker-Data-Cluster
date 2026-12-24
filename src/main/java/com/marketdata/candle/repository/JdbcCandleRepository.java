@@ -115,15 +115,7 @@ public class JdbcCandleRepository implements CandleRepository {
     };
 
     private static TimeFrame resolveTimeFrame(String code) {
-        if (code == null || code.isBlank()) {
-            return TimeFrame.ONE_MINUTE;
-        }
-        for (TimeFrame tf : TimeFrame.values()) {
-            if (tf.getCode().equalsIgnoreCase(code) || tf.name().equalsIgnoreCase(code)) {
-                return tf;
-            }
-        }
-        return TimeFrame.ONE_MINUTE;
+        return TimeFrame.declared(code, null);
     }
 
     @Override
@@ -231,7 +223,7 @@ public class JdbcCandleRepository implements CandleRepository {
         for (CandleBar c : candles) {
             if (c.isClosed() && !c.hasCompletionEvidence())
                 throw new IllegalArgumentException("Unproven candle closure");
-            TimeFrame tf = c.timeFrame() != null ? c.timeFrame() : TimeFrame.ONE_MINUTE;
+            TimeFrame tf = java.util.Objects.requireNonNull(c.timeFrame(), "Candle requires a timeframe");
             // Phase 3 (R6): resolve canonical identity from the same read-optimized,
             // in-memory cache already used for Kafka partitioning and tick persistence
             // (PersistenceEventListener). Only Kite is live in production today (Phase 2
@@ -310,7 +302,7 @@ public class JdbcCandleRepository implements CandleRepository {
      * or in the identity-conflict audit table (a corrected row is not an identity conflict).
      */
     private boolean isAlreadyCorrected(CandleBar rejected) {
-        TimeFrame tf = rejected.timeFrame() != null ? rejected.timeFrame() : TimeFrame.ONE_MINUTE;
+        TimeFrame tf = java.util.Objects.requireNonNull(rejected.timeFrame(), "Candle requires a timeframe");
         String sql = """
             SELECT correction_sequence FROM market_candles_1m
             WHERE instrument_token = :token AND bucket = :bucket AND timeframe = :tf
@@ -332,7 +324,7 @@ public class JdbcCandleRepository implements CandleRepository {
             return;
         }
         try {
-            TimeFrame tf = rejected.timeFrame() != null ? rejected.timeFrame() : TimeFrame.ONE_MINUTE;
+            TimeFrame tf = java.util.Objects.requireNonNull(rejected.timeFrame(), "Candle requires a timeframe");
             String existingSource = null;
             UUID existingCanonicalId = null;
             String existingSql = """
@@ -367,7 +359,7 @@ public class JdbcCandleRepository implements CandleRepository {
 
     @Override
     public Optional<CandleBar> findForCorrection(long instrumentToken, Instant bucket, TimeFrame timeFrame) {
-        TimeFrame tf = timeFrame != null ? timeFrame : TimeFrame.ONE_MINUTE;
+        TimeFrame tf = java.util.Objects.requireNonNull(timeFrame, "Candle requires a timeframe");
         String sql = """
             SELECT * FROM market_candles_1m
             WHERE instrument_token = :token
@@ -399,7 +391,7 @@ public class JdbcCandleRepository implements CandleRepository {
 
     @Override
     public List<CandleBar> findHistoricalRange(long instrumentToken, Instant from, Instant to, TimeFrame timeFrame) {
-        TimeFrame tf = timeFrame != null ? timeFrame : TimeFrame.ONE_MINUTE;
+        TimeFrame tf = java.util.Objects.requireNonNull(timeFrame, "Candle requires a timeframe");
         String sql = """
             SELECT * FROM market_candles_1m
             WHERE instrument_token = :token
@@ -422,7 +414,7 @@ public class JdbcCandleRepository implements CandleRepository {
     public int applyCorrection(CandleBar correctedCandle) {
         if (!correctedCandle.hasCompletionEvidence())
             throw new IllegalArgumentException("Cannot correct with an incomplete candle");
-        TimeFrame tf = correctedCandle.timeFrame() != null ? correctedCandle.timeFrame() : TimeFrame.ONE_MINUTE;
+        TimeFrame tf = java.util.Objects.requireNonNull(correctedCandle.timeFrame(), "Candle requires a timeframe");
         String sql = """
             UPDATE market_candles_1m SET
                 open_price = :open,

@@ -92,8 +92,10 @@ public class HistoricalArchiveOutboxDispatcher {
         HistoricalArchiveRecord event = entry.payload();
         try {
             event.checkCompletion();
-            SendResult<String, Object> receipt = kafkaTemplate
-                    .send(archiveTopic, event.canonicalInstrumentId(), event)
+            var message = new org.apache.kafka.clients.producer.ProducerRecord<String, Object>(
+                    archiveTopic, event.canonicalInstrumentId(), event);
+            message.headers().add("mbdc-candle-scope", "UNVERIFIED_V1".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            SendResult<String, Object> receipt = kafkaTemplate.send(message)
                     .get(publishAckTimeoutSeconds, TimeUnit.SECONDS);
             RecordMetadata metadata = receipt.getRecordMetadata();
             log.debug("Published historical archive event {} (canonical instrument {}, source={}): "

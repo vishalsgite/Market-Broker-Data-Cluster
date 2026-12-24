@@ -1,6 +1,8 @@
 package com.marketdata.normalization.service;
 
 import com.marketdata.candle.aggregator.CandleAggregator;
+import com.marketdata.candle.reconstruction.CandleCoverageLedger.Reason;
+import com.marketdata.candle.reconstruction.CaptureInterruption;
 import com.marketdata.common.models.NormalizedTick;
 import com.marketdata.common.time.HighResolutionNanoClock;
 import com.marketdata.ingestion.model.RawQuotePacket;
@@ -103,6 +105,13 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
 
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.marketdata.instrument.kite.KiteMappingAuthority mapping;
+    @org.springframework.beans.factory.annotation.Autowired
+    private CaptureInterruption coverage;
+
+    private void interrupted(NormalizedTick tick, Reason reason) {
+        // Non-Spring decoder fixtures have no acquisition authority.
+        if (coverage != null) coverage.record(tick, reason);
+    }
 
     private boolean qualified(Instrument observed, String reserved) {
         if (mapping==null) return true;
@@ -148,6 +157,7 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
             try {
                 ticket = publishingService.reserveIdentified(tick, traceId).orElse(null);
             } catch (RuntimeException rejected) {
+                interrupted(tick, Reason.ADMISSION_REFUSED);
                 log.error("Tick reservation refused delivery={} type={}", tick.wireObservation().delivery().key(),
                         rejected.getClass().getSimpleName());
                 return NormalizationResult.failure("Custody admission refused", System.nanoTime() - startNanos);
@@ -161,6 +171,7 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         try {
             if (ticket != null) enrichedEvent = enrichedEvent.admitted(ticket);
             boolean eligible=qualified(resolvedInstrument, enrichedEvent.admittedCanonical());
+            if (!eligible) interrupted(tick, Reason.MAPPING_MISSING);
             qualityResult = instrumentResolver.withCurrentInstrument(tick.instrumentToken(),
                     current -> qualityValidator.validate(tick, PIPELINE_SOURCE_KITE_WS,
                             eligible && Objects.equals(resolvedInstrument, current.orElse(null)) ? resolvedInstrument : null));
@@ -177,6 +188,7 @@ public class MarketDataNormalizationServiceImpl implements MarketDataNormalizati
         var custody = ticket == null ? null : ticket.send();
         if (custody != null) custody.thenAccept(outcome -> {
             if (outcome == Outcome.ACKNOWLEDGED) recordLatency(rawPacket);
+            else if (outcome == Outcome.UNRESOLVED) interrupted(tick, Reason.OBSERVATION_MISSING);
         });
         atmOptionStrategy.updateSpotPriceFromTick(tick, resolvedInstrument);
         candleAggregator.processTick(tick);

@@ -148,6 +148,6 @@ public class HistoricalController {
             @RequestParam(defaultValue = "ONE_MINUTE") TimeFrame timeFrame
     ) {
         List<CandleBar> candles = candleRepository.findHistoricalRange(instrumentToken, from, to, timeFrame);
-        return ResponseEntity.ok(candles);
+        return ResponseEntity.ok().header("X-MBDC-Candle-Scope", "UNVERIFIED_V1").body(candles);
     }
 }

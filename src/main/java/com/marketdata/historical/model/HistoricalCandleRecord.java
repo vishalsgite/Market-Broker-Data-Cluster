@@ -48,8 +48,9 @@ public record HistoricalCandleRecord(
         if (instrumentToken <= 0) {
             throw new IllegalArgumentException("instrumentToken must be positive");
         }
-        if (!bucketEndTime.isAfter(bucketStartTime)) {
-            throw new IllegalArgumentException("bucketEndTime must be after bucketStartTime");
+        if (!com.marketdata.candle.model.TimeFrame.declared(interval.name(), sourceProvider)
+                .spans(bucketStartTime, bucketEndTime, sourceProvider)) {
+            throw new IllegalArgumentException("Invalid historical interval width");
         }
         if (volume < 0 || (openInterest != null && openInterest < 0)) {
             throw new IllegalArgumentException("volume and open interest cannot be negative");

@@ -420,4 +420,36 @@ class IcebergRowDeltaWriterTest {
                 .isInstanceOf(AuthoritativeCandleAmbiguityException.class);
         assertThat(scanAll(table)).hasSize(1);
     }
+
+    @Test
+    void malformedLegacyWidthCannotWinEvenWithoutKnowledge() throws Exception {
+        var table = bootstrapTable();
+        var at = OffsetDateTime.parse("2026-12-15T09:15:00+05:30");
+        for (var name : List.of("MINUTE", "SIXTY_MINUTE", "DAY", "UNKNOWN")) {
+            var row = newRow(table.schema(), "CANON-1", name, at, BigDecimal.TEN, 0);
+            row.setField("bucket_end_time", at.plusSeconds(1));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> IcebergRowDeltaWriter.selectAuthoritativeCandidates(List.of(row)));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> IcebergRowDeltaWriter.replace(table, List.of(row)));
+        }
+    }
+
+    @Test
+    void sessionTailStaysInspectableButIsNotACompletedHour() throws Exception {
+        var table = bootstrapTable();
+        var start = OffsetDateTime.parse("2026-12-15T15:15:00+05:30");
+        var row = newRow(table.schema(), "CANON-1", "1h", start, new BigDecimal("104.0000"), 0);
+        row.setField("bucket_end_time", start.plusMinutes(15));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> IcebergRowDeltaWriter.replace(table, List.of(row)));
+        row.setField("source_system","S1-DERIVED-PARTIAL-V1");
+        IcebergRowDeltaWriter.replace(table, List.of(row));
+        assertThat(scanAll(table)).hasSize(1);
+        var spec = new com.marketdata.datalake.job.IcebergHistoricalQueryReader.QuerySpec(
+                "CANON-1","1h",start.toInstant(),start.plusHours(1).toInstant(),null,null,10);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                com.marketdata.datalake.job.IcebergHistoricalQueryReader.query(table, spec))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Partial constituents");
+    }
 }

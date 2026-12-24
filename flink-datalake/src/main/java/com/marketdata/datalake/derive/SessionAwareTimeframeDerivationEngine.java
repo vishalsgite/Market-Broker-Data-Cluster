@@ -88,6 +88,13 @@ public final class SessionAwareTimeframeDerivationEngine {
                 outOfSessionDropped++;
                 continue;
             }
+            if (TimeFrame.declared(candle.getInterval(), candle.getProvider()) != TimeFrame.ONE_MINUTE
+                    || !TimeFrame.ONE_MINUTE.spans(start, candle.getBucketEndTime())
+                    || candle.getBucketEndTime().isAfter(sessionEnd)
+                    || !java.time.Duration.between(sessionStart, start).equals(
+                        java.time.Duration.ofMinutes(java.time.Duration.between(sessionStart, start).toMinutes()))) {
+                throw new IllegalArgumentException("Invalid constituent minute");
+            }
             if (canonicalInstrumentId == null) {
                 canonicalInstrumentId = candle.getCanonicalInstrumentId();
                 provider = candle.getProvider();
@@ -96,7 +103,11 @@ public final class SessionAwareTimeframeDerivationEngine {
                 segment = candle.getSegment();
                 tradingSymbol = candle.getTradingSymbol();
             } else if (!canonicalInstrumentId.equals(candle.getCanonicalInstrumentId())
-                    || !java.util.Objects.equals(provider, candle.getProvider())) {
+                    || !java.util.Objects.equals(provider, candle.getProvider())
+                    || providerInstrumentToken != candle.getProviderInstrumentToken()
+                    || !java.util.Objects.equals(exchange, candle.getExchange())
+                    || !java.util.Objects.equals(segment, candle.getSegment())
+                    || !java.util.Objects.equals(tradingSymbol, candle.getTradingSymbol())) {
                 throw new IllegalArgumentException(
                         "Derivation engine requires a single (canonicalInstrumentId, provider) per call; found "
                                 + canonicalInstrumentId + "/" + provider + " and "

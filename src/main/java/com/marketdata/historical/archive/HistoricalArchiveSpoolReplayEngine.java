@@ -156,6 +156,7 @@ public class HistoricalArchiveSpoolReplayEngine {
         // Synchronous .get(): only a confirmed broker ack justifies removing this line
         // from disk (mandate: never delete a spooled record before a successful Kafka
         // acknowledgement).
+        producerRecord.headers().add("mbdc-candle-scope", "UNVERIFIED_V1".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         durableKafkaTemplate.send(producerRecord).get(timeoutSeconds,java.util.concurrent.TimeUnit.SECONDS);
     }
 

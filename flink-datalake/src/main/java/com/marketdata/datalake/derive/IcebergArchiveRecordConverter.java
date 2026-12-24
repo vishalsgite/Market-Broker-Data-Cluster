@@ -77,6 +77,8 @@ public final class IcebergArchiveRecordConverter {
         record.setField("source_chunk_id", sourceChunkId);
         record.setField("ingested_at", OffsetDateTime.now(ZoneOffset.UTC));
         record.setField("schema_version", 2);
+        // Partial includes missing constituents even when the nominal width is full.
+        if (candle.partial()) record.setField("source_system", "S1-DERIVED-PARTIAL-V1");
         // Derived (non-live-corrected) candles start at sequence 0 ("never corrected since
         // creation", same convention as a fresh backfill row); re-running the same derivation
         // task is still idempotent regardless of this value because IcebergRowDeltaWriter#replace

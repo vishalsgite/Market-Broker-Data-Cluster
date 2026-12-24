@@ -362,6 +362,7 @@ public final class IcebergRowDeltaWriter {
     private static Record selectAuthoritativeForKey(String key, List<Record> candidates) {
         var versions = new java.util.TreeMap<Integer, Record>();
         for (var candidate : candidates) {
+            requireInterval(candidate);
             int seq = sequenceValue(candidate);
             Record prior = versions.putIfAbsent(seq, candidate);
             if (prior != null && !candleValuesEqual(prior, candidate))
@@ -381,6 +382,22 @@ public final class IcebergRowDeltaWriter {
             floor = known;
         }
         return versions.lastEntry().getValue();
+    }
+
+    // Called on every retained version, including hidden versions of an existing key.
+    private static void requireInterval(Record row) {
+        var frame = com.marketdata.datalake.derive.TimeFrame.declared(
+                (String) row.getField(FIELD_CANDLE_INTERVAL), (String) row.getField("provider"));
+        var start = ((java.time.OffsetDateTime) row.getField(FIELD_BUCKET_START_TIME)).toInstant();
+        var end = ((java.time.OffsetDateTime) row.getField("bucket_end_time")).toInstant();
+        if (frame.spans(start, end, (String) row.getField("provider"))) return;
+        // Only the session-aware derivation writer creates capped, diagnostic rows.
+        var width = java.time.Duration.between(start, end);
+        if ("S1-DERIVED-PARTIAL-V1".equals(row.getField("source_system"))
+                && knowledge(row) == null && width.toMinutes() > 0
+                && width.equals(java.time.Duration.ofMinutes(width.toMinutes()))
+                && width.compareTo(frame.getDuration()) < 0) return;
+        throw new IllegalArgumentException("Invalid stored candle interval");
     }
 
     private static java.time.Instant knowledge(Record row) {

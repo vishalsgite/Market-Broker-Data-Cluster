@@ -48,7 +48,7 @@ public record CandleBar(
     /** Provisional bars stay distinct. Only closed bars can supply final values. */
     public boolean hasCompletionEvidence() {
         return isClosed && generatedAt != null && bucketStartTime != null && bucketEndTime != null
-                && timeFrame != null && bucketEndTime.equals(bucketStartTime.plus(timeFrame.getDuration()))
+                && timeFrame != null && timeFrame.spans(bucketStartTime, bucketEndTime)
                 && !generatedAt.isBefore(bucketEndTime);
     }
 }

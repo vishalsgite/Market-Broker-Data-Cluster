@@ -1,6 +1,7 @@
 package com.marketdata.connectivity.ownership;
 
 import com.marketdata.observability.metrics.PathTiming;
+import com.marketdata.candle.reconstruction.CandleCoverageLedger.Reason;
 import static com.marketdata.observability.metrics.PathTiming.Step.*;
 import com.marketdata.config.application.ApplicationProperties;
 import com.marketdata.subscription.selection.RestrictedLiveUniverse;
@@ -81,7 +82,29 @@ public class LiveGatewayOwnership implements HealthIndicator {
     private volatile long predecessorObligations;
     // Sticky for this execution. Admission and connection liveness cannot certify coverage.
     private volatile boolean localGap;
-    public void coverageLost() { localGap=true; }
+    // Low cardinality. Persist once per cause and execution at the existing SQL barrier.
+    private final java.util.Set<Reason> interruptions = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    public void coverageLost() { coverageLost(Reason.APPLICATION_INTERRUPTED); }
+
+    public void coverageLost(Reason reason) {
+        if (reason == Reason.LOCAL_INVENTORY) throw new IllegalArgumentException("Not a gap");
+        localGap = true;
+        interruptions.add(reason);
+    }
+
+    private void persistInterruptions() {
+        if (interruptions.isEmpty()) return;
+        // V54 remains the coarse witness during upgrade or a failed write.
+        if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT to_regclass('candle_coverage_evidence') IS NOT NULL", Boolean.class))) return;
+        for (Reason reason : interruptions) {
+            var id = UUID.nameUUIDFromBytes((ownerId + "/" + reason).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            jdbc.update("""
+                    INSERT INTO candle_coverage_evidence(evidence_id,reason,gateway_owner)
+                    VALUES (?,?,?) ON CONFLICT(evidence_id) DO NOTHING
+                    """, id, reason.name(), ownerId);
+        }
+    }
     private final java.util.concurrent.atomic.LongAdder failures = new java.util.concurrent.atomic.LongAdder();
     private final java.util.concurrent.atomic.LongAdder rejections = new java.util.concurrent.atomic.LongAdder();
 
@@ -153,6 +176,8 @@ public class LiveGatewayOwnership implements HealthIndicator {
                 SELECT count(*) FROM gateway_execution WHERE generation < ? AND disposition_receipt IS NULL
                 """, Long.class, current);
     }
+
+    public UUID executionId() { return ownerId; }
 
     public long generation() { return generation; }
 
@@ -248,7 +273,8 @@ public class LiveGatewayOwnership implements HealthIndicator {
                 if (!lockRegistration()) return false;
                 var source = local;
                 var sample = source == null ? null : source.get();
-                if (sample!=null && (sample.gap() || sample.quarantined()>0)) coverageLost();
+                if (sample != null && sample.gap()) coverageLost();
+                if (sample != null && sample.quarantined() > 0) coverageLost(Reason.QUARANTINED);
                 Boolean coverage=localGap ? Boolean.TRUE : sample==null ? null : Boolean.FALSE;
                 if (jdbc.update("""
                         UPDATE gateway_execution SET last_observed_at=clock_timestamp(),
@@ -257,6 +283,7 @@ public class LiveGatewayOwnership implements HealthIndicator {
                         """, sample == null ? null : sample.pending(), sample == null ? null : sample.unconfirmed(),
                         sample == null ? null : sample.quarantined(), coverage,
                         ownerId, generation) != 1) return false;
+                persistInterruptions();
                 predecessorObligations = unresolved(generation);
                 return true;
             }));

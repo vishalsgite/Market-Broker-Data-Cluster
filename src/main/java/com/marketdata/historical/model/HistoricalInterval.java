@@ -3,7 +3,6 @@ package com.marketdata.historical.model;
 import com.marketdata.candle.model.TimeFrame;
 
 import java.time.Duration;
-import java.util.Locale;
 
 public enum HistoricalInterval {
     MINUTE("minute", Duration.ofMinutes(1)),
@@ -64,14 +63,6 @@ public enum HistoricalInterval {
         if (defaultInterval == null || defaultInterval.isBlank()) {
             throw new IllegalArgumentException("A historical interval is required");
         }
-        String normalized = defaultInterval.trim().toLowerCase(Locale.ROOT);
-        for (HistoricalInterval interval : values()) {
-            if (interval.kiteValue.equals(normalized)
-                    || interval.getTimeFrameCode().equals(normalized)
-                    || interval.name().toLowerCase(Locale.ROOT).equals(normalized)) {
-                return interval;
-            }
-        }
-        throw new IllegalArgumentException("Unsupported configured historical interval: " + defaultInterval);
+        return fromTimeFrame(TimeFrame.declared(defaultInterval.trim(), null));
     }
 }

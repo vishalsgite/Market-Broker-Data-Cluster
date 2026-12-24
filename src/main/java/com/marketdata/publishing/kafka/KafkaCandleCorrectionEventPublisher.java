@@ -73,6 +73,7 @@ public class KafkaCandleCorrectionEventPublisher implements KafkaEventPublisher<
 
         ProducerRecord<String, Object> record = new ProducerRecord<>(targetTopic, partitionKey, envelope);
         KafkaTraceHeaders.add(record.headers(), envelope.metadata().traceId());
+        record.headers().add("mbdc-candle-scope", "UNVERIFIED_V1".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
 
         CompletableFuture<SendResult<String, Object>> sendFuture = kafkaTemplate.send(record);
 
