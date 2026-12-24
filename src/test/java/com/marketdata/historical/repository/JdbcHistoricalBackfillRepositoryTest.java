@@ -41,7 +41,7 @@ class JdbcHistoricalBackfillRepositoryTest {
         assertTrue(sql.getValue().contains("is_synthetic = TRUE"));
         assertTrue(sql.getValue().contains("canonical_instrument_id"));
         assertTrue(sql.getValue().contains("COALESCE(EXCLUDED.canonical_instrument_id, market_candles_1m.canonical_instrument_id)"));
-        verify(mappingService).resolveCanonicalId(com.marketdata.instrument.canonical.ProviderName.KITE, "123", bucket);
+        verify(mappingService).historicalCoverage(com.marketdata.instrument.canonical.ProviderName.KITE, 123L, bucket,bucket.plusSeconds(60));
     }
 
     @Test
@@ -51,8 +51,8 @@ class JdbcHistoricalBackfillRepositoryTest {
                 mock(com.marketdata.instrument.canonical.CanonicalInstrumentMappingService.class);
         java.util.UUID canonicalId = java.util.UUID.randomUUID();
         Instant bucket = Instant.parse("2024-06-01T09:15:00Z");
-        when(mappingService.resolveCanonicalId(com.marketdata.instrument.canonical.ProviderName.DHAN, "999", bucket))
-                .thenReturn(java.util.Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(com.marketdata.instrument.canonical.ProviderName.DHAN, 999L, bucket,bucket.plusSeconds(60)))
+                .thenReturn(com.marketdata.instrument.canonical.MappingCoverageResult.fullyResolved(canonicalId));
         JdbcHistoricalBackfillRepository repository = new JdbcHistoricalBackfillRepository(jdbc, mappingService, mock(com.marketdata.candle.metrics.CandleMetricsRecorder.class));
         HistoricalCandleRecord mapped = new HistoricalCandleRecord(
                 999L, bucket, bucket.plusSeconds(60), HistoricalInterval.MINUTE,
@@ -89,7 +89,7 @@ class JdbcHistoricalBackfillRepositoryTest {
         var batchCaptor = org.mockito.ArgumentCaptor.forClass(MapSqlParameterSource[].class);
         verify(jdbc).batchUpdate(anyString(), batchCaptor.capture());
         assertTrue(batchCaptor.getValue()[0].getValue("canonicalId") == null);
-        verify(mappingService, org.mockito.Mockito.never()).resolveCanonicalId(any(), anyString(), any());
+        org.mockito.Mockito.verifyNoInteractions(mappingService);
     }
 
     @Test
@@ -187,5 +187,30 @@ class JdbcHistoricalBackfillRepositoryTest {
         reset(jdbc);
         when(jdbc.update(anyString(), any(MapSqlParameterSource.class))).thenReturn(0);
         assertTrue(!repository.cancelJob(jobId));
+    }
+
+    @Test
+    void archiveUsesOnlyTheIdentityQualifiedForThisBatchElement() {
+        var jdbc = mock(NamedParameterJdbcTemplate.class);
+        var mapping = mock(com.marketdata.instrument.canonical.CanonicalInstrumentMappingService.class);
+        var archive = mock(com.marketdata.historical.archive.HistoricalArchiveEventPublisher.class);
+        var repo = new JdbcHistoricalBackfillRepository(jdbc,mapping,
+                mock(com.marketdata.candle.metrics.CandleMetricsRecorder.class),null,archive);
+        var job = java.util.UUID.randomUUID();
+        var chunk = java.util.UUID.randomUUID();
+        var id = java.util.UUID.randomUUID();
+        var b = Instant.parse("2026-11-11T04:30:00Z");
+        var p = BigDecimal.TEN;
+        var candle = new HistoricalCandleRecord(50001,b,b.plusSeconds(60),HistoricalInterval.MINUTE,
+                p,p,p,p,0,0L,"KITE");
+        when(jdbc.batchUpdate(anyString(),any(MapSqlParameterSource[].class))).thenReturn(new int[]{1});
+        when(mapping.historicalCoverage(any(),anyLong(),any(),any()))
+                .thenReturn(com.marketdata.instrument.canonical.MappingCoverageResult.noMapping())
+                .thenReturn(com.marketdata.instrument.canonical.MappingCoverageResult.fullyResolved(id));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+                repo.batchUpsertHistoricalCandlesWithArchiveIntent(List.of(candle),job,chunk));
+        verifyNoInteractions(archive);
+        repo.batchUpsertHistoricalCandlesWithArchiveIntent(List.of(candle),job,chunk);
+        verify(archive).publishCandleOrThrow(candle,job,chunk,id);
     }
 }

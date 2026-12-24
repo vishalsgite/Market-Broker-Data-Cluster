@@ -184,12 +184,15 @@ public class CommittedTickPersistenceTest {
                 var publishing = mock(MarketDataPublishingService.class);
                 var ids = mock(NumericTraceIdAllocator.class);
                 when(ids.nextId()).thenReturn("1234567890");
+                when(publishing.publishPinnedTick(Mockito.any(),Mockito.anyString(),Mockito.nullable(String.class)))
+                        .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(
+                                mock(com.marketdata.publishing.model.PublishReceipt.class)));
                 var engine = new HistoricalStreamReplayEngine(null, null, repository, publishing, ids);
                 engine.replayHistoricalWindow(new ReplayRequest(257, receipt.minusSeconds(60),
                         receipt.plusSeconds(60), true, false, 1));
                 var capture = ArgumentCaptor.forClass(NormalizedTick.class);
                 Mockito.verify(publishing, Mockito.times(sent.size()))
-                        .publishReplayedTick(capture.capture(), Mockito.eq("1234567890"));
+                        .publishPinnedTick(capture.capture(), Mockito.eq("1234567890"), Mockito.nullable(String.class));
                 assertThat(capture.getAllValues().stream().map(json::valueToTree).toList())
                         .containsExactlyInAnyOrderElementsOf(sent.stream().map(json::valueToTree).toList());
             } finally {
@@ -203,7 +206,7 @@ public class CommittedTickPersistenceTest {
     /** Send the exact normalization envelopes, including a duplicate, before the local batch replay. */
     public static void reconcile(List<MarketEventEnvelope<NormalizedTick>> events,
                                  List<com.marketdata.persistence.entity.TickEntity> ticks, JdbcTemplate jdbc,
-                                 LiveGatewayOwnership owner) throws Exception {
+                                 LiveGatewayOwnership owner, java.nio.file.Path target) throws Exception {
         var broker = new EmbeddedKafkaKraftBroker(1, 1, TOPIC);
         broker.brokerProperties(Map.of("transaction.state.log.min.isr", "1",
                 "transaction.state.log.replication.factor", "1", "offsets.topic.replication.factor", "1"));
@@ -255,6 +258,28 @@ public class CommittedTickPersistenceTest {
                 assertThat(actual.volumeTraded()).isEqualTo(expected.volumeTraded());
                 assertThat(actual.provenance().wire().delivery()).isEqualTo(expected.provenance().wire().delivery());
             }
+            var day = ticks.getFirst().time().atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
+            var cold = new com.marketdata.persistence.archive.GzipJsonlLocalArchiver(repository,
+                    mock(com.marketdata.persistence.repository.ArchiveManifestRepository.class),json,target.toString());
+            var staged = cold.archiveTradingDayTicks(day);
+            var original = java.nio.file.Path.of(java.net.URI.create(staged.storageUri()));
+            byte[] before = java.nio.file.Files.readAllBytes(original);
+            var second = cold.archiveTradingDayTicks(day);
+            assertThat(second.storageUri()).isNotEqualTo(staged.storageUri());
+            assertThat(java.nio.file.Files.readAllBytes(original)).isEqualTo(before);
+            var archivedIds = new java.util.HashSet<>();
+            try (var stream = new java.util.zip.GZIPInputStream(java.nio.file.Files.newInputStream(
+                    target.resolve("market_ticks_"+day+".jsonl.gz")));
+                 var reader = new java.io.BufferedReader(new java.io.InputStreamReader(stream,java.nio.charset.StandardCharsets.UTF_8))) {
+                for (String line; (line=reader.readLine())!=null;) {
+                    var archived = json.readValue(line,com.marketdata.persistence.entity.TickEntity.class);
+                    var expected = result.stream().filter(t -> t.tickId().equals(archived.tickId())).findFirst().orElseThrow();
+                    assertThat(archivedIds.add(archived.tickId())).isTrue();
+                    assertThat(json.valueToTree(archived).toString()).isEqualTo(json.valueToTree(expected).toString());
+                }
+            }
+            assertThat(archivedIds).hasSize(3);
+            System.out.println("A2 QUOTE_MAPPING 4,3,3,3,GZIP_FIELDS");
             System.out.println("R23 KAFKA 3,4,3,3,COMMITTED,REPLAYED");
         } finally {
             broker.destroy();
@@ -309,5 +334,36 @@ public class CommittedTickPersistenceTest {
     @FunctionalInterface
     private interface CheckedCondition {
         boolean reached() throws Exception;
+    }
+
+    @Test
+    void candleReplayRequiresDurableBindingAndAnActualReceipt() {
+        var ids = mock(NumericTraceIdAllocator.class);
+        when(ids.nextId()).thenReturn("1234567890");
+        var publishing = mock(MarketDataPublishingService.class);
+        var candles = mock(com.marketdata.candle.repository.CandleRepository.class);
+        var engine = new HistoricalStreamReplayEngine(null,candles,null,publishing,ids);
+        var t = Instant.parse("2026-11-11T04:30:00Z");
+        var request = new ReplayRequest(501,t,t.plusSeconds(60),false,true,1);
+        var minute = com.marketdata.candle.model.TimeFrame.ONE_MINUTE;
+        var p = java.math.BigDecimal.TEN;
+        var bar = new com.marketdata.candle.model.CandleBar(501,t,t.plusSeconds(60),minute,
+                p,p,p,p,0,0L,1,true,false,t.plusSeconds(1000));
+        when(candles.findHistoricalRange(501,t,t.plusSeconds(60),minute)).thenReturn(List.of(bar));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,() -> engine.replayHistoricalWindow(request));
+        Mockito.verifyNoInteractions(publishing);
+        var id = new java.util.UUID(1234,5);
+        var stored = t.plusSeconds(61);
+        when(candles.replayBinding(bar)).thenReturn(java.util.Optional.of(
+                new com.marketdata.candle.repository.CandleRepository.ReplayBinding(id,stored)));
+        var evidence = new com.marketdata.candle.model.CandleBar(501,t,t.plusSeconds(60),minute,
+                p,p,p,p,0,0L,1,true,false,stored);
+        when(publishing.publishPinnedCandle(evidence,"1234567890",id.toString()))
+                .thenReturn(java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("lost acknowledgement")))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(
+                        mock(com.marketdata.publishing.model.PublishReceipt.class)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,() -> engine.replayHistoricalWindow(request));
+        assertThat(engine.replayHistoricalWindow(request).candlesReplayed()).isEqualTo(1);
+        Mockito.verify(publishing,Mockito.times(2)).publishPinnedCandle(evidence,"1234567890",id.toString());
     }
 }

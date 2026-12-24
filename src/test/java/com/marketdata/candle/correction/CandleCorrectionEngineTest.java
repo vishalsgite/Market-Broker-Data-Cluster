@@ -154,4 +154,44 @@ class CandleCorrectionEngineTest {
         verify(transactionManager, never()).commit(any(TransactionStatus.class));
         verify(eventPublisher, never()).publishEvent(any());
     }
+
+    @Test
+    void explicitZeroOpenInterestReplacesPersistedValue() {
+        CandleRepository repository = mock(CandleRepository.class);
+        CandleIntegrityValidator validator = mock(CandleIntegrityValidator.class);
+        ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
+        CandleCorrectionOutboxRepository outboxRepository = mock(CandleCorrectionOutboxRepository.class);
+        CandleCorrectionEngine engine = new CandleCorrectionEngine(repository, validator, eventPublisher, outboxRepository);
+        Instant bucketStart = Instant.parse("2026-11-11T06:59:00Z");
+        CandleKey key = new CandleKey(501, bucketStart, TimeFrame.ONE_MINUTE);
+        CandleBar old = new CandleBar(
+                501, bucketStart, bucketStart.plusSeconds(60), TimeFrame.ONE_MINUTE,
+                new BigDecimal("22000.00"), new BigDecimal("22001.00"), new BigDecimal("21999.00"),
+                new BigDecimal("22000.50"), 100L, 15L, 10, true, false, bucketStart.plusSeconds(60)
+        );
+        when(repository.findForCorrection(501, bucketStart, TimeFrame.ONE_MINUTE))
+                .thenReturn(Optional.of(old));
+        when(repository.applyCorrection(any())).thenReturn(1);
+        NormalizedTick tick = NormalizedTick.withoutDepth(
+                501,
+                bucketStart.plusSeconds(30),
+                new BigDecimal("22000.75"),
+                null,
+                null,
+                null,
+                0L,
+                null,
+                null,
+                bucketStart.plusSeconds(30),
+                TimestampSource.EXCHANGE_WIRE
+        );
+
+        Optional<CandleBar> corrected = engine.handleLateArrivingTick(tick, key);
+
+        assertTrue(corrected.isPresent());
+        assertEquals(0L, corrected.orElseThrow().openInterest());
+        verify(repository).applyCorrection(corrected.orElseThrow());
+        verify(outboxRepository).insertPending(any(com.marketdata.candle.model.CandleCorrectionRecord.class));
+        verify(eventPublisher).publishEvent(any(com.marketdata.candle.model.CandleCorrectionRecord.class));
+    }
 }

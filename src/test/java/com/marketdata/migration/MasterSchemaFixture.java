@@ -11,6 +11,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public final class MasterSchemaFixture {
     private MasterSchemaFixture() {}
 
+    /** Tests baselining at V39 or V40 must supply V38 as well. V58 indexes the actual outbox. */
+    public static void installAfterV38(DataSource dataSource) {
+        install(dataSource);
+        try {
+            new JdbcTemplate(dataSource).execute(new ClassPathResource(
+                    "db/migration/V38__historical_archive_outbox.sql").getContentAsString(StandardCharsets.UTF_8));
+        } catch (IOException missingMigration) {
+            throw new UncheckedIOException(missingMigration);
+        }
+    }
+
     public static void install(DataSource dataSource) {
         try {
             var db=new JdbcTemplate(dataSource);

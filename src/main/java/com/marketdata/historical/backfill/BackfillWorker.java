@@ -304,6 +304,7 @@ public class BackfillWorker implements Runnable {
         Instant previous = null;
         for (HistoricalCandleRecord candle : candles) {
             if (candle.instrumentToken() != job.instrumentToken()
+                    || !candle.sourceProvider().equalsIgnoreCase(job.provider())
                     || candle.interval() != job.interval()
                     || candle.bucketStartTime().isBefore(chunk.fromTimestamp())
                     || candle.bucketStartTime().isAfter(chunk.toTimestamp())) {

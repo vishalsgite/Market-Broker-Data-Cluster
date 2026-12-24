@@ -13,33 +13,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Builds and durably records data-lake archive-publication intent for persisted candles --
- * historical backfill, live corrections, and normal (non-corrected) live 1-minute closes.
- *
- * <p>Batch 2 (R1.10/R1.11/R1.12) rewrite: previously this class owned a fire-and-forget
- * disk-spool + direct {@code KafkaTemplate} send ({@code HistoricalArchiveSpooler} /
- * {@code HistoricalArchiveSpoolReplayEngine}), with a fresh {@code UUID.randomUUID()}
- * identity on every call -- a retried/replayed publish became an indistinguishable new
- * logical observation, and acknowledging one record required rewriting the entire spool
- * file. Both responsibilities now belong to a proper DB-backed transactional outbox
- * ({@code historical_archive_outbox}, generalizing the already-proven
- * {@code candle_correction_outbox} pattern): this class only resolves canonical identity,
- * builds a deterministic-identity {@link HistoricalArchiveRecord}, and durably records it via
- * {@link HistoricalArchiveOutboxRepository#insertPending}; {@link HistoricalArchiveOutboxDispatcher}
- * is the only thing that ever attempts the actual Kafka send.</p>
- *
- * <p>Must not synchronously depend on the data-lake pipeline (Phase 7 mandate section 1):
- * {@link #publishCandle}/{@link #publishCorrectedCandle}/{@link #publishNormalLiveCandle}
- * never throw. The {@code *OrThrow} counterparts exist specifically for callers
- * ({@code JdbcHistoricalBackfillRepository}, {@code JdbcCandleRepository}) that insert the
- * archive-outbox row from inside the SAME database transaction as the candle's own write
- * (R1.10): there, a genuine failure to durably record archival intent must roll back the
- * whole transaction together with the candle write, not be silently swallowed.</p>
- */
+/** Qualify the whole half-open interval before creating a durable publication obligation. */
 @Component
 public class HistoricalArchiveEventPublisher {
 
@@ -65,255 +41,102 @@ public class HistoricalArchiveEventPublisher {
         this.dispatcher = dispatcher;
     }
 
-    /**
-     * Publishes one persisted historical candle for data-lake archival. Safe to call
-     * from the backfill hot path: never throws, never blocks on a Kafka ack.
-     */
+    private CanonicalInstrument requireIdentity(ProviderName provider, long token, Instant start, Instant end,
+                                                UUID pinned) {
+        var range = mappingService.historicalCoverage(provider, token, start, end);
+        if (range == null || !range.isFullyResolved() || range.canonicalInstrumentId() == null)
+            throw new IllegalStateException("Archive interval identity unavailable: " +
+                    (range == null ? "unavailable" : range.status()));
+        UUID id = range.canonicalInstrumentId();
+        if (pinned != null && !id.equals(pinned))
+            throw new IllegalStateException("Archive identity differs from captured identity");
+        return canonicalInstrumentRepository.findById(id)
+                .filter(instrument -> id.equals(instrument.canonicalInstrumentId()))
+                .orElseThrow(() -> new IllegalStateException("Missing canonical instrument for archive"));
+    }
+
+    /** Legacy best-effort entry. Transactional ingestion calls the throwing variant. */
     public void publishCandle(HistoricalCandleRecord candle, UUID sourceJobId, UUID sourceChunkId) {
         try {
             publishCandleOrThrow(candle, sourceJobId, sourceChunkId);
-        } catch (Exception e) {
-            // Defensive catch-all: a data-lake publishing problem must never propagate into
-            // the backfill chunk loop and fail an otherwise-successful historical fetch when
-            // called outside an atomic same-transaction context.
-            log.error("Unexpected error publishing historical archive event for token={} job={} chunk={}",
-                    candle.instrumentToken(), sourceJobId, sourceChunkId, e);
+        } catch (RuntimeException failure) {
+            log.error("Historical archive not recorded for job {} ({})", sourceJobId, failure.getClass().getSimpleName());
         }
     }
 
-    /**
-     * Same as {@link #publishCandle} but propagates a genuine outbox-insert failure (R1.10):
-     * intended to be called from inside {@code JdbcHistoricalBackfillRepository}'s own
-     * {@code @Transactional} candle-persistence method, so that a failure here rolls back the
-     * candle write too -- the caller's existing chunk-retry loop then safely re-attempts both
-     * together (insertion is idempotent on the deterministic logical event id).
-     */
     public void publishCandleOrThrow(HistoricalCandleRecord candle, UUID sourceJobId, UUID sourceChunkId) {
+        publishCandleOrThrow(candle, sourceJobId, sourceChunkId, null);
+    }
+
+    public void publishCandleOrThrow(HistoricalCandleRecord candle, UUID sourceJobId, UUID sourceChunkId,
+                                     UUID persistedIdentity) {
         ProviderName provider = ProviderName.valueOf(candle.sourceProvider());
-        Optional<UUID> canonicalId = mappingService.resolveCanonicalId(
-                provider, String.valueOf(candle.instrumentToken()), candle.bucketStartTime());
-
-        if (canonicalId.isEmpty()) {
-            log.warn("Skipping data-lake archive publish for provider={} token={}: no canonical mapping resolved. "
-                            + "Never fabricating identity; candle remains durable in TimescaleDB and can be "
-                            + "re-published once the mapping exists.",
-                    provider, candle.instrumentToken());
-            return;
-        }
-
-        Optional<CanonicalInstrument> canonicalInstrument = canonicalInstrumentRepository.findById(canonicalId.get());
-        if (canonicalInstrument.isEmpty()) {
-            log.warn("Skipping data-lake archive publish: mapping resolved to canonical id {} but no canonical "
-                    + "instrument row exists for it (provider={}, token={}).",
-                    canonicalId.get(), provider, candle.instrumentToken());
-            return;
-        }
-
-        CanonicalInstrument instrument = canonicalInstrument.get();
-        HistoricalArchiveRecord event = new HistoricalArchiveRecord(
-                HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,
-                UUID.randomUUID(),
-                instrument.canonicalInstrumentId().toString(),
-                provider.name(),
-                candle.instrumentToken(),
-                instrument.exchange(),
-                instrument.segment(),
-                instrument.tradingSymbol(),
-                candle.interval().name(),
-                candle.bucketStartTime(),
-                candle.bucketEndTime(),
-                candle.open(),
-                candle.high(),
-                candle.low(),
-                candle.close(),
-                candle.volume(),
-                candle.openInterest(),
-                sourceJobId,
-                sourceChunkId,
-                Instant.now(),
-                HistoricalArchiveRecord.SOURCE_SYSTEM_HISTORICAL_BACKFILL,
-                0
-        );
-
-        recordAndDispatch(event);
+        var instrument = requireIdentity(provider, candle.instrumentToken(), candle.bucketStartTime(),
+                candle.bucketEndTime(), persistedIdentity);
+        recordAndDispatch(new HistoricalArchiveRecord(HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,
+                UUID.randomUUID(), instrument.canonicalInstrumentId().toString(), provider.name(),
+                candle.instrumentToken(), instrument.exchange(), instrument.segment(), instrument.tradingSymbol(),
+                candle.interval().name(), candle.bucketStartTime(), candle.bucketEndTime(), candle.open(),
+                candle.high(), candle.low(), candle.close(), candle.volume(), candle.openInterest(),
+                sourceJobId, sourceChunkId, Instant.now(), HistoricalArchiveRecord.SOURCE_SYSTEM_HISTORICAL_BACKFILL, 0));
     }
 
-    /**
-     * Publishes a live-path corrected candle for data-lake archival (Phase 5.2, closing the
-     * gap identified in {@code PHASE_5_2_DATA_CONSISTENCY_CORRECTIONS.md} section 0: prior to
-     * this method, {@link #publishCandle} was only ever invoked from the historical backfill
-     * path, so live-ingested corrections never reached Iceberg at all).
-     *
-     * <p>Reuses the exact same canonical-identity-as-of-{@code bucketStartTime} resolution and
-     * fire-and-forget spool/replay guarantees as {@link #publishCandle}. There is no real
-     * backfill job/chunk behind a live correction, so {@link HistoricalArchiveRecord#sourceJobId}
-     * uses the fixed {@link HistoricalArchiveRecord#LIVE_CORRECTION_PSEUDO_JOB_ID} sentinel and
-     * {@code sourceChunkId} carries the correction's own stable {@code correctionId} for
-     * traceability back to {@code candle_corrections}.</p>
-     *
-     * <p>Must be called only after the correction's database transaction has committed -- see
-     * {@code CandleCorrectionPublishingListener}, an {@code AFTER_COMMIT} listener.</p>
-     */
-    public void publishCorrectedCandle(CandleBar correctedCandle, CandleCorrectionRecord correctionRecord) {
-        UUID sourceJobId = HistoricalArchiveRecord.LIVE_CORRECTION_PSEUDO_JOB_ID;
-        UUID sourceChunkId = correctionRecord.correctionId();
+    /** Compatibility entry for the original Kite-only contract. Never used for delayed dispatch. */
+    public void publishCorrectedCandle(CandleBar bar, CandleCorrectionRecord correction) {
         try {
-            ProviderName provider = liveProvider.current();
-            Optional<UUID> canonicalId = mappingService.resolveCanonicalId(
-                    provider, String.valueOf(correctedCandle.instrumentToken()), correctedCandle.bucketStartTime());
-
-            if (canonicalId.isEmpty()) {
-                log.warn("Skipping data-lake archive publish for corrected candle token={}: no canonical mapping "
-                                + "resolved. Never fabricating identity; correction remains durable in TimescaleDB.",
-                        correctedCandle.instrumentToken());
-                return;
-            }
-
-            Optional<CanonicalInstrument> canonicalInstrument = canonicalInstrumentRepository.findById(canonicalId.get());
-            if (canonicalInstrument.isEmpty()) {
-                log.warn("Skipping corrected-candle archive publish: mapping resolved to canonical id {} but no "
-                                + "canonical instrument row exists for it (token={}).",
-                        canonicalId.get(), correctedCandle.instrumentToken());
-                return;
-            }
-
-            CanonicalInstrument instrument = canonicalInstrument.get();
-            HistoricalArchiveRecord event = new HistoricalArchiveRecord(
-                    HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,
-                    UUID.randomUUID(),
-                    instrument.canonicalInstrumentId().toString(),
-                    provider.name(),
-                    correctedCandle.instrumentToken(),
-                    instrument.exchange(),
-                    instrument.segment(),
-                    instrument.tradingSymbol(),
-                    correctedCandle.timeFrame().name(),
-                    correctedCandle.bucketStartTime(),
-                    correctedCandle.bucketEndTime(),
-                    correctedCandle.open(),
-                    correctedCandle.high(),
-                    correctedCandle.low(),
-                    correctedCandle.close(),
-                    correctedCandle.volume(),
-                    correctedCandle.openInterest(),
-                    sourceJobId,
-                    sourceChunkId,
-                    Instant.now(),
-                    HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_CORRECTION,
-                    correctionRecord.correctionSequence()
-            );
-
-            recordAndDispatch(event);
-        } catch (Exception e) {
-            log.error("Unexpected error publishing corrected-candle archive event for token={} correctionId={}",
-                    correctedCandle.instrumentToken(), sourceChunkId, e);
+            recordAndDispatch(liveRecord(bar, null, ProviderName.KITE, correction.correctionId(),
+                    correction.correctionSequence(), correction.appliedAt()));
+        } catch (RuntimeException failure) {
+            log.error("Correction archive not recorded for {} ({})",
+                    correction.correctionId(), failure.getClass().getSimpleName());
         }
     }
 
-    /**
-     * Publishes a normal (non-corrected) completed live candle for data-lake archival.
-     *
-     * <p>Prior to this method, {@link #publishCandle} (historical backfill) and
-     * {@link #publishCorrectedCandle} (live corrections) were the only routes into the
-     * data-lake archive; a completed live candle that was never subsequently corrected had
-     * no archival path at all and would never reach Iceberg/the bounded Flink derivation
-     * job. This closes that gap, reusing the exact same canonical-identity-as-of-{@code
-     * bucketStartTime} resolution and fire-and-forget spool/replay guarantees.</p>
-     *
-     * <p>There is no backfill job/chunk or correction behind a normal live close, so
-     * {@link HistoricalArchiveRecord#sourceJobId} uses the fixed
-     * {@link HistoricalArchiveRecord#LIVE_NORMAL_PSEUDO_JOB_ID} sentinel and {@code
-     * sourceChunkId} is a fresh random id (no stable natural key exists for a one-off
-     * normal close the way a correction has {@code correctionId}).</p>
-     *
-     * <p>Must be called only after the candle's own TimescaleDB persistence has committed,
-     * mirroring the "persistence before publication" rule already enforced by the caller.</p>
-     */
     public void publishNormalLiveCandle(CandleBar closedCandle) {
         try {
             publishNormalLiveCandleOrThrow(closedCandle);
-        } catch (Exception e) {
-            log.error("Unexpected error publishing normal-live-candle archive event for token={}",
-                    closedCandle.instrumentToken(), e);
+        } catch (RuntimeException failure) {
+            log.error("Live candle archive not recorded ({})", failure.getClass().getSimpleName());
         }
     }
 
-    /**
-     * Same as {@link #publishNormalLiveCandle} but propagates a genuine outbox-insert failure
-     * (R1.10): intended to be called from inside {@code JdbcCandleRepository}'s own
-     * {@code @Transactional} closed-candle-persistence method, so a failure here rolls back
-     * the candle write too.
-     */
-    public void publishNormalLiveCandleOrThrow(CandleBar closedCandle) {
-        UUID sourceJobId = HistoricalArchiveRecord.LIVE_NORMAL_PSEUDO_JOB_ID;
-        UUID sourceChunkId = UUID.randomUUID();
-        ProviderName provider = liveProvider.current();
-        Optional<UUID> canonicalId = mappingService.resolveCanonicalId(
-                provider, String.valueOf(closedCandle.instrumentToken()), closedCandle.bucketStartTime());
-
-        if (canonicalId.isEmpty()) {
-            log.warn("Skipping data-lake archive publish for normal live candle token={}: no canonical mapping "
-                            + "resolved. Never fabricating identity; candle remains durable in TimescaleDB and "
-                            + "can be re-published once the mapping exists.",
-                    closedCandle.instrumentToken());
-            return;
-        }
-
-        Optional<CanonicalInstrument> canonicalInstrument = canonicalInstrumentRepository.findById(canonicalId.get());
-        if (canonicalInstrument.isEmpty()) {
-            log.warn("Skipping normal-live-candle archive publish: mapping resolved to canonical id {} but no "
-                            + "canonical instrument row exists for it (token={}).",
-                    canonicalId.get(), closedCandle.instrumentToken());
-            return;
-        }
-
-        CanonicalInstrument instrument = canonicalInstrument.get();
-        HistoricalArchiveRecord event = new HistoricalArchiveRecord(
-                HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,
-                UUID.randomUUID(),
-                instrument.canonicalInstrumentId().toString(),
-                provider.name(),
-                closedCandle.instrumentToken(),
-                instrument.exchange(),
-                instrument.segment(),
-                instrument.tradingSymbol(),
-                closedCandle.timeFrame().name(),
-                closedCandle.bucketStartTime(),
-                closedCandle.bucketEndTime(),
-                closedCandle.open(),
-                closedCandle.high(),
-                closedCandle.low(),
-                closedCandle.close(),
-                closedCandle.volume(),
-                closedCandle.openInterest(),
-                sourceJobId,
-                sourceChunkId,
-                Instant.now(),
-                HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL,
-                0
-        );
-
-        recordAndDispatch(event);
+    public void publishNormalLiveCandleOrThrow(CandleBar bar) {
+        publishNormalLiveCandleOrThrow(bar, null);
     }
 
-    /** Records an archive intent inside the reconstruction transaction for the scheduled dispatcher. */
+    public void publishNormalLiveCandleOrThrow(CandleBar bar, UUID persistedIdentity) {
+        recordAndDispatch(liveRecord(bar, persistedIdentity, liveProvider.current(), UUID.randomUUID(), 0, bar.generatedAt()));
+    }
+
+    /** A pinned correction owns its own retry. Complete that job only after this insert succeeds. */
+    public void recordCorrectionIntent(CandleCorrectionRecord correction, UUID canonicalId, String provider) {
+        if (canonicalId == null || provider == null || correction.correctionSequence() <= 0)
+            throw new IllegalStateException("Missing correction evidence");
+        outboxRepository.insertPending(liveRecord(correction.correctedCandle(), canonicalId, ProviderName.valueOf(provider),
+                correction.correctionId(), correction.correctionSequence(), correction.appliedAt()));
+    }
+
     public void recordCommittedLiveCandleIntent(CandleBar bar, UUID canonicalId, String provider,
-                                               UUID eventId, int sequence) {
-        var instrument = canonicalInstrumentRepository.findById(canonicalId)
-                .orElseThrow(() -> new IllegalStateException("Missing canonical instrument for candle archive"));
-        boolean corrected = sequence > 0;
-        outboxRepository.insertPending(new HistoricalArchiveRecord(
-                HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION, eventId, canonicalId.toString(), provider,
-                bar.instrumentToken(), instrument.exchange(), instrument.segment(), instrument.tradingSymbol(),
-                bar.timeFrame().name(), bar.bucketStartTime(), bar.bucketEndTime(), bar.open(), bar.high(),
-                bar.low(), bar.close(), bar.volume(), bar.openInterest(), corrected
-                        ? HistoricalArchiveRecord.LIVE_CORRECTION_PSEUDO_JOB_ID
-                        : HistoricalArchiveRecord.LIVE_NORMAL_PSEUDO_JOB_ID,
-                eventId, bar.generatedAt(), corrected ? HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_CORRECTION
-                        : HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL, sequence));
+                                                UUID eventId, int sequence) {
+        if (canonicalId == null) throw new IllegalStateException("Missing committed identity");
+        outboxRepository.insertPending(liveRecord(bar, canonicalId, ProviderName.valueOf(provider),
+                eventId, sequence, bar.generatedAt()));
     }
 
-    /** Transactional callers leave the intent for the scheduled dispatcher after commit. */
+    private HistoricalArchiveRecord liveRecord(CandleBar bar, UUID pinned, ProviderName provider,
+                                                UUID eventId, int sequence, Instant available) {
+        var instrument = requireIdentity(provider, bar.instrumentToken(), bar.bucketStartTime(), bar.bucketEndTime(), pinned);
+        boolean corrected = sequence > 0;
+        return new HistoricalArchiveRecord(HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,
+                eventId, instrument.canonicalInstrumentId().toString(), provider.name(), bar.instrumentToken(),
+                instrument.exchange(), instrument.segment(), instrument.tradingSymbol(), bar.timeFrame().name(),
+                bar.bucketStartTime(), bar.bucketEndTime(), bar.open(), bar.high(), bar.low(), bar.close(),
+                bar.volume(), bar.openInterest(), corrected ? HistoricalArchiveRecord.LIVE_CORRECTION_PSEUDO_JOB_ID
+                : HistoricalArchiveRecord.LIVE_NORMAL_PSEUDO_JOB_ID, eventId, Instant.now(),
+                corrected ? HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_CORRECTION
+                        : HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL, sequence, available);
+    }
+
     private void recordAndDispatch(HistoricalArchiveRecord event) {
         outboxRepository.insertPending(event);
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {

@@ -15,4 +15,12 @@ public interface MarketDataPublishingService {
     CompletableFuture<PublishReceipt> publishReplayedTick(NormalizedTick tick, String traceId);
     CompletableFuture<PublishReceipt> publishFinalizedCandle(CandleBar candle, String traceId);
     void publishSystemEvent(String eventName, Object payload);
+
+    default CompletableFuture<PublishReceipt> publishPinnedCandle(CandleBar bar, String traceId, String canonical) {
+        throw new UnsupportedOperationException("Pinned candle replay unavailable");
+    }
+
+    default CompletableFuture<PublishReceipt> publishPinnedTick(NormalizedTick tick, String traceId, String canonical) {
+        throw new UnsupportedOperationException("Pinned tick replay unavailable");
+    }
 }

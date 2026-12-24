@@ -67,7 +67,9 @@ class IcebergCatalogBootstrapTest {
     @Test
     void bootstrapCreatesNamespaceAndTableIdempotently() {
         Table table = IcebergCatalogBootstrap.bootstrapTable(catalog);
-        assertThat(table.schema().columns()).hasSize(21);
+        assertThat(table.schema().columns()).hasSize(24);
+            assertThat(table.schema().findField("archive_sequence").fieldId()).isEqualTo(21);
+            assertThat(table.schema().findField("known_at_iso").isOptional()).isTrue();
         assertThat(table.spec().fields()).hasSize(1);
 
         // Calling bootstrap again must not fail and must load the same table (idempotent).
@@ -139,5 +141,19 @@ class IcebergCatalogBootstrapTest {
 
         assertThat(table.currentSnapshot()).isNotNull();
         assertThat(table.currentSnapshot().allManifests(table.io())).isNotEmpty();
+    }
+
+    @Test void upgradePreservesAnIndependentOptionalColumnAndAllLegacyIds() {
+        var current=IcebergCatalogBootstrap.bootstrapTable(catalog);
+        current.updateSchema().deleteColumn("known_at_iso").deleteColumn("ingested_at_iso")
+                .deleteColumn("source_system").commit();
+        current.updateSchema().addColumn("owner_extension",org.apache.iceberg.types.Types.StringType.get()).commit();
+        int ownerId=current.schema().findField("owner_extension").fieldId();
+        var upgraded=IcebergCatalogBootstrap.bootstrapTable(catalog);
+        assertThat(upgraded.schema().columns()).hasSize(25);
+        assertThat(upgraded.schema().findField("owner_extension").fieldId()).isEqualTo(ownerId);
+        assertThat(upgraded.schema().findField("known_at_iso").fieldId()).isGreaterThan(ownerId);
+        assertThat(upgraded.schema().findField("archive_sequence").fieldId()).isEqualTo(21);
+        assertThat(IcebergCatalogBootstrap.bootstrapTable(catalog).schema().columns()).hasSize(25);
     }
 }

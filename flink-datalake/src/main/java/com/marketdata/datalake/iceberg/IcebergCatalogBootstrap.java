@@ -129,7 +129,27 @@ public final class IcebergCatalogBootstrap {
         TableIdentifier tableId = TableIdentifier.of(namespace, tableName);
         if (catalog.tableExists(tableId)) {
             log.info("Iceberg table {} already exists, loading it", tableId);
-            return catalog.loadTable(tableId);
+            Table existing = catalog.loadTable(tableId);
+            if (schema == HistoricalCandleIcebergSchema.SCHEMA) {
+                // Preserve Iceberg field IDs already used by independent optional extensions.
+                var evolution = existing.updateSchema();
+                boolean changed = false;
+                for (var expected : schema.columns()) {
+                    if (expected.fieldId() <= 21) continue;
+                    var field = existing.schema().findField(expected.name());
+                    if (field == null) {
+                        evolution.addColumn(expected.name(),expected.type());
+                        changed = true;
+                    } else if (field.isRequired() || !field.type().equals(expected.type())) {
+                        throw new IllegalStateException("Conflicting archive column " + field.name());
+                    }
+                }
+                if (changed) {
+                    evolution.commit();
+                    existing.refresh();
+                }
+            }
+            return existing;
         }
 
         Table table = catalog.createTable(tableId, schema, partitionSpec);

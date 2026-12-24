@@ -70,7 +70,7 @@ public class CandleCorrectionEngine implements LateTickHandler {
                 newLow,
                 newClose,
                 old.volume(),
-                tick.openInterest() != null && tick.openInterest() > 0
+                tick.openInterest() != null
                         ? tick.openInterest()
                         : old.openInterest(),
                 old.tickCount() + 1,

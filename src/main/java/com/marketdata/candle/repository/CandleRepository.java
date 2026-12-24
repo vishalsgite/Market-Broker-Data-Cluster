@@ -50,4 +50,8 @@ public interface CandleRepository {
      * @throws IllegalStateException if no matching row exists to correct.
      */
     int applyCorrection(CandleBar correctedCandle);
+
+    /** Evidence for a historical projection onto the existing single-provider candle stream. */
+    record ReplayBinding(java.util.UUID canonical, java.time.Instant storedAt) {}
+    default Optional<ReplayBinding> replayBinding(CandleBar candle) { return Optional.empty(); }
 }

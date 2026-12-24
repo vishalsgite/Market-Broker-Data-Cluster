@@ -63,7 +63,12 @@ public class GzipJsonlLocalArchiver implements ColdStorageArchiver {
         Instant startedAt = Instant.now();
         String fileName = String.format("market_ticks_%s.jsonl.gz", tradingDate);
         Path localArchiveFile = archiveStagingDir.resolve(fileName);
-        String localStagingUri = "file://" + localArchiveFile.toAbsolutePath();
+        // A retry must not truncate the object referenced by a previous manifest.
+        if (Files.exists(localArchiveFile)) {
+            localArchiveFile = archiveStagingDir.resolve("market_ticks_" + tradingDate + "_" + manifestId + ".jsonl.gz");
+        }
+        Path partial = archiveStagingDir.resolve(manifestId + ".partial");
+        String localStagingUri = localArchiveFile.toUri().toASCIIString();
 
         Instant dayStart = tradingDate.atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
         Instant dayEnd = tradingDate.plusDays(1).atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
@@ -74,7 +79,7 @@ public class GzipJsonlLocalArchiver implements ColdStorageArchiver {
             MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
             long recordCount;
 
-            try (FileOutputStream fos = new FileOutputStream(localArchiveFile.toFile());
+            try (FileOutputStream fos = new FileOutputStream(partial.toFile());
                  DigestOutputStream dos = new DigestOutputStream(fos, sha256);
                  GZIPOutputStream gzos = new GZIPOutputStream(new BufferedOutputStream(dos, 65536))) {
 
@@ -91,6 +96,8 @@ public class GzipJsonlLocalArchiver implements ColdStorageArchiver {
                 fos.getFD().sync();
             }
 
+            // No REPLACE_EXISTING. A racing installer leaves a recoverable partial.
+            Files.move(partial, localArchiveFile);
             long compressedSize = Files.size(localArchiveFile);
             String checksumHex = HexFormat.of().formatHex(sha256.digest());
 

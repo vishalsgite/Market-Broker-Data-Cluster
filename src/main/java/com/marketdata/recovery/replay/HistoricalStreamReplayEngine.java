@@ -64,7 +64,12 @@ public class HistoricalStreamReplayEngine implements ReplayEngine {
                     TimeFrame.ONE_MINUTE
             );
             for (CandleBar bar : bars) {
-                publishingService.publishFinalizedCandle(bar, traceId);
+                var evidence = candleRepository.replayBinding(bar)
+                        .orElseThrow(() -> new IllegalStateException("Unverified stored candle or provider"));
+                var stored = new CandleBar(bar.instrumentToken(), bar.bucketStartTime(), bar.bucketEndTime(),
+                        bar.timeFrame(), bar.open(), bar.high(), bar.low(), bar.close(), bar.volume(), bar.openInterest(),
+                        bar.tickCount(), bar.isClosed(), bar.isSynthetic(), evidence.storedAt());
+                await(publishingService.publishPinnedCandle(stored, traceId, evidence.canonical().toString()));
                 candlesReplayed++;
             }
         }
@@ -92,7 +97,7 @@ public class HistoricalStreamReplayEngine implements ReplayEngine {
                         t.totalSellQuantity(),
                         t.lastTradedTimestamp(), provenance == null ? null : provenance.wire()
                 );
-                publishingService.publishReplayedTick(normTick, traceId);
+                await(publishingService.publishPinnedTick(normTick, traceId, t.canonicalInstrumentId()));
             });
         }
 
@@ -108,5 +113,20 @@ public class HistoricalStreamReplayEngine implements ReplayEngine {
                 elapsedMs,
                 Instant.now()
         );
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${marketdata.historical.archive.outbox.publish-ack-timeout-seconds:10}")
+    private long timeoutSeconds = 10;
+
+    private void await(java.util.concurrent.CompletableFuture<?> publication) {
+        try {
+            if (publication == null || publication.get(timeoutSeconds,java.util.concurrent.TimeUnit.SECONDS) == null)
+                throw new IllegalStateException("No historical replay receipt");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Replay interrupted with unknown publication status",interrupted);
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException failure) {
+            throw new IllegalStateException("Historical replay not confirmed",failure);
+        }
     }
 }

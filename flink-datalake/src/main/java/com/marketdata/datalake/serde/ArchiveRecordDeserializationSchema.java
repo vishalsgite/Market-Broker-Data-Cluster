@@ -35,6 +35,12 @@ public final class ArchiveRecordDeserializationSchema implements KafkaRecordDese
         byte[] valueBytes = consumerRecord.value();
         String raw = valueBytes == null ? "" : new String(valueBytes, StandardCharsets.UTF_8);
         try {
+            var value = ArchiveJsonMapper.get().readTree(raw);
+            if (value == null || !value.path("volume").isIntegralNumber()
+                    || !value.path("volume").canConvertToLong()
+                    || value.hasNonNull("openInterest") && (!value.path("openInterest").isIntegralNumber()
+                    || !value.path("openInterest").canConvertToLong()))
+                throw new IllegalArgumentException("Missing or invalid archive quantity");
             ArchiveCandleRecord parsed = ArchiveJsonMapper.get().readValue(raw, ArchiveCandleRecord.class);
             Optional<String> rejectionReason = ArchiveRecordValidator.validate(parsed);
             if (rejectionReason.isPresent()) {

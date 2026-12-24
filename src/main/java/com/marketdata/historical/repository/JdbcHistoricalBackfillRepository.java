@@ -334,6 +334,10 @@ public class JdbcHistoricalBackfillRepository implements HistoricalBackfillRepos
     @Override
     @Transactional
     public void batchUpsertHistoricalCandles(Collection<HistoricalCandleRecord> candles) {
+        writeCandles(candles,false,null,null);
+    }
+
+    private void writeCandles(Collection<HistoricalCandleRecord> candles, boolean archive, UUID jobId, UUID chunkId) {
         if (candles == null || candles.isEmpty()) return;
 
         // Upsert into TimescaleDB Hypertable.
@@ -409,7 +413,8 @@ public class JdbcHistoricalBackfillRepository implements HistoricalBackfillRepos
         }
 
         int[] updateCounts = jdbcTemplate.batchUpdate(sql, batch.toArray(new MapSqlParameterSource[0]));
-        if (updateCounts == null) {
+        if (updateCounts == null || updateCounts.length != orderedCandles.size()) {
+            if (archive) throw new IllegalStateException("Unconfirmed backfill batch");
             return;
         }
         for (int i = 0; i < updateCounts.length; i++) {
@@ -423,6 +428,14 @@ public class JdbcHistoricalBackfillRepository implements HistoricalBackfillRepos
                         rejected.interval(), rejected.sourceProvider());
                 metrics.recordCrossProviderIdentityConflict("historical");
                 recordConflict(rejected, orderedCanonicalIds.get(i));
+            }
+            // An existing live row can win the projection. Keep the historical source evidence
+            // separately, with the exact identity from qualification of this batch element.
+            if (archive) {
+                UUID identity = orderedCanonicalIds.get(i);
+                if (identity == null || updateCounts[i] == java.sql.Statement.EXECUTE_FAILED)
+                    throw new IllegalStateException("Missing backfill identity or failed batch element");
+                archivePublisher.publishCandleOrThrow(orderedCandles.get(i),jobId,chunkId,identity);
             }
         }
     }
@@ -445,12 +458,7 @@ public class JdbcHistoricalBackfillRepository implements HistoricalBackfillRepos
     @Transactional
     public void batchUpsertHistoricalCandlesWithArchiveIntent(
             Collection<HistoricalCandleRecord> candles, UUID sourceJobId, UUID sourceChunkId) {
-        batchUpsertHistoricalCandles(candles);
-        if (archivePublisher != null && candles != null) {
-            for (HistoricalCandleRecord candle : candles) {
-                archivePublisher.publishCandleOrThrow(candle, sourceJobId, sourceChunkId);
-            }
-        }
+        writeCandles(candles, archivePublisher != null, sourceJobId, sourceChunkId);
     }
 
     /**
@@ -512,9 +520,9 @@ public class JdbcHistoricalBackfillRepository implements HistoricalBackfillRepos
                     + "leaving canonical_instrument_id unresolved", c.sourceProvider(), c.instrumentToken());
             return null;
         }
-        return canonicalMappingService
-                .resolveCanonicalId(provider, String.valueOf(c.instrumentToken()), c.bucketStartTime())
-                .orElse(null);
+        var covered = canonicalMappingService.historicalCoverage(provider, c.instrumentToken(),
+                c.bucketStartTime(), c.bucketEndTime());
+        return covered != null && covered.isFullyResolved() ? covered.canonicalInstrumentId() : null;
     }
 
     @Override

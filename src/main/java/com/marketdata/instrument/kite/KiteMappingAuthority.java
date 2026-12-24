@@ -121,7 +121,8 @@ public class KiteMappingAuthority implements HealthIndicator {
                   AND m.canonical_instrument_id=b.canonical_instrument_id AND m.mapping_status<>'REVOKED'
                   AND m.validation_status='VALID'
                 WHERE b.instrument_token=? AND a.applied_at<=? AND (a.retired_at IS NULL OR a.retired_at>=?)
-                """, (r,n)->r.getString(1),token,cut(start),Timestamp.from(end));
+                """, (r,n)->r.getString(1),token,cut(start),end.equals(cut(end).toInstant())
+                ? cut(end) : Timestamp.from(cut(end).toInstant().plusNanos(1_000)));
         return ids.size()==1?Optional.of(ids.getFirst()):Optional.empty();
     }
 

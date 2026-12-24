@@ -176,7 +176,8 @@ class UpsertWithArchiveIntentAtomicityPostgresTest {
     private JdbcCandleRepository buildRepositoryWithFailingArchivePublisher() {
         CanonicalInstrumentMappingService mappingService = mock(CanonicalInstrumentMappingService.class);
         UUID canonicalId = UUID.randomUUID();
-        when(mappingService.resolveCanonicalId(any(), any(), any())).thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(any(),org.mockito.ArgumentMatchers.anyLong(),any(),any()))
+                .thenReturn(com.marketdata.instrument.canonical.MappingCoverageResult.fullyResolved(canonicalId));
 
         CanonicalInstrumentRepository canonicalInstrumentRepository = mock(CanonicalInstrumentRepository.class);
         CanonicalInstrument instrument = new CanonicalInstrument(
@@ -202,7 +203,7 @@ class UpsertWithArchiveIntentAtomicityPostgresTest {
 
         return new JdbcCandleRepository(
                 new NamedParameterJdbcTemplate(dataSource),
-                mock(CanonicalInstrumentIdResolver.class),
+                mapped(canonicalId),
                 new LiveMarketDataProvider(),
                 mock(CandleMetricsRecorder.class),
                 null,
@@ -246,7 +247,8 @@ class UpsertWithArchiveIntentAtomicityPostgresTest {
     void successfulArchivalIntentCommitsBothTheCandleAndTheOutboxRowTogether() {
         CanonicalInstrumentMappingService mappingService = mock(CanonicalInstrumentMappingService.class);
         UUID canonicalId = UUID.randomUUID();
-        when(mappingService.resolveCanonicalId(any(), any(), any())).thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(any(),org.mockito.ArgumentMatchers.anyLong(),any(),any()))
+                .thenReturn(com.marketdata.instrument.canonical.MappingCoverageResult.fullyResolved(canonicalId));
         CanonicalInstrumentRepository canonicalInstrumentRepository = mock(CanonicalInstrumentRepository.class);
         CanonicalInstrument instrument = new CanonicalInstrument(
                 canonicalId, InstrumentClass.EQUITY, "RELIANCE", null, null, null,
@@ -265,7 +267,7 @@ class UpsertWithArchiveIntentAtomicityPostgresTest {
 
         JdbcCandleRepository target = new JdbcCandleRepository(
                 new NamedParameterJdbcTemplate(dataSource),
-                mock(CanonicalInstrumentIdResolver.class),
+                mapped(canonicalId),
                 new LiveMarketDataProvider(),
                 mock(CandleMetricsRecorder.class),
                 null,
@@ -290,6 +292,8 @@ class UpsertWithArchiveIntentAtomicityPostgresTest {
         Integer candleRows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM market_candles_1m WHERE instrument_token = ?", Integer.class, token);
         assertEquals(1, candleRows, "successful persistence must produce the candle row");
+        assertEquals(canonicalId,jdbc.queryForObject("SELECT canonical_instrument_id FROM market_candles_1m",UUID.class));
+        assertEquals(canonicalId,jdbc.queryForObject("SELECT canonical_instrument_id FROM historical_archive_outbox",UUID.class));
 
         Integer outboxRows = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM historical_archive_outbox", Integer.class);
@@ -300,5 +304,32 @@ class UpsertWithArchiveIntentAtomicityPostgresTest {
         com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         mapper.registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
         return mapper;
+    }
+
+    private static CanonicalInstrumentIdResolver mapped(UUID id) {
+        var resolver = mock(CanonicalInstrumentIdResolver.class);
+        when(resolver.resolve(any(),org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(java.util.Optional.ofNullable(id).map(UUID::toString));
+        return resolver;
+    }
+
+    @Test
+    void changingIdentityBetweenSqlAndArchiveForcesRollback() {
+        UUID other = UUID.randomUUID();
+        var mappings = mock(CanonicalInstrumentMappingService.class);
+        when(mappings.historicalCoverage(any(),org.mockito.ArgumentMatchers.anyLong(),any(),any()))
+                .thenReturn(com.marketdata.instrument.canonical.MappingCoverageResult.fullyResolved(other));
+        var outbox = mock(HistoricalArchiveOutboxRepository.class);
+        var archive = new HistoricalArchiveEventPublisher(mappings,mock(CanonicalInstrumentRepository.class),
+                new LiveMarketDataProvider(),outbox,mock(HistoricalArchiveOutboxDispatcher.class));
+        for (var id : new UUID[]{null, UUID.randomUUID()}) {
+            var repo = transactional(new JdbcCandleRepository(new NamedParameterJdbcTemplate(dataSource),mapped(id),
+                    new LiveMarketDataProvider(),mock(CandleMetricsRecorder.class),null,archive));
+            assertThrows(IllegalStateException.class,() -> repo.upsertWithArchiveIntent(
+                    sampleCandle(50001L,Instant.parse("2026-11-11T04:30:00Z"))));
+            assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM market_candles_1m",Integer.class));
+        }
+        org.mockito.Mockito.verifyNoInteractions(outbox);
+        System.out.println("A2 PIN MISSING_ROLLBACK,MISMATCH_ROLLBACK");
     }
 }

@@ -388,4 +388,64 @@ class HistoricalArchiveOutboxPostgresTest {
     void countsForJobReturnsEmptyWhenNoRowsExistSoCallerCanFallBackRatherThanFabricateZero() {
         assertTrue(repository.countsForJob(UUID.randomUUID()).isEmpty());
     }
+
+    static HistoricalArchiveRecord changed(HistoricalArchiveRecord a,BigDecimal close,long volume,Long oi,long token) {
+        return new HistoricalArchiveRecord(a.schemaVersion(),UUID.randomUUID(),a.canonicalInstrumentId(),a.provider(),
+                token,a.exchange(),a.segment(),a.tradingSymbol(),a.interval(),a.bucketStartTime(),a.bucketEndTime(),
+                a.open(),a.high(),a.low(),close,volume,oi,UUID.randomUUID(),UUID.randomUUID(),Instant.now(),
+                a.sourceSystem(),a.archiveSequence());
+    }
+
+    @Test void differentPayloadCannotBeAnOrdinaryRetry() {
+        var a=sampleRecord(UUID.randomUUID().toString(),0);
+        repository.insertPending(a);
+        repository.insertPending(changed(a,new BigDecimal("100.500"),1000L,null,a.providerInstrumentToken()));
+        int conflicts=0;
+        for(var r:List.of(changed(a,BigDecimal.valueOf(105),1000L,null,a.providerInstrumentToken()),
+                changed(a,a.close(),1000L,1500L,a.providerInstrumentToken()),
+                changed(a,a.close(),7000L,null,a.providerInstrumentToken()),
+                changed(a,a.close(),1000L,null,50001))) {
+            try {repository.insertPending(r);}
+            catch (IllegalStateException conflict) {conflicts++;}
+        }
+        System.out.printf("A2 CONFLICT %d,%d%n",conflicts,countRows());
+        assertEquals(4,conflicts);
+        assertEquals(1,countRows());
+        assertEquals(a,repository.claimBatch(1).getFirst().payload());
+    }
+
+    @Test
+    void concurrentClaimsPreserveOneWinnerAndAllEquivalentSourceJobs() throws Exception {
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var a = sampleRecord(UUID.randomUUID().toString(),0);
+        int before = jdbc.queryForObject("SELECT count(*) FROM historical_archive_conflict",Integer.class);
+        var candidates = java.util.stream.IntStream.range(0,8).mapToObj(i ->
+                changed(a,i%2==0 ? new BigDecimal("100.50") : new BigDecimal("100.75"),
+                        1000L,null,a.providerInstrumentToken())).toList();
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var writes = candidates.stream().map(r -> pool.submit(() -> {
+                start.await();
+                try {
+                    repository.insertPending(r);
+                    return true;
+                } catch (IllegalStateException conflict) {
+                    assertTrue(conflict.getMessage().contains("Archive financial or identity conflict"));
+                    return false;
+                }
+            })).toList();
+            start.countDown();
+            int accepted = 0;
+            for (var w : writes) if (w.get(30,java.util.concurrent.TimeUnit.SECONDS)) accepted++;
+            assertEquals(4,accepted);
+        }
+        assertEquals(1,countRows());
+        var winner = repository.claimBatch(1).getFirst().payload();
+        assertEquals(before+4, jdbc.queryForObject("SELECT count(*) FROM historical_archive_conflict",Integer.class));
+        for (var c : candidates) {
+            var counts = repository.countsForJob(c.sourceJobId());
+            if (winner.close().compareTo(c.close())==0) assertEquals(1,counts.orElseThrow().attempted());
+            else assertTrue(counts.isEmpty());
+        }
+        System.out.println("A2 CONCURRENT 8,1,3,4");
+    }
 }

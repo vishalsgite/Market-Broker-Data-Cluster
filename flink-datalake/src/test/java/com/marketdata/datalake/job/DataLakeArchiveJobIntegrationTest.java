@@ -196,6 +196,7 @@ class DataLakeArchiveJobIntegrationTest {
                 candle.setArchiveSequence(sequence);
                 candle.setSourceSystem(sequence == 0 ? "s1-live-normal" : "s1-live-correction");
                 candle.setIngestedAt(start.plusSeconds(70L + sequence));
+                candle.setKnownAt(start.plusSeconds(60L + sequence).plusNanos(123));
                 var bytes = com.marketdata.datalake.serde.ArchiveJsonMapper.get().writeValueAsBytes(candle);
                 producer.beginTransaction();
                 producer.send(new org.apache.kafka.clients.producer.ProducerRecord<byte[], byte[]>(topic, bytes))
@@ -222,6 +223,13 @@ class DataLakeArchiveJobIntegrationTest {
         Table table = IcebergCatalogBootstrap.createCatalog(icebergConfig, hadoopConf).loadTable(identifier);
         try (var result = IcebergGenerics.read(table).build()) {
             var archived = StreamSupport.stream(result.spliterator(), false).toList();
+            assertThat(archived).extracting(r -> r.getField("source_system"))
+                    .containsExactlyInAnyOrder("s1-live-normal","s1-live-correction");
+            assertThat(archived).extracting(r -> r.getField("known_at_iso"))
+                    .containsExactlyInAnyOrder("2026-12-15T06:17:00.000000123Z","2026-12-15T06:17:01.000000123Z");
+            assertThat(archived).extracting(r -> r.getField("ingested_at_iso"))
+                    .containsExactlyInAnyOrder("2026-12-15T06:17:10Z","2026-12-15T06:17:11Z");
+            System.out.println("A2 ICEBERG COMMITTED_2,ABORTED_1,SOURCE_SYSTEM,KNOWN_NS,INGESTED");
             assertThat(archived).extracting(r -> r.getField("archive_sequence")).containsExactlyInAnyOrder(0, 1);
             assertThat(archived).extracting(r -> r.getField("canonical_instrument_id")).containsOnly(canonical);
             assertThat(archived).extracting(r -> r.getField("volume")).containsExactlyInAnyOrder(10L, 11L);

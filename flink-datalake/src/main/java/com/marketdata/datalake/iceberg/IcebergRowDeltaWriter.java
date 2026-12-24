@@ -390,6 +390,9 @@ public final class IcebergRowDeltaWriter {
 
     private static boolean candleValuesEqual(Record a, Record b) {
         for (String field : VALUE_COMPARISON_FIELDS) {
+            if (a.getField(field) instanceof java.math.BigDecimal left
+                    && b.getField(field) instanceof java.math.BigDecimal right
+                    && left.compareTo(right)==0) continue;
             if (!Objects.equals(a.getField(field), b.getField(field))) {
                 return false;
             }

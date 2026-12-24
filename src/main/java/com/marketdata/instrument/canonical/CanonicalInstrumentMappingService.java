@@ -73,4 +73,10 @@ public interface CanonicalInstrumentMappingService {
 
     /** The sync version the service's backing store is currently at. */
     long currentSyncVersion();
+
+    /** The chart adapter takes a local master token. This need not be a native provider key. */
+    default MappingCoverageResult historicalCoverage(ProviderName provider, long token, Instant from, Instant to) {
+        return provider == ProviderName.KITE ? resolveMappingCoverage(provider, Long.toString(token), from, to)
+                : MappingCoverageResult.noMapping();
+    }
 }

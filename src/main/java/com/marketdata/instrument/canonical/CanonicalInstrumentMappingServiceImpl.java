@@ -458,4 +458,44 @@ public class CanonicalInstrumentMappingServiceImpl implements CanonicalInstrumen
         }
         return violations.isEmpty() ? MappingValidationResult.valid() : MappingValidationResult.invalid(violations);
     }
+
+    @Override
+    public MappingCoverageResult historicalCoverage(ProviderName provider, long token, Instant from, Instant to) {
+        if (provider == ProviderName.KITE)
+            return resolveMappingCoverage(provider, Long.toString(token), from, to);
+        if (db == null || provider != ProviderName.DHAN || !from.isBefore(to))
+            return MappingCoverageResult.noMapping();
+
+        // A V10 chart request uses a master token, unlike the composite native Dhan key.
+        // Require the exact configured snapshot, installed before this interval, and
+        // agreement of the two independently registered economic identities.
+        var keys = db.query("""
+                SELECT h.exchange_segment,h.security_id,a.retired_at
+                  FROM dhan_historical_instrument_mappings h
+                  JOIN kite_master_activation a ON a.version_id=h.version_id
+                  JOIN kite_activation_binding b ON b.activation=a.activation AND b.instrument_token=h.instrument_token
+                 WHERE h.instrument_token=? AND h.created_at<=? AND a.applied_at<=?
+                   AND (a.retired_at IS NULL OR a.retired_at>?)
+                """, (rs,n) -> {
+            var end = rs.getTimestamp(3);
+            if (end != null && end.toInstant().isBefore(to)) return null;
+            try {
+                var segment = com.marketdata.connectivity.dhan.DhanExchangeSegment.valueOf(rs.getString(1));
+                return new com.marketdata.connectivity.dhan.DhanInstrumentKey(segment,
+                        Long.parseLong(rs.getString(2))).compositeToken();
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+        }, token, cut(from), cut(from), cut(from));
+        if (keys.size()!=1 || keys.getFirst()==null) return MappingCoverageResult.noMapping();
+        var local = resolveMappingCoverage(ProviderName.KITE,Long.toString(token),from,to);
+        var remote = resolveMappingCoverage(provider,Long.toString(keys.getFirst()),from,to);
+        return local.isFullyResolved() && remote.isFullyResolved()
+                && local.canonicalInstrumentId().equals(remote.canonicalInstrumentId())
+                ? remote : MappingCoverageResult.noMapping();
+    }
+
+    private static java.sql.Timestamp cut(Instant instant) {
+        return java.sql.Timestamp.from(instant.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+    }
 }

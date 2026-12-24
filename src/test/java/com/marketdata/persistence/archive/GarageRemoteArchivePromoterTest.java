@@ -211,4 +211,21 @@ class GarageRemoteArchivePromoterTest {
             throw new IllegalStateException(e);
         }
     }
+
+    @Test
+    void sameLengthCorruptLocalMemberCannotBePromoted() throws Exception {
+        var bytes = new byte[] {1, 2, 3, 4};
+        Path local = writeLocalFile(bytes);
+        var staged = stagedManifest(local,sha256Hex(bytes));
+        Files.write(local,new byte[]{4,3,2,1});
+        var client = mock(S3Client.class);
+        var promoter = new GarageRemoteArchivePromoter(client,mock(ArchiveManifestRepository.class),BUCKET,"archive");
+        var result = promoter.promote(staged);
+        assertThat(result.status()).isEqualTo(ArchiveStatus.FAILED);
+        assertThat(result.errorMessage()).contains("local archive checksum mismatch");
+        Files.delete(local);
+        assertThat(promoter.promote(staged).status()).isEqualTo(ArchiveStatus.FAILED);
+        org.mockito.Mockito.verifyNoInteractions(client);
+        System.out.println("A2 COLD CORRUPT_REFUSED,MISSING_REFUSED,0_UPLOAD");
+    }
 }

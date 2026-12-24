@@ -83,7 +83,7 @@ class CandleCorrectionOutboxDispatcherTest {
         HistoricalArchiveEventPublisher archiveEventPublisher = mock(HistoricalArchiveEventPublisher.class);
 
         when(outboxRepository.claimById(correctionId))
-                .thenReturn(Optional.of(new CandleCorrectionOutboxEntry(correctionId, record, 0)));
+                .thenReturn(Optional.of(new CandleCorrectionOutboxEntry(correctionId, record, 0, new UUID(1,2),null,"KITE")));
         when(correctionPublisher.publish(any())).thenReturn(CompletableFuture.completedFuture(
                 new PublishReceipt(501, "marketdata.candles.corrected", 0, 42, 1000, Instant.now())));
 
@@ -94,7 +94,7 @@ class CandleCorrectionOutboxDispatcherTest {
 
         verify(outboxRepository).markPublished(correctionId);
         verify(outboxRepository, never()).markFailed(any(), any(), anyInt());
-        verify(archiveEventPublisher).publishCorrectedCandle(record.correctedCandle(), record);
+        verify(archiveEventPublisher).recordCorrectionIntent(record,new UUID(1,2),"KITE");
 
         ArgumentCaptor<MarketEventEnvelope> captor = ArgumentCaptor.forClass(MarketEventEnvelope.class);
         verify(correctionPublisher).publish(captor.capture());
@@ -128,7 +128,7 @@ class CandleCorrectionOutboxDispatcherTest {
         KafkaCandleCorrectionEventPublisher correctionPublisher = mock(KafkaCandleCorrectionEventPublisher.class);
         HistoricalArchiveEventPublisher archiveEventPublisher = mock(HistoricalArchiveEventPublisher.class);
 
-        CandleCorrectionOutboxEntry entry = new CandleCorrectionOutboxEntry(correctionId, record, 2);
+        CandleCorrectionOutboxEntry entry = new CandleCorrectionOutboxEntry(correctionId, record, 2, new UUID(1,2),null,"KITE");
         when(outboxRepository.claimBatch(100)).thenReturn(List.of(entry));
         CompletableFuture<PublishReceipt> failedFuture = new CompletableFuture<>();
         failedFuture.completeExceptionally(new RuntimeException("broker unavailable"));
@@ -189,5 +189,25 @@ class CandleCorrectionOutboxDispatcherTest {
             assertEquals(bar.generatedAt(), message.metadata().timestamp());
             assertEquals(bar, message.payload());
         }
+    }
+
+    @Test void archiveFailureMustLeaveARecoverableCorrection() {
+        var id=UUID.randomUUID();
+        var record=sampleRecord(id);
+        var jobs=mock(CandleCorrectionOutboxRepository.class);
+        var publisher=mock(KafkaCandleCorrectionEventPublisher.class);
+        var mapping=mock(com.marketdata.instrument.canonical.CanonicalInstrumentMappingService.class);
+        var archive=new HistoricalArchiveEventPublisher(mapping,
+                mock(com.marketdata.instrument.canonical.CanonicalInstrumentRepository.class),new LiveMarketDataProvider(),
+                mock(com.marketdata.historical.archive.HistoricalArchiveOutboxRepository.class),
+                mock(com.marketdata.historical.archive.HistoricalArchiveOutboxDispatcher.class));
+        when(jobs.claimById(id)).thenReturn(Optional.of(new CandleCorrectionOutboxEntry(id,record,0,new UUID(1,2),null,"KITE")));
+        when(publisher.publish(any())).thenReturn(CompletableFuture.completedFuture(
+                new PublishReceipt(501,"marketdata.candles.corrected",0,42,1000,Instant.now())));
+        newDispatcher(jobs,publisher,archive).dispatchNow(id);
+        var calls=mockingDetails(jobs).getInvocations().stream().map(i->i.getMethod().getName()).toList();
+        System.out.println("A2 CORRECTION "+String.join(",",calls));
+        verify(jobs,never()).markPublished(any());
+        verify(jobs).markFailed(eq(id),any(),anyInt());
     }
 }

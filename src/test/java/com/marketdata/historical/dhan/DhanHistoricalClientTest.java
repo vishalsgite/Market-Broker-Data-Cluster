@@ -513,6 +513,9 @@ class DhanHistoricalClientTest {
     @Configuration
     @Import({KiteHistoricalClientImpl.class, DhanHistoricalClient.class, DhanRequestRateLimiter.class})
     static class ProviderConditions {
+        @Bean com.marketdata.instrument.canonical.CanonicalInstrumentMappingService identity() {
+            return mock(com.marketdata.instrument.canonical.CanonicalInstrumentMappingService.class);
+        }
         @Bean BrokerSessionClient authService() { return mock(BrokerSessionClient.class); }
         @Bean HistoricalRateLimiter kiteLimiter() { return mock(HistoricalRateLimiter.class); }
         @Bean HistoricalApiClientFactory apiFactory() { return mock(HistoricalApiClientFactory.class); }
@@ -524,4 +527,20 @@ class DhanHistoricalClientTest {
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(ApplicationProperties.class)
     static class PropertiesBinding {}
+
+    @Test void requestMustNotOutliveTheIdentifiedContract() {
+        var expiry=LocalDate.now().plusYears(2);
+        var option=new DhanInstrumentMapping(TOKEN,UUID.randomUUID(),"SEC-1","NSE_FNO","OPTIDX",
+                "NFO","NFO-OPT","INDEX","INDEX25000CE",InstrumentType.CE,expiry,new BigDecimal("25000"),
+                OptionType.CE,50,new BigDecimal("0.05"));
+        when(resolver.resolve(TOKEN)).thenReturn(option);
+        var from=expiry.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+        when(transport.post(anyString(),anyString(),any())).thenReturn(response(Long.toString(from.getEpochSecond())));
+        boolean rejected=false;
+        try {client.fetchCandles(TOKEN,from,from.plusSeconds(60),HistoricalInterval.MINUTE,false,true);}
+        catch (HistoricalClientException expected) {rejected=true;}
+        System.out.println("A2 DHAN "+rejected+","+mockingDetails(transport).getInvocations().size());
+        assertTrue(rejected);
+        verifyNoInteractions(transport);
+    }
 }

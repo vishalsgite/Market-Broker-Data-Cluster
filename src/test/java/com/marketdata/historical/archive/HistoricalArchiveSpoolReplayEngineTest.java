@@ -161,4 +161,27 @@ class HistoricalArchiveSpoolReplayEngineTest {
                 0
         );
     }
+
+    @Test
+    void damagedEntryDoesNotEraseNeighboursOrDisappearOnRetry() throws Exception {
+        var spool = new HistoricalArchiveSpooler(tempDir.toString(),objectMapper);
+        var original = record();
+        assertTrue(spool.spool(original));
+        Path file;
+        try (var files = Files.list(tempDir)) {
+            file = files.filter(p -> p.toString().endsWith(".spool")).findFirst().orElseThrow();
+        }
+        Files.writeString(file,"{truncated\n",java.nio.file.StandardOpenOption.APPEND);
+        assertTrue(spool.spool(record()));
+        KafkaTemplate<String,Object> kafka = mock(KafkaTemplate.class);
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+        var engine = new HistoricalArchiveSpoolReplayEngine(spool,objectMapper,kafka,topicProperties);
+        var result = engine.replayAll();
+        assertEquals(2,result.eventsReplayed());
+        assertEquals(1,result.failedEvents());
+        assertEquals(1,engine.replayAll().failedEvents());
+        assertEquals(java.util.List.of("{truncated"),Files.readAllLines(file));
+        verify(kafka,org.mockito.Mockito.times(2)).send(any(ProducerRecord.class));
+        System.out.println("A2 SPOOL 2,1,1,0");
+    }
 }

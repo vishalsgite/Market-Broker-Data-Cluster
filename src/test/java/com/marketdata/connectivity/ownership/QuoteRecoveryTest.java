@@ -54,6 +54,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import static com.marketdata.connectivity.ownership.QuoteOrderingTest.*;
 
 class QuoteRecoveryTest {
+    @org.junit.jupiter.api.io.TempDir java.nio.file.Path archive;
     static final int TOKEN=50001;
     static QuoteSnapshot sample(int i, String mode) {
         boolean change=i>1;
@@ -229,7 +230,7 @@ class QuoteRecoveryTest {
             assertEquals(3,f.sent.size());
             assertEquals(3,f.ticks.size());
             if (Boolean.getBoolean("mbdc.recovery.kafka-test")) {
-                CommittedTickPersistenceTest.reconcile(f.sent,f.ticks,f.db,f.owner);
+                CommittedTickPersistenceTest.reconcile(f.sent,f.ticks,f.db,f.owner,archive);
             }
         }
     }

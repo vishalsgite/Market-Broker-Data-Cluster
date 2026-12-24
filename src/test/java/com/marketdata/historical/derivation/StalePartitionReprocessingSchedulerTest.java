@@ -191,4 +191,27 @@ class StalePartitionReprocessingSchedulerTest {
                 "NFO", "NFO-FUT", 50, new BigDecimal("0.05"), "NIFTY24JUNFUT",
                 CanonicalInstrumentStatus.ACTIVE, null, null, now, now);
     }
+
+    @Test void preOpenMasterDoesNotNeedMidnightCoverage() {
+        var date=LocalDate.of(2024,6,10);
+        var day=partition(12345L,date);
+        var calendar=mock(com.marketdata.calendar.service.TradingCalendarService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(scheduler,"calendar",calendar);
+        var open=java.time.LocalTime.of(9,15);
+        var close=java.time.LocalTime.of(15,30);
+        when(calendar.getSessionWindow(date,MarketSegment.NSE_EQUITY)).thenReturn(
+                new com.marketdata.calendar.model.TradingSessionWindow(date,MarketSegment.NSE_EQUITY,
+                        com.marketdata.calendar.model.MarketSessionState.CLOSED,open,open,open,close,close,true));
+        when(staleCandlePartitionService.findPendingReprocess()).thenReturn(List.of(day));
+        when(liveMarketDataProvider.current()).thenReturn(ProviderName.KITE);
+        var mapping=mock(com.marketdata.instrument.kite.KiteMappingAuthority.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(canonicalInstrumentIdResolver,"authority",mapping);
+        var first=Instant.parse("2024-06-10T03:45:00Z");
+        var last=Instant.parse("2024-06-10T10:00:00Z");
+        when(mapping.interval(12345L,first,last)).thenReturn(Optional.of(UUID.randomUUID().toString()));
+        scheduler.reprocessPendingPartitions();
+        System.out.println("A2 SESSION "+org.mockito.Mockito.mockingDetails(staleCandlePartitionService)
+                .getInvocations().stream().map(x->x.getMethod().getName()).toList());
+        verify(staleCandlePartitionService).beginReprocessing(12345L,date,"1m");
+    }
 }

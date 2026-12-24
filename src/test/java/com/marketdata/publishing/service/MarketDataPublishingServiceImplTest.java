@@ -50,7 +50,7 @@ class MarketDataPublishingServiceImplTest {
                 durablePublisher,
                 mock(MarketEventSchemaRegistry.class),
                 mock(CandleRepository.class),
-                mock(CanonicalInstrumentIdResolver.class),
+                qualifiedResolver(),
                 new LiveMarketDataProvider(),
                 "test",
                 mock(NumericTraceIdAllocator.class),
@@ -66,6 +66,8 @@ class MarketDataPublishingServiceImplTest {
 
         try {
             MDC.put("traceId", "1234567890");
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+                    service.publishPinnedCandle(candle,null,new java.util.UUID(12345,2).toString()));
             service.publishFinalizedCandle(candle, null);
 
             ArgumentCaptor<MarketEventEnvelope<CandleBar>> envelope =
@@ -87,7 +89,7 @@ class MarketDataPublishingServiceImplTest {
                 durablePublisher,
                 schemaRegistry,
                 candleRepository,
-                mock(CanonicalInstrumentIdResolver.class),
+                qualifiedResolver(),
                 new LiveMarketDataProvider(),
                 "test",
                 mock(NumericTraceIdAllocator.class),
@@ -123,7 +125,7 @@ class MarketDataPublishingServiceImplTest {
                 durablePublisher,
                 mock(MarketEventSchemaRegistry.class),
                 candleRepository,
-                mock(CanonicalInstrumentIdResolver.class),
+                qualifiedResolver(),
                 new LiveMarketDataProvider(),
                 "test",
                 traceIdAllocator,
@@ -166,7 +168,7 @@ class MarketDataPublishingServiceImplTest {
                 durablePublisher,
                 mock(MarketEventSchemaRegistry.class),
                 candleRepository,
-                mock(CanonicalInstrumentIdResolver.class),
+                qualifiedResolver(),
                 new LiveMarketDataProvider(),
                 "test",
                 mock(NumericTraceIdAllocator.class),
@@ -196,7 +198,7 @@ class MarketDataPublishingServiceImplTest {
                 mock(KafkaDurableEventPublisher.class),
                 mock(MarketEventSchemaRegistry.class),
                 mock(CandleRepository.class),
-                mock(CanonicalInstrumentIdResolver.class),
+                qualifiedResolver(),
                 new LiveMarketDataProvider(),
                 "test",
                 mock(NumericTraceIdAllocator.class),
@@ -226,7 +228,7 @@ class MarketDataPublishingServiceImplTest {
                 mock(KafkaDurableEventPublisher.class),
                 mock(MarketEventSchemaRegistry.class),
                 mock(CandleRepository.class),
-                mock(CanonicalInstrumentIdResolver.class),
+                qualifiedResolver(),
                 new LiveMarketDataProvider(),
                 "test",
                 mock(NumericTraceIdAllocator.class),
@@ -238,5 +240,12 @@ class MarketDataPublishingServiceImplTest {
         service.publishSystemEvent("MARKET_PAUSED", "payload");
 
         verify(systemEventKafkaTemplate).send(any(ProducerRecord.class));
+    }
+
+    private static CanonicalInstrumentIdResolver qualifiedResolver() {
+        var resolver = mock(CanonicalInstrumentIdResolver.class);
+        when(resolver.resolve(com.marketdata.instrument.canonical.ProviderName.KITE,12345L))
+                .thenReturn(java.util.Optional.of(new java.util.UUID(12345,1).toString()));
+        return resolver;
     }
 }

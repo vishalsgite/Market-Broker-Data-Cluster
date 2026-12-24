@@ -67,6 +67,9 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
             throw new HistoricalClientException("Kite historical data is disabled in application properties");
         }
 
+        if (continuous) {
+            throw new HistoricalClientException("Continuous futures cannot be attached to one fixed contract");
+        }
         rateLimiter.acquirePermit();
         var credentials = sessions.current()
                 .orElseThrow(() -> new HistoricalClientException("Cannot query Historical API: No valid active session token"));

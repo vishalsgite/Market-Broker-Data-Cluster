@@ -108,7 +108,18 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
 
     @Override
     public CompletableFuture<PublishReceipt> publishReplayedTick(NormalizedTick tick, String traceId) {
-        return publishTick(tick, traceId, instanceId);
+        var replay = envelope(tick, traceId, instanceId, liveProvider.current());
+        if (replay.metadata().canonicalInstrumentId() == null)
+            throw new IllegalStateException("Missing tick replay identity");
+        return tickPublisher.publish(replay);
+    }
+
+    @Override
+    public CompletableFuture<PublishReceipt> publishPinnedTick(NormalizedTick tick, String traceId, String canonical) {
+        var replay = envelope(tick, traceId, instanceId, liveProvider.current());
+        if (canonical == null || !canonical.equals(replay.metadata().canonicalInstrumentId()))
+            throw new IllegalStateException("Unqualified original tick identity");
+        return tickPublisher.publish(replay);
     }
 
     private CompletableFuture<PublishReceipt> publishTick(NormalizedTick tick, String traceId, String sourceInstance) {
@@ -135,6 +146,15 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
 
     @Override
     public CompletableFuture<PublishReceipt> publishFinalizedCandle(CandleBar candle, String traceId) {
+        return publishCandle(candle, traceId, null);
+    }
+
+    @Override
+    public CompletableFuture<PublishReceipt> publishPinnedCandle(CandleBar bar, String traceId, String canonical) {
+        return publishCandle(bar, traceId, java.util.Objects.requireNonNull(canonical));
+    }
+
+    private CompletableFuture<PublishReceipt> publishCandle(CandleBar candle, String traceId, String expected) {
         if (candle.isSynthetic()) {
             throw new IllegalArgumentException("Synthetic candles cannot be published as finalized market data");
         }
@@ -142,7 +162,10 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
         EventType eventType = resolveCandleEventType(candle.timeFrame());
         String resolvedTraceId = resolveTraceId(traceId);
         String canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), candle.instrumentToken(),
-                            candle.bucketStartTime(), candle.bucketEndTime()).orElse(null);
+                            candle.bucketStartTime(), candle.bucketEndTime())
+                .orElseThrow(() -> new IllegalStateException("Missing full-interval candle identity"));
+        if (expected != null && !expected.equals(canonicalId))
+            throw new IllegalStateException("Historical candle identity differs from stored origin");
 
         EventMetadata metadata = EventMetadata.create(
                 eventType,

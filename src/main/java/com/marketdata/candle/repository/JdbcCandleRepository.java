@@ -147,15 +147,16 @@ public class JdbcCandleRepository implements CandleRepository {
     @Override
     @Transactional
     public void upsertWithArchiveIntent(CandleBar candle) {
-        upsertBatch(Collections.singletonList(candle));
-        if (archivePublisher != null) {
-            archivePublisher.publishNormalLiveCandleOrThrow(candle);
-        }
+        writeBatch(Collections.singletonList(candle), true);
     }
 
     @Override
     @Transactional
     public void upsertBatch(Collection<CandleBar> candles) {
+        writeBatch(candles, false);
+    }
+
+    private void writeBatch(Collection<CandleBar> candles, boolean archive) {
         if (candles == null || candles.isEmpty()) return;
 
         // Part 1 / Task 1.1: `(bucket, instrument_token, timeframe)` is the only uniqueness key
@@ -258,7 +259,8 @@ public class JdbcCandleRepository implements CandleRepository {
         }
 
         int[] updateCounts = jdbcTemplate.batchUpdate(sql, paramsList.toArray(new MapSqlParameterSource[0]));
-        if (updateCounts == null) {
+        if (updateCounts == null || updateCounts.length != orderedCandles.size()) {
+            if (archive) throw new IllegalStateException("Unconfirmed candle write");
             return;
         }
         for (int i = 0; i < updateCounts.length; i++) {
@@ -288,6 +290,13 @@ public class JdbcCandleRepository implements CandleRepository {
                     metrics.recordCrossProviderIdentityConflict("live");
                     recordConflict("LIVE", rejected, orderedCanonicalIds.get(i));
                 }
+                if (archive) throw new IllegalStateException("Refused candle cannot become an archive or stream event");
+            } else if (archive && archivePublisher != null) {
+                if (updateCounts[i] != 1 && updateCounts[i] != java.sql.Statement.SUCCESS_NO_INFO)
+                    throw new IllegalStateException("Unknown candle write outcome");
+                UUID persisted = orderedCanonicalIds.get(i);
+                if (persisted == null) throw new IllegalStateException("Missing canonical identity on closed minute");
+                archivePublisher.publishNormalLiveCandleOrThrow(orderedCandles.get(i), persisted);
             }
         }
     }
@@ -472,5 +481,26 @@ public class JdbcCandleRepository implements CandleRepository {
                 .addValue("appliedAt", Timestamp.from(record.appliedAt()));
 
         jdbcTemplate.update(sql, params);
+    }
+
+    @Override
+    public Optional<ReplayBinding> replayBinding(CandleBar candle) {
+        // Only Kite can originate LIVE rows in this deployment. Unsupported source rows stay in SQL.
+        if (liveProvider.current() != com.marketdata.instrument.canonical.ProviderName.KITE) return Optional.empty();
+        var p = new MapSqlParameterSource().addValue("bucket", Timestamp.from(candle.bucketStartTime()))
+                .addValue("token",candle.instrumentToken()).addValue("frame",candle.timeFrame().getCode())
+                .addValue("open",candle.open()).addValue("high",candle.high()).addValue("low",candle.low())
+                .addValue("close",candle.close()).addValue("volume",candle.volume()).addValue("oi",candle.openInterest())
+                .addValue("ticks",candle.tickCount()).addValue("provider",liveProvider.current().name());
+        return jdbcTemplate.query("""
+                SELECT canonical_instrument_id, source_updated_at FROM market_candles_1m
+                WHERE bucket=:bucket AND instrument_token=:token AND timeframe=:frame
+                  AND is_closed AND NOT is_synthetic AND canonical_instrument_id IS NOT NULL
+                  AND source_updated_at IS NOT NULL AND (source_provider=:provider
+                      OR (data_source='LIVE' AND source_provider IS NULL))
+                  AND open_price=:open AND high_price=:high AND low_price=:low AND close_price=:close
+                  AND volume=:volume AND open_interest IS NOT DISTINCT FROM :oi AND tick_count=:ticks
+                """,p,(rs,n) -> new ReplayBinding(rs.getObject(1,UUID.class),rs.getTimestamp(2).toInstant()))
+                .stream().findFirst();
     }
 }

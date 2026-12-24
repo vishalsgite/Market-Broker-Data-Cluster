@@ -45,8 +45,40 @@ public record HistoricalArchiveRecord(
         UUID sourceChunkId,
         Instant ingestedAt,
         String sourceSystem,
-        int archiveSequence
+        int archiveSequence,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        Instant knownAt
 ) {
+    /** Older payloads do not convey original availability. Never infer it from a replay clock. */
+    public HistoricalArchiveRecord(
+        int schemaVersion,
+        UUID recordId,
+        String canonicalInstrumentId,
+        String provider,
+        long providerInstrumentToken,
+        String exchange,
+        String segment,
+        String tradingSymbol,
+        String interval,
+        Instant bucketStartTime,
+        Instant bucketEndTime,
+        BigDecimal open,
+        BigDecimal high,
+        BigDecimal low,
+        BigDecimal close,
+        long volume,
+        Long openInterest,
+        UUID sourceJobId,
+        UUID sourceChunkId,
+        Instant ingestedAt,
+        String sourceSystem,
+        int archiveSequence
+    ) {
+        this(schemaVersion, recordId, canonicalInstrumentId, provider, providerInstrumentToken, exchange,
+                segment, tradingSymbol, interval, bucketStartTime, bucketEndTime, open, high, low, close, volume,
+                openInterest, sourceJobId, sourceChunkId, ingestedAt, sourceSystem, archiveSequence, null);
+    }
+
     /**
      * Schema version 2 (Phase 5.2): adds {@code archiveSequence}, an additive, optional
      * field (per {@code D7} schema-evolution policy -- new nullable/defaulted columns, not a

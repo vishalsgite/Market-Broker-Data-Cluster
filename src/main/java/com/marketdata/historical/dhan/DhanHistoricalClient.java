@@ -116,8 +116,14 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
             throw new HistoricalClientException("Dhan historical expired-contract requests are not supported");
         }
 
+        if (mapping.identityExpiry()!=null && to.isAfter(mapping.identityExpiry().plusDays(1)
+                .atStartOfDay(requestZone).toInstant()))
+            throw new HistoricalClientException("Dhan historical request exceeds contract validity");
+        mappingResolver.requireWindow(mapping,from,to);
         if (interval == HistoricalInterval.DAY) {
-            return fetchDaily(instrumentToken, mapping, from, to, fetchOpenInterest);
+            var records = fetchDaily(instrumentToken, mapping, from, to, fetchOpenInterest);
+            mappingResolver.requireWindow(mapping,from,to);
+            return records;
         }
         List<HistoricalCandleRecord> result = new ArrayList<>();
         Instant chunkStart = from;
@@ -128,6 +134,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
                     interval, dhanInterval, fetchOpenInterest));
             chunkStart = chunkEnd;
         }
+        mappingResolver.requireWindow(mapping,from,to);
         return result;
     }
 

@@ -50,16 +50,17 @@ public class JdbcCandleCorrectionOutboxRepository implements CandleCorrectionOut
                 var payload = objectMapper.readTree(rs.getString("payload"));
                 UUID id = rs.getObject("correction_id", UUID.class);
                 var canonical = payload.path("recoveryCanonicalId").asText(null);
+                var provider = payload.path("recoveryProvider").asText(null);
                 UUID canonicalId = canonical == null ? null : UUID.fromString(canonical);
                 if (payload.has("finalizedCandle")) {
                     return new CandleCorrectionOutboxEntry(id, null, rs.getInt("attempt_count"), canonicalId,
-                            objectMapper.treeToValue(payload.get("finalizedCandle"), CandleBar.class));
+                            objectMapper.treeToValue(payload.get("finalizedCandle"), CandleBar.class), provider);
                 }
                 var correction = objectMapper.readerFor(CandleCorrectionRecord.class)
                         .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                         .readValue(payload.traverse(objectMapper));
                 return new CandleCorrectionOutboxEntry(id, (CandleCorrectionRecord) correction,
-                        rs.getInt("attempt_count"), canonicalId, null);
+                        rs.getInt("attempt_count"), canonicalId, null, provider);
             } catch (Exception e) {
                 throw new SQLException("Failed to deserialize candle_correction_outbox payload for correction_id="
                         + rs.getString("correction_id"), e);

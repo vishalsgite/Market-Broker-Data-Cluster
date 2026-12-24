@@ -138,13 +138,10 @@ public class CandleCorrectionOutboxDispatcher {
                 outboxRepository.markPublished(entry.correctionId());
                 return;
             }
-            String canonicalId = entry.canonicalId() == null
-                    ? CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), record.instrumentToken(),
-                            record.correctedCandle().bucketStartTime(), record.correctedCandle().bucketEndTime()).orElse(null)
-                    : entry.canonicalId().toString();
-            EventMetadata metadata = "COMMITTED_TICK_RECONSTRUCTION".equals(record.reason())
-                    ? stableMetadata(entry, EventType.CANDLE_CORRECTED, record.instrumentToken(), record.appliedAt(), traceId)
-                    : EventMetadata.create(EventType.CANDLE_CORRECTED, record.instrumentToken(), traceId, instanceId, canonicalId);
+            if (entry.canonicalId() == null || entry.provider() == null)
+                throw new IllegalStateException("Correction lacks original identity evidence");
+            EventMetadata metadata = stableMetadata(entry, EventType.CANDLE_CORRECTED, record.instrumentToken(),
+                    record.appliedAt(), traceId);
 
             MarketEventEnvelope<CandleCorrectionRecord> envelope = new MarketEventEnvelope<>(metadata, record);
             schemaRegistry.validateOrThrow(envelope);
@@ -157,17 +154,11 @@ public class CandleCorrectionOutboxDispatcher {
             log.info("Published candle correction {} for token {} ({}): topic={}, partition={}, offset={}",
                     record.correctionId(), record.instrumentToken(), record.timeFrame().getCode(),
                     receipt.topic(), receipt.partition(), receipt.offset());
-
-            // Archive/data-lake publish (Phase 5.2): fire-and-forget by design (never
-            // allowed to affect correction outbox outcome), with its own independent
-            // disk-spool + replay durability path for Kafka-send failures
-            // (HistoricalArchiveSpooler/HistoricalArchiveSpoolReplayEngine). The outbox's
-            // job is only to guarantee this call is actually *attempted* at least once,
-            // even across a process crash -- not to retry it itself.
+            // Normalized retry uses the same event id. A failed archive intent keeps the
+            // correction pending even after Kafka acknowledged the physical delivery.
             if (!"COMMITTED_TICK_RECONSTRUCTION".equals(record.reason())) {
-                archiveEventPublisher.publishCorrectedCandle(record.correctedCandle(), record);
+                archiveEventPublisher.recordCorrectionIntent(record, entry.canonicalId(), entry.provider());
             }
-
             outboxRepository.markPublished(entry.correctionId());
         } catch (Exception e) {
             log.error("Failed to dispatch candle correction outbox row {} (attempt {}): {}",

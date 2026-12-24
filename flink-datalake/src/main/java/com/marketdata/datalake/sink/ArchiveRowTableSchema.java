@@ -36,13 +36,14 @@ public final class ArchiveRowTableSchema {
                 Types.STRING, Types.STRING, Types.STRING, Types.LONG, Types.STRING, Types.STRING,
                 Types.STRING, Types.STRING, Types.INSTANT, Types.INSTANT, Types.BIG_DEC,
                 Types.BIG_DEC, Types.BIG_DEC, Types.BIG_DEC, Types.LONG, Types.LONG, Types.STRING,
-                Types.STRING, Types.INSTANT, Types.INT, Types.INT
+                Types.STRING, Types.INSTANT, Types.INT, Types.INT, Types.STRING, Types.STRING, Types.STRING
             },
             new String[] {
                 "record_id", "canonical_instrument_id", "provider", "provider_instrument_token",
                 "exchange", "segment", "trading_symbol", "candle_interval", "bucket_start_time",
                 "bucket_end_time", "open", "high", "low", "close", "volume", "open_interest",
-                "source_job_id", "source_chunk_id", "ingested_at", "schema_version", "archive_sequence"
+                "source_job_id", "source_chunk_id", "ingested_at", "schema_version", "archive_sequence",
+                    "source_system", "known_at_iso", "ingested_at_iso"
             });
 
     public static final TableSchema SCHEMA = TableSchema.builder()
@@ -67,6 +68,9 @@ public final class ArchiveRowTableSchema {
             .field("ingested_at", DataTypes.TIMESTAMP_WITH_LOCAL_TIME_ZONE(6).notNull())
             .field("schema_version", DataTypes.INT().notNull())
             .field("archive_sequence", DataTypes.INT())
+            .field("source_system", DataTypes.STRING())
+            .field("known_at_iso", DataTypes.STRING())
+            .field("ingested_at_iso", DataTypes.STRING())
             .build();
 
     public record Projection(TableSchema schema, TypeInformation<Row> rowType,
@@ -91,7 +95,8 @@ public final class ArchiveRowTableSchema {
         int[] sourcePositions = new int[fields.size()];
 
         for (var expected : expectedFields) {
-            var actual = tableSchema.findField(expected.fieldId());
+            var actual = expected.fieldId() <= 21 ? tableSchema.findField(expected.fieldId())
+                    : tableSchema.findField(expected.name());
             if (actual == null || !actual.name().equals(expected.name())
                     || !actual.type().equals(expected.type()) || actual.isRequired() && expected.isOptional()) {
                 throw new IllegalArgumentException("Incompatible archive column: " + expected.name());

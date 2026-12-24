@@ -36,6 +36,8 @@ class KiteHistoricalClientImplTest {
                 authService, rateLimiter, HistoricalTestProperties.create(), apiFactory
         );
 
+        org.junit.jupiter.api.Assertions.assertThrows(HistoricalClientException.class, () -> client.fetchCandles(
+                12345L, Instant.EPOCH, Instant.EPOCH.plusSeconds(60), HistoricalInterval.MINUTE, true, false));
         var candles = client.fetchCandles(
                 12345L,
                 Instant.parse("2024-01-02T03:45:00Z"),

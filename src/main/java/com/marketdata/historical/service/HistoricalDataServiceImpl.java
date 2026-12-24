@@ -13,7 +13,12 @@ import com.marketdata.historical.model.HistoricalInterval;
 import com.marketdata.historical.repository.HistoricalBackfillRepository;
 import com.marketdata.config.application.ApplicationProperties;
 import com.marketdata.instrument.repository.InstrumentRepository;
-import com.marketdata.instrument.model.InstrumentType;
+import com.marketdata.instrument.canonical.CanonicalInstrumentMappingService;
+import com.marketdata.instrument.canonical.CanonicalInstrumentRepository;
+import com.marketdata.instrument.canonical.CanonicalInstrument;
+import com.marketdata.instrument.canonical.InstrumentClass;
+import com.marketdata.instrument.canonical.LiveMarketDataProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.marketdata.historical.controller.exception.HistoricalJobNotFoundException;
 import com.marketdata.historical.controller.exception.HistoricalFeatureUnavailableException;
 import com.marketdata.historical.controller.exception.InvalidHistoricalRequestException;
@@ -35,7 +40,26 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
     private final BackfillTaskCoordinator coordinator;
     private final HistoricalMarketDataProvider historicalClient;
     private final HistoricalBackfillRepository repository;
-    private final InstrumentRepository instrumentRepository;
+    private CanonicalInstrumentMappingService mappings;
+    private CanonicalInstrumentRepository contracts;
+    private LiveMarketDataProvider live;
+
+    @Autowired
+    void identity(CanonicalInstrumentMappingService mappings, CanonicalInstrumentRepository contracts,
+                  LiveMarketDataProvider live) {
+        this.mappings = mappings;
+        this.contracts = contracts;
+        this.live = live;
+    }
+
+    private CanonicalInstrument requireContract(long token, Instant from, Instant to) {
+        if (mappings == null || from == null || to == null || !from.isBefore(to)) {
+            throw new InvalidHistoricalRequestException("Historical mapping evidence unavailable");
+        }
+        return mappings.historicalCoverage(historicalClient.providerName(), token, from, to)
+                .resolvedCanonicalInstrumentId().flatMap(contracts::findById)
+                .orElseThrow(() -> new InvalidHistoricalRequestException("No single qualified contract for requested interval"));
+    }
     private final ApplicationProperties properties;
 
     public HistoricalDataServiceImpl(
@@ -48,7 +72,6 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
         this.coordinator = coordinator;
         this.historicalClient = historicalClient;
         this.repository = repository;
-        this.instrumentRepository = instrumentRepository;
         this.properties = properties;
     }
 
@@ -64,14 +87,12 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
         if (!properties.historical().enabled() || !historicalClient.isEntitlementActive()) {
             throw new HistoricalFeatureUnavailableException("Historical backfill is disabled or the selected provider is not ready");
         }
-        var knownInstrument = instrumentRepository.findKnownByToken(instrumentToken)
-                .orElseThrow(() -> new InvalidHistoricalRequestException("Instrument token is not present in retained instrument-master snapshots"));
+        var knownInstrument = requireContract(instrumentToken, from, to);
         if (!knownInstrument.tradingSymbol().equalsIgnoreCase(symbol)) {
-            throw new InvalidHistoricalRequestException("Trading symbol does not match the retained instrument-master token");
+            throw new InvalidHistoricalRequestException("Trading symbol differs from qualified historical contract");
         }
-        boolean derivative = knownInstrument.instrumentType() == InstrumentType.CE
-                || knownInstrument.instrumentType() == InstrumentType.PE
-                || knownInstrument.instrumentType() == InstrumentType.FUT;
+        boolean derivative = knownInstrument.instrumentClass() == InstrumentClass.OPTION
+                || knownInstrument.instrumentClass() == InstrumentClass.FUTURE;
         HistoricalInterval interval = HistoricalInterval.resolve(timeFrame, properties.historical().defaultInterval());
         return coordinator.submitJob(instrumentToken, symbol, from, to, interval, derivative);
     }
@@ -116,6 +137,13 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
             boolean isDerivative
     ) {
         log.info("SYNCHRONOUS GAP RECOVERY: Fetching missing interval for token: {} [{} to {}]", instrumentToken, from, to);
+        var contract = requireContract(instrumentToken, from, to);
+        var provider = historicalClient.providerName();
+        // CandleBar has no provider dimension. This path feeds a live-provider-only consumer.
+        if (provider != live.current() || isDerivative != (contract.instrumentClass() == InstrumentClass.OPTION
+                || contract.instrumentClass() == InstrumentClass.FUTURE)) {
+            throw new InvalidHistoricalRequestException("Gap source or product incompatible with live projection");
+        }
         List<HistoricalCandleRecord> rawCandles = historicalClient.fetchCandles(
                 instrumentToken,
                 from,
@@ -129,8 +157,22 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
             return List.of();
         }
 
-        // Write directly to TimescaleDB
-        repository.batchUpsertHistoricalCandles(rawCandles);
+        Instant previous = null;
+        for (var bar : rawCandles) {
+            if (!provider.name().equals(bar.sourceProvider()) || bar.instrumentToken() != instrumentToken
+                    || bar.interval() != HistoricalInterval.MINUTE || bar.bucketStartTime().isBefore(from)
+                    || bar.bucketEndTime().isAfter(to) || (previous != null && previous.isAfter(bar.bucketStartTime()))) {
+                throw new InvalidHistoricalRequestException("Inconsistent synchronous gap response");
+            }
+            previous = bar.bucketEndTime();
+        }
+        if (!contract.canonicalInstrumentId().equals(requireContract(instrumentToken,from,to).canonicalInstrumentId())) {
+            throw new InvalidHistoricalRequestException("Gap identity changed during acquisition");
+        }
+        String request = provider + "|" + instrumentToken + "|" + from + "|" + to;
+        UUID job = UUID.nameUUIDFromBytes(("gap-job|" + request).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        UUID chunk = UUID.nameUUIDFromBytes(("gap-chunk|" + request).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        repository.batchUpsertHistoricalCandlesWithArchiveIntent(rawCandles, job, chunk);
 
         List<CandleBar> bars = new ArrayList<>(rawCandles.size());
         for (HistoricalCandleRecord r : rawCandles) {

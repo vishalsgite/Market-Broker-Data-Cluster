@@ -79,7 +79,7 @@ class JdbcInstrumentContractSpecHistoryRepositoryPostgresTest {
                 .baselineDescription("Pre-V41 schema stubbed (canonical_instruments, archive_manifests; see above)")
                 .baselineOnMigrate(true)
                 .load();
-        com.marketdata.migration.MasterSchemaFixture.install(dataSource);
+        com.marketdata.migration.MasterSchemaFixture.installAfterV38(dataSource);
         flyway.baseline();
         flyway.migrate();
     }

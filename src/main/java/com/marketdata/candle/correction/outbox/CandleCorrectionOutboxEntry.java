@@ -14,8 +14,14 @@ public record CandleCorrectionOutboxEntry(
         CandleCorrectionRecord payload,
         int attemptCount,
         UUID canonicalId,
-        CandleBar finalizedCandle
+        CandleBar finalizedCandle,
+        String provider
 ) {
+    public CandleCorrectionOutboxEntry(UUID correctionId, CandleCorrectionRecord payload, int attemptCount,
+                                       UUID canonicalId, CandleBar finalizedCandle) {
+        this(correctionId, payload, attemptCount, canonicalId, finalizedCandle, null);
+    }
+
     public CandleCorrectionOutboxEntry(UUID correctionId, CandleCorrectionRecord payload, int attemptCount) {
         this(correctionId, payload, attemptCount, null, null);
     }

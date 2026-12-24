@@ -61,6 +61,14 @@ public final class ArchiveRecordValidator {
                 || record.getLow().compareTo(record.getOpen()) > 0 || record.getLow().compareTo(record.getClose()) > 0) {
             return Optional.of("invalid OHLC relationship (high must be >= open/low/close; low must be <= open/close)");
         }
+        if (record.getIngestedAt() == null) return Optional.of("missing archive ingestion time");
+        if (record.getBucketStartTime().getNano()%1000 != 0 || record.getBucketEndTime().getNano()%1000 != 0)
+            return Optional.of("bucket exceeds Iceberg timestamp precision");
+        for (var price : java.util.List.of(record.getOpen(),record.getHigh(),record.getLow(),record.getClose())) {
+            var exact = price.stripTrailingZeros();
+            if (exact.scale()>4 || exact.precision()-exact.scale()>14)
+                return Optional.of("price exceeds archive decimal precision");
+        }
         if (record.getVolume() < 0) {
             return Optional.of("negative volume");
         }

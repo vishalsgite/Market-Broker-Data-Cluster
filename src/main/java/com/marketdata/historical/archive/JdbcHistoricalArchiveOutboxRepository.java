@@ -89,7 +89,62 @@ public class JdbcHistoricalArchiveOutboxRepository implements HistoricalArchiveO
                 .addValue("sourceChunkId", record.sourceChunkId())
                 .addValue("payload", payloadJson);
 
-        jdbcTemplate.update(sql, params);
+        // A conflicting insert waits for its incumbent. A separate statement then
+        // observes the winning commit under READ COMMITTED, including concurrent retries.
+        if (jdbcTemplate.update(sql, params) == 0) {
+            var incumbent = jdbcTemplate.queryForObject("""
+                    SELECT payload::text FROM historical_archive_outbox
+                    WHERE logical_event_id = :logicalEventId FOR SHARE
+                    """, params, String.class);
+            params.addValue("original", incumbent);
+            if (!equivalent(incumbent, record)) {
+                quarantine(params);
+                throw new IllegalStateException("Archive financial or identity conflict " + logicalEventId);
+            }
+            if (HistoricalArchiveRecord.SOURCE_SYSTEM_HISTORICAL_BACKFILL.equals(record.sourceSystem())) {
+                params.addValue("recordId", record.recordId());
+                jdbcTemplate.update("""
+                        INSERT INTO historical_archive_origin(logical_event_id,source_job_id,source_chunk_id,record_id)
+                        VALUES(:logicalEventId,:sourceJobId,:sourceChunkId,:recordId)
+                        ON CONFLICT DO NOTHING
+                        """,params);
+            }
+        }
+    }
+
+    private boolean equivalent(String stored, HistoricalArchiveRecord next) {
+        try {
+            HistoricalArchiveRecord prior = objectMapper.readValue(stored, HistoricalArchiveRecord.class);
+            return prior.schemaVersion() == next.schemaVersion()
+                    && prior.canonicalInstrumentId().equals(next.canonicalInstrumentId())
+                    && prior.provider().equals(next.provider())
+                    && prior.providerInstrumentToken() == next.providerInstrumentToken()
+                    && prior.exchange().equals(next.exchange()) && prior.segment().equals(next.segment())
+                    && prior.tradingSymbol().equals(next.tradingSymbol()) && prior.interval().equals(next.interval())
+                    && prior.bucketStartTime().equals(next.bucketStartTime())
+                    && prior.bucketEndTime().equals(next.bucketEndTime())
+                    && prior.open().compareTo(next.open()) == 0 && prior.high().compareTo(next.high()) == 0
+                    && prior.low().compareTo(next.low()) == 0 && prior.close().compareTo(next.close()) == 0
+                    && prior.volume() == next.volume() && java.util.Objects.equals(prior.openInterest(),next.openInterest())
+                    && java.util.Objects.equals(prior.knownAt(),next.knownAt())
+                    && prior.sourceSystem().equals(next.sourceSystem())
+                    && prior.archiveSequence() == next.archiveSequence()
+                    && (!HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_CORRECTION.equals(prior.sourceSystem())
+                        || java.util.Objects.equals(prior.sourceChunkId(),next.sourceChunkId()));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+            throw new IllegalStateException("Unusable committed archive evidence",malformed);
+        }
+    }
+
+    private void quarantine(MapSqlParameterSource params) {
+        var source = jdbcTemplate.getJdbcTemplate().getDataSource();
+        var audit = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(source));
+        audit.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        audit.executeWithoutResult(status -> jdbcTemplate.update("""
+                INSERT INTO historical_archive_conflict(logical_event_id,original,rejected)
+                VALUES(:logicalEventId,CAST(:original AS jsonb),CAST(:payload AS jsonb))
+                """,params));
     }
 
     @Override
@@ -164,7 +219,10 @@ public class JdbcHistoricalArchiveOutboxRepository implements HistoricalArchiveO
                 COUNT(*) FILTER (WHERE status = 'PUBLISHED') AS confirmed,
                 COUNT(*) FILTER (WHERE status = 'FAILED') AS unconfirmed
             FROM historical_archive_outbox
-            WHERE source_job_id = :jobId
+            WHERE (source_job_id = :jobId OR EXISTS (
+                      SELECT FROM historical_archive_origin origin
+                      WHERE origin.source_job_id=:jobId
+                        AND origin.logical_event_id=historical_archive_outbox.logical_event_id))
               AND source_system = :sourceSystem
         """;
         MapSqlParameterSource params = new MapSqlParameterSource()

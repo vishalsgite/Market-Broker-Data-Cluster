@@ -45,8 +45,11 @@ public final class IcebergArchiveRecordConverter {
         r.setOpenInterest(oi == null ? null : asLong(oi));
         r.setSourceJobId((String) row.getField("source_job_id"));
         r.setSourceChunkId((String) row.getField("source_chunk_id"));
-        r.setIngestedAt(toInstant(row.getField("ingested_at")));
-        r.setSourceSystem(null);
+        var exact = (String) row.getField("ingested_at_iso");
+        r.setIngestedAt(exact == null ? toInstant(row.getField("ingested_at")) : Instant.parse(exact));
+        r.setSourceSystem((String) row.getField("source_system"));
+        var known = (String) row.getField("known_at_iso");
+        if (known != null) r.setKnownAt(Instant.parse(known));
         Object seq = row.getField("archive_sequence");
         r.setArchiveSequence(seq == null ? null : (Integer) seq);
         return r;

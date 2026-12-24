@@ -42,6 +42,10 @@ public class ArchiveCandleRecord implements Serializable {
     private String sourceJobId;
     private String sourceChunkId;
     private Instant ingestedAt;
+    private Instant knownAt;
+
+    public Instant getKnownAt() { return knownAt; }
+    public void setKnownAt(Instant knownAt) { this.knownAt = knownAt; }
     private String sourceSystem;
     private Integer archiveSequence;
 

@@ -41,6 +41,8 @@ public class HistoricalArchiveSpoolReplayEngine {
     private final ObjectMapper objectMapper;
     private final KafkaTemplate<String, Object> durableKafkaTemplate;
     private final String archiveTopic;
+    @org.springframework.beans.factory.annotation.Value("${marketdata.historical.archive.outbox.publish-ack-timeout-seconds:10}")
+    private long timeoutSeconds=10;
 
     @Autowired
     public HistoricalArchiveSpoolReplayEngine(
@@ -65,7 +67,15 @@ public class HistoricalArchiveSpoolReplayEngine {
      * the fire-and-forget publish path) because this method is NOT on the backfill hot
      * path -- it only runs on its own schedule / from a test.
      */
-    public synchronized HistoricalArchiveSpoolReplayResult replayAll() {
+    public HistoricalArchiveSpoolReplayResult replayAll() {
+        // The legacy append/ack writer holds this same monitor. Never replace a
+        // file with a stale read while another caller is extending its tail.
+        synchronized (spooler) {
+            return replayLocked();
+        }
+    }
+
+    private HistoricalArchiveSpoolReplayResult replayLocked() {
         int filesProcessed = 0;
         long replayed = 0;
         long failed = 0;
@@ -132,13 +142,20 @@ public class HistoricalArchiveSpoolReplayEngine {
     }
 
     private void replayLine(String line) throws Exception {
+        var node=objectMapper.readTree(line);
+        if (!node.path("volume").isIntegralNumber() || !node.path("volume").canConvertToLong())
+            throw new IllegalArgumentException("Missing legacy volume");
         HistoricalArchiveRecord record = objectMapper.readValue(line, HistoricalArchiveRecord.class);
+        if (record.canonicalInstrumentId()==null || record.canonicalInstrumentId().isBlank()
+                || record.provider()==null || record.provider().isBlank() || record.ingestedAt()==null
+                || record.schemaVersion()<1 || record.schemaVersion()>HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION)
+            throw new IllegalArgumentException("Unqualified legacy archive identity");
         ProducerRecord<String, Object> producerRecord =
                 new ProducerRecord<>(archiveTopic, record.canonicalInstrumentId(), record);
         // Synchronous .get(): only a confirmed broker ack justifies removing this line
         // from disk (mandate: never delete a spooled record before a successful Kafka
         // acknowledgement).
-        durableKafkaTemplate.send(producerRecord).get();
+        durableKafkaTemplate.send(producerRecord).get(timeoutSeconds,java.util.concurrent.TimeUnit.SECONDS);
     }
 
     private void rewriteRemainingLinesAtomically(Path targetFile, List<String> remainingLines) {

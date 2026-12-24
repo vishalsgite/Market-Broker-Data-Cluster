@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import com.marketdata.instrument.canonical.MappingCoverageResult;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -51,8 +52,8 @@ class HistoricalArchiveEventPublisherTest {
         HistoricalCandleRecord candle = candle();
         CanonicalInstrument instrument = canonicalInstrument(canonicalId);
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.of(instrument));
 
         publisher.publishCandle(candle, jobId, chunkId);
@@ -69,8 +70,8 @@ class HistoricalArchiveEventPublisherTest {
     void skipsPublishWithoutThrowingWhenCanonicalMappingIsUnresolved() {
         HistoricalCandleRecord candle = candle();
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.empty());
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.noMapping());
 
         publisher.publishCandle(candle, UUID.randomUUID(), UUID.randomUUID());
 
@@ -82,8 +83,8 @@ class HistoricalArchiveEventPublisherTest {
         UUID canonicalId = UUID.randomUUID();
         HistoricalCandleRecord candle = candle();
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.empty());
 
         publisher.publishCandle(candle, UUID.randomUUID(), UUID.randomUUID());
@@ -97,8 +98,8 @@ class HistoricalArchiveEventPublisherTest {
         HistoricalCandleRecord candle = candle();
         CanonicalInstrument instrument = canonicalInstrument(canonicalId);
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.of(instrument));
         org.mockito.Mockito.doThrow(new RuntimeException("db unavailable"))
                 .when(outboxRepository).insertPending(any(HistoricalArchiveRecord.class));
@@ -119,8 +120,8 @@ class HistoricalArchiveEventPublisherTest {
         HistoricalCandleRecord candle = candle();
         CanonicalInstrument instrument = canonicalInstrument(canonicalId);
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.of(instrument));
         org.mockito.Mockito.doThrow(new RuntimeException("db unavailable"))
                 .when(outboxRepository).insertPending(any(HistoricalArchiveRecord.class));
@@ -133,8 +134,8 @@ class HistoricalArchiveEventPublisherTest {
     void doesNotInsertOutboxRowWhenCanonicalMappingIsUnresolved() {
         // Deferred-mapping skip is not a publish failure; it must not create an outbox row.
         HistoricalCandleRecord candle = candle();
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.empty());
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.noMapping());
 
         publisher.publishCandle(candle, UUID.randomUUID(), UUID.randomUUID());
 
@@ -151,20 +152,20 @@ class HistoricalArchiveEventPublisherTest {
         HistoricalCandleRecord candle = candle();
         CanonicalInstrument instrument = canonicalInstrument(canonicalId);
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), eq(candle.bucketStartTime())))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), eq(candle.bucketStartTime()), eq(candle.bucketEndTime())))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.of(instrument));
 
         publisher.publishCandle(candle, UUID.randomUUID(), UUID.randomUUID());
 
-        verify(mappingService).resolveCanonicalId(ProviderName.KITE, "738561", candle.bucketStartTime());
+        verify(mappingService).historicalCoverage(ProviderName.KITE, 738561L, candle.bucketStartTime(), candle.bucketEndTime());
         verify(outboxRepository).insertPending(any(HistoricalArchiveRecord.class));
     }
 
     @Test
     void neverThrowsWhenMappingServiceItselfThrows() {
         HistoricalCandleRecord candle = candle();
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
                 .thenThrow(new RuntimeException("mapping lookup failed"));
 
         publisher.publishCandle(candle, UUID.randomUUID(), UUID.randomUUID());
@@ -182,8 +183,8 @@ class HistoricalArchiveEventPublisherTest {
         HistoricalCandleRecord candle = candle();
         CanonicalInstrument instrument = canonicalInstrument(canonicalId);
 
-        when(mappingService.resolveCanonicalId(eq(ProviderName.KITE), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(eq(ProviderName.KITE), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.of(instrument));
 
         publisher.publishCandle(candle, jobId, chunkId);
@@ -205,8 +206,8 @@ class HistoricalArchiveEventPublisherTest {
         com.marketdata.candle.model.CandleBar correctedCandle = correctedCandle();
         com.marketdata.candle.model.CandleCorrectionRecord correctionRecord = correctionRecord();
 
-        when(mappingService.resolveCanonicalId(any(ProviderName.class), eq("738561"), any(Instant.class)))
-                .thenReturn(Optional.of(canonicalId));
+        when(mappingService.historicalCoverage(any(ProviderName.class), eq(738561L), any(Instant.class), any(Instant.class)))
+                .thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId)).thenReturn(Optional.of(instrument));
 
         publisher.publishCorrectedCandle(correctedCandle, correctionRecord);
@@ -221,6 +222,8 @@ class HistoricalArchiveEventPublisherTest {
         UUID canonicalId = UUID.randomUUID();
         UUID correctionId = UUID.randomUUID();
         var bar = correctedCandle();
+        when(mappingService.historicalCoverage(ProviderName.KITE, bar.instrumentToken(),
+                bar.bucketStartTime(), bar.bucketEndTime())).thenReturn(MappingCoverageResult.fullyResolved(canonicalId));
         when(canonicalInstrumentRepository.findById(canonicalId))
                 .thenReturn(Optional.of(canonicalInstrument(canonicalId)));
 
@@ -232,7 +235,10 @@ class HistoricalArchiveEventPublisherTest {
                         && record.sourceChunkId().equals(correctionId)
                         && record.archiveSequence() == 3
                         && record.sourceSystem().equals(HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_CORRECTION)));
-        verifyNoInteractions(mappingService, dispatcher);
+        verify(mappingService).historicalCoverage(ProviderName.KITE,bar.instrumentToken(),
+                bar.bucketStartTime(),bar.bucketEndTime());
+        org.mockito.Mockito.verifyNoMoreInteractions(mappingService);
+        verifyNoInteractions(dispatcher);
     }
 
     private com.marketdata.candle.model.CandleBar correctedCandle() {

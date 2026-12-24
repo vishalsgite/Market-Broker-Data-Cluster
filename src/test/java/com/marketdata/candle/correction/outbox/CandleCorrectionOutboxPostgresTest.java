@@ -282,4 +282,15 @@ class CandleCorrectionOutboxPostgresTest {
         return jdbc.queryForObject(
                 "SELECT attempt_count FROM candle_correction_outbox WHERE correction_id = ?", Integer.class, correctionId);
     }
+
+    @Test void claimMustRetainTheRecordedProvider() throws Exception {
+        UUID id=UUID.randomUUID();
+        repository.insertPending(sampleRecord(id),UUID.randomUUID(),"KITE");
+        var entry=repository.claimById(id).orElseThrow();
+        var components=java.util.Arrays.stream(entry.getClass().getRecordComponents())
+                .filter(c->c.getName().equals("provider")).findFirst();
+        Object value=components.isEmpty()?null:components.get().getAccessor().invoke(entry);
+        System.out.println("A2 PROVIDER "+value);
+        assertEquals("KITE",value);
+    }
 }

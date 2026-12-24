@@ -95,4 +95,14 @@ public class DhanInstrumentMappingResolver {
     private static boolean same(BigDecimal a, BigDecimal b) {
         return a == null || b == null ? a == b : a.compareTo(b) == 0;
     }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.instrument.canonical.CanonicalInstrumentMappingService identity;
+
+    public void requireWindow(DhanInstrumentMapping mapping, java.time.Instant from, java.time.Instant to) {
+        if (identity == null || !identity.historicalCoverage(com.marketdata.instrument.canonical.ProviderName.DHAN,
+                mapping.instrumentToken(), from, to).isFullyResolved()
+                || !mapping.equals(resolve(mapping.instrumentToken())))
+            throw new HistoricalClientException("Dhan historical period identity unavailable");
+    }
 }

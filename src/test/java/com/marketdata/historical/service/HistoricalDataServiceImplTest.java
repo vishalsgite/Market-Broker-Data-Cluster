@@ -11,6 +11,8 @@ import com.marketdata.historical.model.BackfillJobState;
 import com.marketdata.historical.model.HistoricalInterval;
 import com.marketdata.historical.repository.HistoricalBackfillRepository;
 import com.marketdata.instrument.repository.InstrumentRepository;
+import com.marketdata.instrument.canonical.*;
+import com.marketdata.historical.controller.exception.InvalidHistoricalRequestException;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -77,5 +79,38 @@ class HistoricalDataServiceImplTest {
                 now.minusSeconds(600), now, 10, 7, 700L,
                 BackfillJobState.PARTIALLY_FAILED, "1 historical chunk(s) failed", now, now, "KITE"
         );
+    }
+
+    @Test
+    void synchronousGapRequiresSameProviderAndFullWindowBeforeAndAfterFetch() {
+        var mappings = mock(CanonicalInstrumentMappingService.class);
+        var contracts = mock(CanonicalInstrumentRepository.class);
+        service.identity(mappings,contracts,new LiveMarketDataProvider());
+        var start = Instant.parse("2026-11-11T04:30:00Z");
+        var end = start.plusSeconds(60);
+        var id = new UUID(101,1);
+        var contract = mock(CanonicalInstrument.class);
+        when(contract.canonicalInstrumentId()).thenReturn(id);
+        when(contract.instrumentClass()).thenReturn(InstrumentClass.INDEX);
+        when(contracts.findById(id)).thenReturn(Optional.of(contract));
+        when(historicalClient.providerName()).thenReturn(ProviderName.KITE);
+        var valid = MappingCoverageResult.fullyResolved(id);
+        when(mappings.historicalCoverage(ProviderName.KITE,123,start,end))
+                .thenReturn(MappingCoverageResult.noMapping(),valid,MappingCoverageResult.noMapping(),valid);
+        assertThrows(InvalidHistoricalRequestException.class, () -> service.fetchMissingGapSynchronously(123,start,end,false));
+        var price = java.math.BigDecimal.TEN;
+        var bars = List.of(new com.marketdata.historical.model.HistoricalCandleRecord(123,start,end,
+                HistoricalInterval.MINUTE,price,price,price,price,0,null,"KITE"));
+        when(historicalClient.fetchCandles(123,start,end,HistoricalInterval.MINUTE,false,false)).thenReturn(bars);
+        assertThrows(InvalidHistoricalRequestException.class, () -> service.fetchMissingGapSynchronously(123,start,end,false));
+        verifyNoInteractions(repository);
+        var result = service.fetchMissingGapSynchronously(123,start,end,false);
+        assertEquals(1,result.size());
+        assertNull(result.getFirst().openInterest());
+        verify(repository).batchUpsertHistoricalCandlesWithArchiveIntent(eq(bars),any(),any());
+        when(historicalClient.providerName()).thenReturn(ProviderName.DHAN);
+        when(mappings.historicalCoverage(ProviderName.DHAN,123,start,end)).thenReturn(valid);
+        assertThrows(InvalidHistoricalRequestException.class, () -> service.fetchMissingGapSynchronously(123,start,end,false));
+        verifyNoMoreInteractions(repository);
     }
 }

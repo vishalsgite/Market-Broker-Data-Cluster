@@ -67,7 +67,12 @@ public class GarageRemoteArchivePromoter implements RemoteArchivePromoter {
             return markFailed(stagedManifest, "storageUri is not a local file:// reference");
         }
 
-        Path localFile = Path.of(URI.create(localUri));
+        final Path localFile;
+        try {
+            localFile = Path.of(URI.create(localUri));
+        } catch (IllegalArgumentException invalid) {
+            return markFailed(stagedManifest, "invalid local archive URI");
+        }
         if (!localFile.toFile().exists()) {
             log.error("Cannot promote manifest {} for {}: local staged file {} no longer exists",
                     stagedManifest.manifestId(), stagedManifest.tradingDate(), localFile);
@@ -79,6 +84,15 @@ public class GarageRemoteArchivePromoter implements RemoteArchivePromoter {
         manifestRepository.save(inProgress);
 
         try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            long size;
+            try (var input = new DigestInputStream(java.nio.file.Files.newInputStream(localFile),digest)) {
+                size = input.transferTo(java.io.OutputStream.nullOutputStream());
+            }
+            if (size != stagedManifest.compressedSizeBytes()
+                    || !HexFormat.of().formatHex(digest.digest()).equalsIgnoreCase(stagedManifest.checksumSha256())) {
+                return markFailed(inProgress,"local archive checksum mismatch before upload");
+            }
             s3Client.putObject(
                     PutObjectRequest.builder().bucket(bucket).key(objectKey).build(),
                     RequestBody.fromFile(localFile));

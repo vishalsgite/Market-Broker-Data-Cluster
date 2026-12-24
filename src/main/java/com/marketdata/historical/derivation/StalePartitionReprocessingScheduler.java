@@ -51,6 +51,8 @@ public class StalePartitionReprocessingScheduler {
     private final StalePartitionReprocessingLinkRepository linkRepository;
     private final CanonicalInstrumentRepository canonicalInstrumentRepository;
     private final MarketSegment defaultSegment;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.TradingCalendarService calendar;
 
     /**
      * Pre-Task-1.7 constructor, retained so existing callers/tests that construct this scheduler
@@ -114,9 +116,8 @@ public class StalePartitionReprocessingScheduler {
     }
 
     private void reprocessOne(StaleCandlePartition partition) {
-        var start=partition.tradingDate().atStartOfDay(com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID);
-        Optional<String> canonicalInstrumentId = CanonicalInstrumentIdResolver.interval(canonicalInstrumentIdResolver,
-                liveMarketDataProvider.current(),partition.instrumentToken(),start.toInstant(),start.plusDays(1).toInstant());
+        var provider = liveMarketDataProvider.current();
+        var canonicalInstrumentId = sessionIdentity(partition,provider);
         if (canonicalInstrumentId.isEmpty()) {
             log.warn("Cannot resolve canonical instrument id for stale partition instrumentToken={}; "
                     + "leaving PENDING_REPROCESS for a later sweep (explicit unresolved-mapping classification, "
@@ -134,7 +135,7 @@ public class StalePartitionReprocessingScheduler {
         try {
             MarketSegment resolvedSegment = resolveSegment(canonicalInstrumentId.get(), partition);
             DatasetProcessingJob job = orchestrationService.submitDerivationBatch(
-                    List.of(canonicalInstrumentId.get()), liveMarketDataProvider.current().name(),
+                    List.of(canonicalInstrumentId.get()), provider.name(),
                     partition.tradingDate(), partition.tradingDate(), resolvedSegment, ALL_TARGET_TIMEFRAME_CODES);
             linkRepository.insert(job.id(), partition.instrumentToken(), partition.tradingDate(),
                     partition.timeframe(), claimedGeneration.get());
@@ -188,5 +189,26 @@ public class StalePartitionReprocessingScheduler {
             return defaultSegment;
         }
         return resolved.get();
+    }
+
+    private Optional<String> sessionIdentity(StaleCandlePartition partition,
+            com.marketdata.instrument.canonical.ProviderName provider) {
+        var day = partition.tradingDate();
+        var zone = com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID;
+        if (calendar == null) { // Standalone legacy constructor. Keep the stricter full-day requirement.
+            var start = day.atStartOfDay(zone);
+            return CanonicalInstrumentIdResolver.interval(canonicalInstrumentIdResolver, provider,
+                    partition.instrumentToken(), start.toInstant(), start.plusDays(1).toInstant());
+        }
+        var matches = new java.util.HashSet<String>();
+        for (var segment : MarketSegment.values()) {
+            var hours = calendar.getSessionWindow(day,segment);
+            if (hours == null || !hours.isTradingDay() || !hours.tradingStart().isBefore(hours.tradingEnd())) continue;
+            CanonicalInstrumentIdResolver.interval(canonicalInstrumentIdResolver,provider,partition.instrumentToken(),
+                    day.atTime(hours.tradingStart()).atZone(zone).toInstant(),
+                    day.atTime(hours.tradingEnd()).atZone(zone).toInstant())
+                    .filter(id -> resolveSegment(id,partition) == segment).ifPresent(matches::add);
+        }
+        return matches.size()==1 ? Optional.of(matches.iterator().next()) : Optional.empty();
     }
 }
