@@ -8,6 +8,7 @@ import com.marketdata.config.kafka.KafkaTopicProperties;
 import com.marketdata.historical.archive.HistoricalArchiveEventPublisher;
 import com.marketdata.instrument.canonical.CanonicalInstrumentIdResolver;
 import com.marketdata.instrument.canonical.LiveMarketDataProvider;
+import com.marketdata.instrument.canonical.ProviderName;
 import com.marketdata.observability.tracing.KafkaTraceHeaders;
 import com.marketdata.publishing.kafka.KafkaDurableEventPublisher;
 import com.marketdata.publishing.kafka.KafkaTickEventPublisher;
@@ -57,7 +58,7 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
     @Override
     public java.util.Optional<TickCustody.Ticket> reserveIdentified(NormalizedTick tick, String traceId) {
         return java.util.Optional.of(custody.reserve(tick, capacity, () -> {
-            var provider = liveProvider.current();
+            var provider = liveTickSource();
             if (!provider.name().equals(tick.wireObservation().delivery().provider()))
                 throw new IllegalStateException("Unexpected tick owner");
             return envelope(tick, traceId, instanceId + EventMetadata.livePersistenceSuffix(provider), provider);
@@ -103,12 +104,13 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
 
     @Override
     public CompletableFuture<PublishReceipt> publishNormalizedTick(NormalizedTick tick, String traceId) {
-        return publishTick(tick, traceId, instanceId + EventMetadata.livePersistenceSuffix(liveProvider.current()));
+        var provider = liveTickSource();
+        return tickPublisher.publish(envelope(tick, traceId, instanceId + EventMetadata.livePersistenceSuffix(provider), provider));
     }
 
     @Override
     public CompletableFuture<PublishReceipt> publishReplayedTick(NormalizedTick tick, String traceId) {
-        var replay = envelope(tick, traceId, instanceId, liveProvider.current());
+        var replay = envelope(tick, traceId, instanceId, liveProvider.legacySource());
         if (replay.metadata().canonicalInstrumentId() == null)
             throw new IllegalStateException("Missing tick replay identity");
         return tickPublisher.publish(replay);
@@ -116,18 +118,23 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
 
     @Override
     public CompletableFuture<PublishReceipt> publishPinnedTick(NormalizedTick tick, String traceId, String canonical) {
-        var replay = envelope(tick, traceId, instanceId, liveProvider.current());
+        var replay = envelope(tick, traceId, instanceId, liveProvider.legacySource());
         if (canonical == null || !canonical.equals(replay.metadata().canonicalInstrumentId()))
             throw new IllegalStateException("Unqualified original tick identity");
         return tickPublisher.publish(replay);
     }
 
-    private CompletableFuture<PublishReceipt> publishTick(NormalizedTick tick, String traceId, String sourceInstance) {
-        return tickPublisher.publish(envelope(tick, traceId, sourceInstance, liveProvider.current()));
+    private ProviderName liveTickSource() {
+        if (liveProvider.current() != ProviderName.KITE)
+            throw new IllegalStateException("Legacy live tick publication requires Kite selection");
+        return ProviderName.KITE;
     }
 
     private MarketEventEnvelope<NormalizedTick> envelope(NormalizedTick tick, String traceId, String sourceInstance,
-                                                        com.marketdata.instrument.canonical.ProviderName provider) {
+                                                        ProviderName provider) {
+        var wire = tick.wireObservation();
+        if (wire != null && wire.delivery() != null && !provider.name().equals(wire.delivery().provider()))
+            throw new IllegalStateException("Foreign tick cannot enter the Kite topic");
         String resolvedTraceId = resolveTraceId(traceId);
         String canonicalId = CanonicalInstrumentIdResolver.captured(canonicalIdResolver, provider, tick).orElse(null);
         EventMetadata metadata = EventMetadata.create(
@@ -164,7 +171,7 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
 
         EventType eventType = resolveCandleEventType(candle.timeFrame());
         String resolvedTraceId = resolveTraceId(traceId);
-        String canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), candle.instrumentToken(),
+        String canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.legacySource(), candle.instrumentToken(),
                             candle.bucketStartTime(), candle.bucketEndTime())
                 .orElseThrow(() -> new IllegalStateException("Missing full-interval candle identity"));
         if (expected != null && !expected.equals(canonicalId))

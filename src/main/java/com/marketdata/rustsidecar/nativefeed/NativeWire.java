@@ -15,7 +15,7 @@ import java.util.*;
 import static com.marketdata.observation.MarketObservation.*;
 import static com.marketdata.observation.MarketObservation.Field.*;
 
-/** The packet and capture form immutable custody evidence. Only the shadow adapter projects it. */
+/** The packet and capture form immutable custody evidence. The native adapter always projects SHADOW. */
 public final class NativeWire {
     private NativeWire() {}
 
@@ -80,6 +80,10 @@ public final class NativeWire {
                     received.getEpochSecond(),received.getNano(),monotonic,3,s.topic(),s.authority()),
                     Base64.getEncoder().encodeToString(bytes));
         }
+    }
+
+    public static Packet decodeDhan(Capture capture, int ordinal, byte[] raw, UUID binding) {
+        return NativeSemantics.decodeDhan(capture, ordinal, raw, binding);
     }
 
     public record Packet(int schema, Capture capture, int packet, String delivery, long security,
@@ -167,18 +171,35 @@ public final class NativeWire {
             var b=s.bindings().stream().filter(x->x.provider().equals(capture.provider) && x.security()==security
                     && Objects.equals(segment,x.segmentCode()) && x.canonical().equals(canonical))
                     .findFirst().orElseThrow(()->new IllegalStateException("Unverified native binding"));
-            var scope=new Scope(b.provider(),capture.generation,b.venue(),b.segment(),security,b.canonical(),
-                    capture.master,LocalDate.parse(capture.session),Role.SHADOW);
+            return observations(new Scope(b.provider(),capture.generation,b.venue(),b.segment(),security,b.canonical(),
+                    capture.master,LocalDate.parse(capture.session),Role.SHADOW), b.priceScale(), knownAt);
+        }
+
+        public List<MarketObservation> dhanLive(String venue, String exchangeSegment, Instant knownAt) {
+            if (!"DHAN".equals(capture.provider) || !"OBSERVED".equals(quality) || canonical == null
+                    || !com.marketdata.connectivity.dhan.DhanExchangeSegment.fromCode(segment).orElseThrow()
+                            .wireName().equals(exchangeSegment)) throw new IllegalArgumentException("Invalid Dhan binding");
+            NativeSemantics.verify(this,true);
+            return observations(new Scope("DHAN",capture.generation,venue,exchangeSegment,security,canonical,
+                    capture.master,LocalDate.parse(capture.session),Role.LIVE), 0, knownAt);
+        }
+
+        private List<MarketObservation> observations(Scope scope, int scale, Instant knownAt) {
             var clocks=new Clocks(capture.receipt(),knownAt,seconds("exchange"),null,seconds("last_trade"));
             var values=new EnumMap<Field,Value>(Field.class);
             fields.fields().forEachRemaining(entry->{
                 String k=entry.getKey();
                 if (!Set.of("exchange","last_trade","extension").contains(k)) {
                     Field f=Field.valueOf(k);
-                    values.put(f,value(f,entry.getValue(),b.priceScale()));
+                    values.put(f,value(f,entry.getValue(),scale));
                 }
             });
             String shape=capture.provider+"/"+length;
+            if (kind.equals("DEPTH") && scope.role()==Role.LIVE) return List.of(
+                    new MarketObservation(scope,capture.id(packet,0),Kind.DEPTH,shape,clocks,
+                            Map.of(BIDS,values.get(BIDS),ASKS,values.get(ASKS)),null),
+                    new MarketObservation(scope,capture.id(packet,1),Kind.LAST_PRICE,shape,clocks,
+                            Map.of(PRICE,values.get(PRICE)),null));
             if (kind.equals("REFERENCE")) return List.of(
                     new MarketObservation(scope,capture.id(packet,0),Kind.PREVIOUS_CLOSE,shape,clocks,
                             Map.of(PRIOR_CLOSE,values.get(PRIOR_CLOSE)),null),

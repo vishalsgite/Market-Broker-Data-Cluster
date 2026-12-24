@@ -1,6 +1,9 @@
 package com.marketdata.historical.rollingoption;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.marketdata.config.application.ApplicationProperties;
+import com.marketdata.historical.dhan.DhanRollingOptionClient;
+import com.marketdata.historical.HistoricalTestProperties;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.marketdata.historical.dhan.rollingoption.RollingOptionDataField;
 import com.marketdata.historical.dhan.rollingoption.RollingOptionExpiryFlag;
@@ -556,5 +559,33 @@ class RollingOptionIngestionPostgresTest {
         assertEquals(chunkIdFromJobA, chunkIdFromJobB,
                 "the same logical (series, window) must resolve to the same chunk identity for any job");
     }
-}
 
+    @Test
+    void vendorEnvelopeFlowsThroughTheWorkerToStoredSeriesAndArchiveIntent() throws Exception {
+        var job = sampleJob(UUID.randomUUID());
+        ingestionRepository.createJob(job);
+        var base = HistoricalTestProperties.create();
+        var config = new ApplicationProperties(new ApplicationProperties.Provider("dhan",base.provider().kite(),
+                new ApplicationProperties.Dhan(true,"fixture","SECOND","UNIX_1970","EXCLUSIVE","Asia/Kolkata",
+                        3,false,"","",0,0,"","",true)),base.ingestion(),base.buffer(),base.health(),base.historical());
+        var response = new ObjectMapper().readTree("""
+                {"ce":{"timestamp":[1704081600],"open":[123.5],"close":[126.25],"iv":[18.1234]},"pe":null}
+                """);
+        var adapter = new DhanRollingOptionClient(config,(endpoint,token,body) -> {
+            assertEquals("/v2/charts/rollingoption",endpoint);
+            assertEquals("CALL",((java.util.Map<?,?>)body).get("drvOptionType"));
+            return response;
+        },new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        var window = new HistoricalChunkWindow(UUID.randomUUID(),0,Instant.parse("2024-01-01T00:00:00Z"),
+                Instant.parse("2024-01-02T00:00:00Z"));
+        var result = new RollingOptionIngestionWorker(job,"ATM",List.of(window),adapter,ingestionRepository,
+                null,0,() -> false).call();
+        assertEquals(0,result.failedChunks());
+        assertEquals(1,jdbc.queryForObject("""
+                SELECT count(*) FROM rolling_option_observations WHERE option_type='CE'
+                  AND close_price=126.25 AND open_price=123.5 AND implied_volatility=18.1234
+                  AND actual_strike IS NULL AND observation_time=to_timestamp(1704081600)
+                """,Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM rolling_option_publication_outbox",Integer.class));
+    }
+}

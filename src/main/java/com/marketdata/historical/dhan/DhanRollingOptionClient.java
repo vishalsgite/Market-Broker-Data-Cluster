@@ -38,15 +38,9 @@ import java.util.concurrent.TimeUnit;
  * speculative request shape that did not match the real API; see git history for the
  * correction.
  *
- * <p>The <em>response</em> shape remains <strong>unverified</strong>: the Python SDK itself
- * returns the raw response JSON without parsing it, so there is no accessible authoritative
- * source for the exact response field names. This client's response parsing is a best-effort
- * inference that reuses the parallel-array convention and {@code timestamp} field name already
- * confirmed for Dhan's sibling historical endpoints ({@link DhanHistoricalClient}), and reads
- * each requested data array under the same short name used in the request's {@code requiredData}
- * (e.g. {@code "oi"}, not {@code "open_interest"}). Do not enable in any environment
- * (controlled by {@code marketdata.provider.dhan.rolling-option-enabled}) until the response
- * shape has been confirmed against a real Dhan sandbox response.
+ * <p>The vendor skill shows side-specific arrays in ce. The put adapter requires pe.
+ * A single legacy flat series remains readable. Verify side names, clock and endpoint
+ * inclusivity on the account before relying on the resulting history.
  *
  * <p>Deliberately does <em>not</em> implement {@code HistoricalMarketDataProvider}: a rolling
  * series is not an exact-contract candle series (see {@link RollingOptionObservation}'s
@@ -66,6 +60,8 @@ public class DhanRollingOptionClient {
     private final MeterRegistry meters;
     private final ApplicationProperties.TimestampUnit timestampUnit;
     private final Instant timestampEpoch;
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.dhan.rolling-end-boundary:EXCLUSIVE}")
+    private ApplicationProperties.IntradayEndBoundary endBoundary = ApplicationProperties.IntradayEndBoundary.EXCLUSIVE;
 
     /**
      * Test/legacy convenience constructor: builds its own private rate limiter. Production
@@ -110,12 +106,31 @@ public class DhanRollingOptionClient {
                 || !properties.provider().dhan().rollingOptionEnabled()) {
             throw new HistoricalClientException("Dhan rolling-option historical data is disabled");
         }
-        Map<String, Object> body = requestBody(request);
         long started = System.nanoTime();
         try {
-            JsonNode response = postWithRetry(body);
-            if (response == null) throw new HistoricalClientException("Dhan rolling-option response was empty");
-            List<RollingOptionObservation> observations = mapResponse(request, response);
+            // The worker supplies the start of the following day as its exclusive upper bound.
+            // Preserve the existing chunk identity while bounding each individual vendor call.
+            var from = request.fromDate();
+            var until = from.equals(request.toDate()) ? from.plusDays(1) : request.toDate();
+            var observations = new ArrayList<RollingOptionObservation>();
+            var zone = java.time.ZoneId.of(properties.provider().dhan().requestTimezone());
+            while (from.isBefore(until)) {
+                var end = from.plusDays(30);
+                if (end.isAfter(until)) end = until;
+                var body = requestBody(request);
+                body.put("fromDate",from.format(DATE_FORMAT));
+                var wireEnd = endBoundary == ApplicationProperties.IntradayEndBoundary.INCLUSIVE
+                        ? end.minusDays(1) : end;
+                body.put("toDate",wireEnd.format(DATE_FORMAT));
+                var series = selectSeries(request.optionType(),postWithRetry(body));
+                for (var row : mapResponse(request,series)) {
+                    var date = row.observationTime().atZone(zone).toLocalDate();
+                    if (date.isBefore(from) || !date.isBefore(end))
+                        throw new HistoricalClientException("Dhan rolling-option observation outside requested page");
+                    observations.add(row);
+                }
+                from = end;
+            }
             meters.counter("historical.provider.requests", "provider", "dhan-rolling-option", "outcome", "success")
                     .increment();
             recordLatency("success", started);
@@ -138,8 +153,6 @@ public class DhanRollingOptionClient {
         body.put("strike", request.strike());
         body.put("drvOptionType", request.optionType() == OptionType.CE ? "CALL" : "PUT");
         body.put("requiredData", request.requiredData().stream().map(RollingOptionDataField::wireName).toList());
-        body.put("fromDate", request.fromDate().format(DATE_FORMAT));
-        body.put("toDate", request.toDate().format(DATE_FORMAT));
         body.put("interval", request.intervalMinutes());
         return body;
     }
@@ -185,6 +198,22 @@ public class DhanRollingOptionClient {
                 .tag("outcome", outcome)
                 .register(meters)
                 .record(System.nanoTime() - started, TimeUnit.NANOSECONDS);
+    }
+
+    private JsonNode selectSeries(OptionType type, JsonNode response) {
+        if (response == null || !response.isObject()
+                || !"success".equalsIgnoreCase(response.path("status").asText("success")))
+            throw new HistoricalClientException("Dhan rolling-option response unavailable");
+        if (response.has("data")) {
+            if (response.has("timestamp") || response.has("ce") || response.has("pe"))
+                throw new HistoricalClientException("Ambiguous Dhan rolling-option envelope");
+            response = response.get("data");
+        }
+        if (!response.has("ce") && !response.has("pe")) return response;
+        JsonNode side = response.get(type == OptionType.CE ? "ce" : "pe");
+        if (response.has("timestamp") || side == null || !side.isObject())
+            throw new HistoricalClientException("Missing or ambiguous Dhan rolling-option side");
+        return side;
     }
 
     private List<RollingOptionObservation> mapResponse(RollingOptionSeriesRequest request, JsonNode response) {
@@ -282,6 +311,9 @@ public class DhanRollingOptionClient {
         if (value.signum() < 0) {
             throw new HistoricalClientException("Dhan rolling-option response contains a negative " + field);
         }
+        var exact = value.stripTrailingZeros();
+        if (exact.scale() > 4 || exact.precision()-exact.scale() > ("iv".equals(field) ? 6 : 14))
+            throw new HistoricalClientException("Rolling-option field exceeds V40 precision " + field);
         return value;
     }
 

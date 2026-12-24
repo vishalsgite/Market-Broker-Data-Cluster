@@ -39,6 +39,11 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
 
     private final WebSocketConnection connection;
     private final long attempt;
+    private com.marketdata.dhan.DhanGateway gateway;
+    private final java.util.UUID source = java.util.UUID.randomUUID();
+    private long position;
+
+    void gateway(com.marketdata.dhan.DhanGateway route) { gateway = route; }
     private boolean opened;
     private boolean terminal;
     private boolean disconnected;
@@ -187,6 +192,8 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     }
 
     private CompletionStage<Boolean> handleCompleteMessage(byte[] completePayload) {
+        if (gateway != null) gateway.receive(captureConnection(), source, ++position,
+                java.time.Instant.now(), System.nanoTime(), completePayload);
         // Only a standalone v2 disconnect grants control authority. Mixed frames are evidence only.
         if (Byte.toUnsignedInt(completePayload[0]) == DhanFeedDisconnect.RESPONSE_CODE
                 && !framedSequence(completePayload)) {
@@ -202,7 +209,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             try {
                 feedDisconnectHandler.accept(reason.getAsInt());
             } finally {
-                if (rustForwardingBridge != null) {
+                if (gateway == null && rustForwardingBridge != null) {
                     try { rustForwardingBridge.captureDisconnect(completePayload, captureConnection()); }
                     catch (RuntimeException failed) { log.error("Dhan control evidence refused"); }
                 }
@@ -211,6 +218,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
         }
         connection.recordFrame(completePayload.length);
         heartbeatMonitor.recordActivity(connection.getConnectionId());
+        if (gateway != null) return null;
         String connectionId = captureConnection();
         if (rustForwardingBridge!=null) {
             var pending=rustForwardingBridge.pendingDhan(completePayload,connectionId);
@@ -271,7 +279,8 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     }
 
     private void continuityLost(String reason) {
-        if (rustForwardingBridge!=null) rustForwardingBridge.dhanContinuityLost(captureConnection(),reason);
+        if (gateway != null) gateway.interrupted();
+        else if (rustForwardingBridge!=null) rustForwardingBridge.dhanContinuityLost(captureConnection(),reason);
     }
 
     private void finish(WebSocket socket, int status) {

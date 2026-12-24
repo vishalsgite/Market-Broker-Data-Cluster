@@ -113,7 +113,9 @@ public record ApplicationProperties(
             @NotBlank @Pattern(regexp = "^(?i:kite|dhan)$") String historicalSelection,
             @Valid @NotNull Kite kite,
             @Valid @NotNull Dhan dhan,
-            @Valid AngelOne angelOne
+            @Valid AngelOne angelOne,
+            @org.springframework.boot.context.properties.bind.DefaultValue("KITE")
+            @Pattern(regexp = "^(?i:kite|dhan)$") String liveSelection
     ) {
         /** An absent {@code angel-one} section binds as a disabled Angel One provider. */
         @org.springframework.boot.context.properties.bind.ConstructorBinding
@@ -121,6 +123,16 @@ public record ApplicationProperties(
             if (angelOne == null) {
                 angelOne = AngelOne.disabled();
             }
+        }
+
+        public Provider(String historicalSelection, Kite kite, Dhan dhan, AngelOne angelOne) {
+            this(historicalSelection,kite,dhan,angelOne,"KITE");
+        }
+
+        @AssertTrue(message = "Kite selection requires a configured api-key")
+        public boolean isKiteIdentityConfigured() {
+            return "DHAN".equalsIgnoreCase(liveSelection) && dhan != null && dhan.liveFeedEnabled()
+                    || kite != null && kite.apiKey() != null && !kite.apiKey().isBlank();
         }
 
         /** Convenience for callers that predate the Angel One integration: Angel One disabled. */
@@ -231,8 +243,7 @@ public record ApplicationProperties(
     }
 
     public record Kite(
-            @NotBlank
-            @Pattern(regexp = "^[^\\s'\"]+$", message = "must not contain whitespace or quote characters")
+            @Pattern(regexp = "^[^\\s'\"]*$", message = "must not contain whitespace or quote characters")
             String apiKey,
             @Min(1) @Max(3) int maxWebsocketConnections,
             @Min(100) @Max(3000) int maxTokensPerConnection,

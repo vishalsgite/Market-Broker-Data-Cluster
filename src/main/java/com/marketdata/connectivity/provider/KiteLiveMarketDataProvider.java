@@ -29,6 +29,10 @@ import java.util.Set;
  */
 @Component
 public class KiteLiveMarketDataProvider implements LiveMarketDataProvider {
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
+    private String liveSelection = "KITE";
+    private boolean kiteSelected() { return liveSelection.equalsIgnoreCase("KITE"); }
+
 
     public static final String PROVIDER_ID = "kite";
 
@@ -56,9 +60,7 @@ public class KiteLiveMarketDataProvider implements LiveMarketDataProvider {
 
     @Override
     public boolean isEnabled() {
-        // Kite is always the active live provider today; there is no separate
-        // enable/disable flag distinct from configuring valid API credentials.
-        return true;
+        return kiteSelected();
     }
 
     @Override
@@ -70,7 +72,7 @@ public class KiteLiveMarketDataProvider implements LiveMarketDataProvider {
 
     @Override
     public boolean isAuthenticated() {
-        return sessions.current().isPresent();
+        return kiteSelected() && sessions.current().isPresent();
     }
 
     @Override

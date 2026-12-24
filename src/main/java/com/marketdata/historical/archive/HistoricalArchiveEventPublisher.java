@@ -106,7 +106,7 @@ public class HistoricalArchiveEventPublisher {
     }
 
     public void publishNormalLiveCandleOrThrow(CandleBar bar, UUID persistedIdentity) {
-        recordAndDispatch(liveRecord(bar, persistedIdentity, liveProvider.current(), UUID.randomUUID(), 0, bar.generatedAt()));
+        recordAndDispatch(liveRecord(bar, persistedIdentity, liveProvider.legacySource(), UUID.randomUUID(), 0, bar.generatedAt()));
     }
 
     /** A pinned correction owns its own retry. Complete that job only after this insert succeeds. */

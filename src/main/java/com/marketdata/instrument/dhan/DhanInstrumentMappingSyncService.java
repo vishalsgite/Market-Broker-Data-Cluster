@@ -84,9 +84,24 @@ public class DhanInstrumentMappingSyncService {
     }
 
     /** Syncs asynchronously after startup, only when the Dhan live feed is enabled. */
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
+    private String live = "KITE";
+
+    // The operational gateway installs exactly the master used to plan subscriptions.
+    public synchronized java.util.List<DhanScripMasterParser.Entry> downloadRoster() {
+        var rows = new java.util.ArrayList<DhanScripMasterParser.Entry>();
+        var archive = beginSnapshotSafely(ProviderName.DHAN);
+        DhanScripMasterParser.parse(instrumentProvider.downloadInstrumentsStream(), entry -> {
+            rows.add(entry);
+            recordSnapshotEntrySafely(archive,Long.toString(entry.key().compositeToken()),entry.attributes());
+        });
+        completeSnapshotSafely(archive,rows.size());
+        return rows;
+    }
+
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        if (!properties.provider().dhan().liveFeedEnabled()) {
+        if (live.equalsIgnoreCase("DHAN") || !properties.provider().dhan().liveFeedEnabled()) {
             log.debug("Dhan live feed disabled; skipping Dhan scrip master mapping sync");
             return;
         }

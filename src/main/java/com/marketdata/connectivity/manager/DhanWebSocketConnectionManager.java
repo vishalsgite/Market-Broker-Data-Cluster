@@ -45,8 +45,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Subscriptions are held in memory (allocated across up to
  * {@code max-websocket-connections} connections, at most {@code max-tokens-per-connection}
- * each - Dhan documents 5 and 5000) and replayed after every (re)connect. Wiring the
- * persistent subscription engine to Dhan is out of scope for this phase.</p>
+ * each - Dhan documents 5 and 5000) and replayed after every (re)connect. The
+ * Dhan gateway supplies a dated, independently qualified subscription roster.</p>
  *
  * <p>Inert unless {@code marketdata.provider.dhan.live-feed-enabled=true}.</p>
  */
@@ -111,9 +111,12 @@ public class DhanWebSocketConnectionManager {
     }
 
     // No shadow profile is an authorized live consumer. Reject before ApplicationReady.
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.dhan.DhanGateway gateway;
+
     @jakarta.annotation.PostConstruct
     void requireAuthoritativeRoute() {
-        if (isLiveFeedEnabled())
+        if (isLiveFeedEnabled() && gateway == null)
             throw new IllegalStateException("Dhan live acquisition requires a qualified authoritative consumer");
     }
 
@@ -131,7 +134,8 @@ public class DhanWebSocketConnectionManager {
             log.info("Dhan live feed disabled (marketdata.provider.dhan.live-feed-enabled=false); not connecting.");
             return;
         }
-        startConnections();
+        if (gateway != null) gateway.start(this);
+        else startConnections();
     }
 
     public CompletableFuture<Void> startConnections() {
@@ -204,7 +208,7 @@ public class DhanWebSocketConnectionManager {
         newlyAllocated.forEach((id, keys) -> {
             WebSocketConnection connection = connections.get(id);
             synchronized (connection) {
-                if (dispatchable(connection)) webSocketClient.sendSubscribe(connection, subscriptionMode(), keys);
+                if (dispatchable(connection)) dispatch(connection,keys,true);
             }
         });
     }
@@ -215,9 +219,28 @@ public class DhanWebSocketConnectionManager {
             WebSocketConnection connection = connections.get(entry.getKey());
             synchronized (connection) {
                 if (!removed.isEmpty() && dispatchable(connection))
-                    webSocketClient.sendUnsubscribe(connection, subscriptionMode(), removed);
+                    dispatch(connection,removed,false);
             }
         }
+    }
+
+    private void dispatch(WebSocketConnection connection, Collection<DhanInstrumentKey> keys, boolean subscribe) {
+        // An index has no traded book. Keep its ticker subscription distinct from FULL.
+        if (gateway == null || subscriptionMode() == DhanSubscriptionMode.TICKER) {
+            send(connection,keys,subscriptionMode(),subscribe);
+            return;
+        }
+        var parts = keys.stream().collect(java.util.stream.Collectors.partitioningBy(
+                k -> k.segment() == com.marketdata.connectivity.dhan.DhanExchangeSegment.IDX_I));
+        send(connection,parts.get(true),DhanSubscriptionMode.TICKER,subscribe);
+        send(connection,parts.get(false),subscriptionMode(),subscribe);
+    }
+
+    private void send(WebSocketConnection connection, Collection<DhanInstrumentKey> keys,
+                      DhanSubscriptionMode mode, boolean subscribe) {
+        if (keys.isEmpty()) return;
+        if (subscribe) webSocketClient.sendSubscribe(connection,mode,keys);
+        else webSocketClient.sendUnsubscribe(connection,mode,keys);
     }
 
     private boolean dispatchable(WebSocketConnection connection) {
@@ -294,16 +317,27 @@ public class DhanWebSocketConnectionManager {
         // onConnectionStateChanged schedules the reconnect from that event - so this method
         // deliberately does not schedule a second one.
         synchronized (connection) {
-            if (shuttingDown || suspended.contains(connection.getConnectionId()))
+            if (shuttingDown || gateway != null && !gateway.canConnect() || suspended.contains(connection.getConnectionId()))
                 return CompletableFuture.completedFuture(null);
             var result = webSocketClient.connect(connection, token, clientId);
             long attempt = connection.dhanAttempt();
             return result.thenRun(() -> {
                 synchronized (connection) {
-                    if (!shuttingDown && attempt == connection.dhanAttempt())
+                    if (!shuttingDown && attempt == connection.dhanAttempt()) {
                         replaySubscriptions(connection.getConnectionId());
+                        if (gateway != null) gateway.refreshSnapshots();
+                    }
                 }
             }).exceptionally(failure -> {
+                if (gateway != null) {
+                    gateway.interrupted();
+                    synchronized (connection) {
+                        if (connection.dhanAttempt()==attempt && connection.getState()==ConnectionState.CONNECTED) {
+                            if (connection.getSocket()!=null) connection.getSocket().abort();
+                            stateManager.transitionState(connection,ConnectionState.FAILED,"Subscription not confirmed");
+                        }
+                    }
+                }
                 log.warn("Dhan connection attempt or subscription restore failed");
                 return null;
             });
@@ -323,7 +357,7 @@ public class DhanWebSocketConnectionManager {
                 return;
             }
             log.info("REPLAYING {} Dhan subscriptions on [{}]", keys.size(), id);
-            webSocketClient.sendSubscribe(connection, subscriptionMode(), keys);
+            dispatch(connection,keys,true);
         }
     }
 
@@ -348,6 +382,15 @@ public class DhanWebSocketConnectionManager {
                     return connectConnection(connection, token.get(), clientId.get());
                 }
             }).thenCompose(result -> result);
+        }
+    }
+
+    /** Invalidate listener attempts before installing a new security master. */
+    public synchronized void clearRoster() {
+        allocations.values().forEach(Set::clear);
+        for (var connection : connections.values()) {
+            if (connection.getSocket() != null || connection.dhanAttempt() > 0)
+                webSocketClient.disconnect(connection, 1000, "Roster replacement").join();
         }
     }
 

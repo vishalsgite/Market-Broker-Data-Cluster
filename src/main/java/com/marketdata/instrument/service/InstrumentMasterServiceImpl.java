@@ -27,6 +27,10 @@ import java.util.UUID;
 
 @Service
 public class InstrumentMasterServiceImpl implements InstrumentMasterService {
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
+    private String liveSelection = "KITE";
+    private boolean kiteSelected() { return liveSelection.equalsIgnoreCase("KITE"); }
+
 
     private static final Logger log = LoggerFactory.getLogger(InstrumentMasterServiceImpl.class);
 
@@ -58,6 +62,7 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
     @PostConstruct
     @Override
     public synchronized void initializeCacheOnStartup() {
+        if (!kiteSelected()) return;
         startupNotification = null;
         initializing = true;
         try {
@@ -153,6 +158,7 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
     /** Another process can activate a roster without a local Spring event. */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelayString="${marketdata.mapping.reconcile-ms:30000}")
     public synchronized void reconcileLocalRoster() {
+        if (!kiteSelected()) return;
         var active=repository.getActiveMasterVersion().orElse(null);
         if (active==null || active.versionId().equals(resolver.getActiveMasterVersion())) return;
         var version=active.versionId();

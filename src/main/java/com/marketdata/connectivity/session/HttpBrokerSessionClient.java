@@ -74,8 +74,12 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
         this.http = http;
     }
 
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
+    private String liveSelection = "KITE";
+
     @Scheduled(fixedDelayString = "${marketdata.broker-session.poll-interval:PT2S}")
     void poll() {
+        if (liveSelection.equalsIgnoreCase("DHAN")) return;
         if (settings.baseUrl() == null) {
             return;
         }

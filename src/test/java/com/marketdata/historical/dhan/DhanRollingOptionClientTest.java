@@ -24,12 +24,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * Fixture-based tests for {@link DhanRollingOptionClient}. The request body built by this
- * client is verified against the official {@code dhanhq} Python SDK (see the client's class
- * javadoc); the response shape remains an unverified best-effort inference, so these tests pin
- * down this client's own parsing/validation contract against the shape it was implemented for,
- * giving any future correction of the actual wire format an explicit regression harness to
- * update.
+ * Tests for the vendor side envelope, HTTP page boundaries and legacy flat arrays.
  */
 class DhanRollingOptionClientTest {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -236,5 +231,61 @@ class DhanRollingOptionClientTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+    @Test
+    void vendorSideEnvelopeRetainsZeroWithNoOppositeLegFallback() throws Exception {
+        var leg = JSON.readTree("""
+                {"timestamp":[1704153600],"close":[132.125],"oi":[0],"iv":[12.34],"strike":[21500],"spot":[21501.2]}
+                """);
+        var request = request(List.of(RollingOptionDataField.CLOSE,RollingOptionDataField.OI,
+                RollingOptionDataField.IV,RollingOptionDataField.STRIKE,RollingOptionDataField.SPOT));
+        var pe = new RollingOptionSeriesRequest("13","NSE_FNO","OPTIDX",RollingOptionExpiryFlag.WEEK,
+                0,"ATM",OptionType.PE,request.requiredData(),FROM,TO,5);
+        var ceOnly = JSON.createObjectNode().set("ce",leg);
+        var put = JSON.createObjectNode().set("pe",leg);
+        var wrapped = JSON.createObjectNode().set("data",put);
+        when(transport.post(any(),any(),any())).thenReturn(ceOnly,ceOnly,wrapped);
+        var row = client.fetchSeries(request).getFirst();
+        assertEquals(OptionType.CE,row.optionType());
+        assertEquals(0L,row.openInterest());
+        assertEquals(0,row.impliedVolatility().compareTo(new BigDecimal("12.34")));
+        assertEquals(0,row.actualStrike().compareTo(new BigDecimal("21500")));
+        assertThrows(HistoricalClientException.class,() -> client.fetchSeries(pe));
+        assertEquals(OptionType.PE,client.fetchSeries(pe).getFirst().optionType());
+    }
+
+    @Test
+    void sixtyDayJobUsesBoundedVendorWindows() {
+        var dates = new java.util.ArrayList<String>();
+        var req = new RollingOptionSeriesRequest("13","NSE_FNO","OPTIDX",RollingOptionExpiryFlag.WEEK,
+                0,"ATM",OptionType.CE,List.of(RollingOptionDataField.CLOSE),FROM,FROM.plusDays(60),5);
+        when(transport.post(any(),any(),any())).thenAnswer(call -> {
+            java.util.Map<?,?> body = call.getArgument(2);
+            var start = LocalDate.parse(body.get("fromDate").toString());
+            var end = LocalDate.parse(body.get("toDate").toString());
+            dates.add(start+"/"+end);
+            var result = JSON.createObjectNode();
+            result.putArray("timestamp").add(start.atTime(10,0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toEpochSecond());
+            result.putArray("close").add(100);
+            return result;
+        });
+        var result = client.fetchSeries(req);
+        assertEquals(List.of(FROM+"/"+FROM.plusDays(30),FROM.plusDays(30)+"/"+FROM.plusDays(60)),dates);
+        assertEquals(2,result.size());
+        assertTrue(result.getFirst().observationTime().isBefore(result.getLast().observationTime()));
+    }
+
+    @Test
+    void rejectsRoundingAndWrongPageButCanUseInclusiveEnd() throws Exception {
+        var req = request(List.of(RollingOptionDataField.CLOSE));
+        var price = JSON.readTree("{\"timestamp\":[1704153600],\"close\":[1.12345]}");
+        var late = JSON.readTree("{\"timestamp\":[1704240000],\"close\":[123]}");
+        when(transport.post(any(),any(),any())).thenReturn(price,late,emptyResponse());
+        assertThrows(HistoricalClientException.class,() -> client.fetchSeries(req));
+        assertThrows(HistoricalClientException.class,() -> client.fetchSeries(req));
+        org.springframework.test.util.ReflectionTestUtils.setField(client,"endBoundary",
+                ApplicationProperties.IntradayEndBoundary.INCLUSIVE);
+        client.fetchSeries(req);
+        verify(transport).post(any(),any(),argThat(body -> FROM.toString().equals(((java.util.Map<?,?>)body).get("toDate"))));
     }
 }

@@ -51,6 +51,8 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
     private final ApplicationEventPublisher eventPublisher;
     private final MarketDataMetricsFacade metrics;
     private final String wsBaseUrl;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.dhan.DhanGateway gateway;
     private final AtomicLong unforwardedFrames = new AtomicLong();
 
     public JavaNetDhanWebSocketClient(
@@ -95,6 +97,7 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
                     reason -> eventPublisher.publishEvent(new DhanFeedDisconnectedEvent(
                             connection.getConnectionId(), reason, connection.dhanAttempt())),
                     unforwardedFrames, metrics);
+            if (gateway != null) listener.gateway(gateway);
             long attempt = listener.attempt();
             connection.setSocket(null);
             if (old != null) old.abort();

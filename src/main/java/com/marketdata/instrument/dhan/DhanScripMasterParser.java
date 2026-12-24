@@ -48,7 +48,10 @@ import java.util.function.Consumer;
  */
 public final class DhanScripMasterParser {
 
-    public record Entry(DhanInstrumentKey key, CanonicalInstrumentAttributes attributes) {
+    public record Entry(DhanInstrumentKey key, CanonicalInstrumentAttributes attributes, String expiryFlag) {
+        public Entry(DhanInstrumentKey key, CanonicalInstrumentAttributes attributes) {
+            this(key, attributes, "");
+        }
     }
 
     public record Stats(int rows, int parsed, int skippedUnsupported, int skippedMalformed) {
@@ -149,7 +152,8 @@ public final class DhanScripMasterParser {
                     null,
                     expiry
             );
-            return new RowOutcome(Kind.PARSED, new Entry(new DhanInstrumentKey(segment.get(), securityId), attributes));
+            return new RowOutcome(Kind.PARSED, new Entry(new DhanInstrumentKey(segment.get(), securityId), attributes,
+                    index.containsKey("SEM_EXPIRY_FLAG") ? field(fields, index, "SEM_EXPIRY_FLAG") : ""));
         } catch (RuntimeException malformedRow) {
             return RowOutcome.MALFORMED_ROW;
         }

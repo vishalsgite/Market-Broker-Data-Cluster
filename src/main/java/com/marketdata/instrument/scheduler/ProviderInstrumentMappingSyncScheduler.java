@@ -28,6 +28,8 @@ public class ProviderInstrumentMappingSyncScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(ProviderInstrumentMappingSyncScheduler.class);
 
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
+    private String live = "KITE";
     private final ApplicationProperties properties;
     private final DhanInstrumentMappingSyncService dhanSyncService;
     private final AngelOneInstrumentMappingSyncService angelOneSyncService;
@@ -45,7 +47,7 @@ public class ProviderInstrumentMappingSyncScheduler {
     /** Staggered 5 minutes after Kite's 08:00 IST sync to avoid contending for the same downstream DB/network resources. */
     @Scheduled(cron = "0 5 8 * * MON-FRI", zone = "Asia/Kolkata")
     public void scheduleDailyDhanMappingSync() {
-        if (!properties.provider().dhan().liveFeedEnabled()) {
+        if (live.equalsIgnoreCase("DHAN") || !properties.provider().dhan().liveFeedEnabled()) {
             log.debug("Dhan live feed disabled; skipping daily Dhan instrument mapping re-sync");
             return;
         }

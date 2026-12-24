@@ -13,6 +13,32 @@ final class NativeSemantics {
     private final ByteBuffer raw;
     private final boolean dhan;
     private final JsonNode fields;
+    private com.fasterxml.jackson.databind.node.ObjectNode output;
+
+    // Use the same wire traversal for the operational JVM receiver and shadow verification.
+    static NativeWire.Packet decodeDhan(NativeWire.Capture capture, int ordinal, byte[] data, java.util.UUID id) {
+        if (!"DHAN".equals(capture.provider()) || data.length < 8) throw new IllegalArgumentException("Dhan header");
+        var v = new NativeSemantics(data);
+        require(v.u16(1) == data.length);
+        int code = Byte.toUnsignedInt(data[0]);
+        long security = v.u32(4);
+        String kind = v.dhan(code, data.length);
+        if (code == 7 || code == 50) id = null;
+        else if (!kind.equals("UNSUPPORTED") && (security == 0 || id == null)) v.quality = "UNMAPPED";
+        return new NativeWire.Packet(3, capture, ordinal, capture.id(ordinal, 0).key(), security,
+                Byte.toUnsignedInt(data[3]), id, kind, code, data.length,
+                Base64.getEncoder().encodeToString(data), v.output, v.quality);
+    }
+
+    private NativeSemantics(byte[] data) {
+        dhan = true;
+        standaloneDepth = true;
+        raw = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        output = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        fields = output;
+    }
+
+    private boolean standaloneDepth;
     private String quality = "OBSERVED";
     private int checked;
 
@@ -35,7 +61,8 @@ final class NativeSemantics {
     }
 
     private void check(String name, long expected) {
-        number(fields.get(name), expected);
+        if (output != null) output.put(name, expected);
+        else number(fields.get(name), expected);
         checked++;
     }
 
@@ -51,17 +78,23 @@ final class NativeSemantics {
 
     private void depth() {
         for (int side=0; side<2; side++) {
-            var levels = fields.path(side==0 ? "BIDS" : "ASKS");
-            require(levels.isArray() && levels.size()==5);
+            String name = side == 0 ? "BIDS" : "ASKS";
+            var levels = output == null ? fields.path(name) : output.putArray(name);
+            require(levels.isArray() && (output != null || levels.size() == 5));
             checked++;
             for (int i=0; i<5; i++) {
-                JsonNode rank=levels.get(i);
-                require(rank.isArray() && rank.size()==3);
-                int base = dhan ? 62+20*i : 64+12*(5*side+i);
+
+                int base = dhan ? (raw.capacity() == 112 ? 12 : 62)+20*i : 64+12*(5*side+i);
                 long qty = u32(dhan ? base+side*4 : base);
                 int px = dhan ? base+12+side*4 : base+4;
                 if (dhan) checkFloat(px);
                 if (qty > Integer.MAX_VALUE) quality = "DEPTH_WIDTH";
+                if (output != null) {
+                    output.withArray(name).addArray().add(qty).add(u32(px)).add(u16(base + 8 + 2 * side));
+                    continue;
+                }
+                JsonNode rank = levels.get(i);
+                require(rank.isArray() && rank.size()==3);
                 number(rank.get(0), qty);
                 number(rank.get(1), u32(px));
                 number(rank.get(2), u16(dhan ? base+8+2*side : base+8));
@@ -108,6 +141,7 @@ final class NativeSemantics {
     private String dhan(int code, int size) {
         int length = switch(code) {
             case 2,6 -> 16;
+            case 3 -> standaloneDepth ? 112 : -1;
             case 4 -> 50;
             case 5 -> 12;
             case 7 -> 8;
@@ -120,6 +154,7 @@ final class NativeSemantics {
             return "UNSUPPORTED";
         }
         switch(code) {
+            case 3: price("PRICE",8); depth(); return "DEPTH";
             case 5: check("OI",u32(8)); return "OI_ONLY";
             case 6: price("PRIOR_CLOSE",8); check("PRIOR_OI",u32(12)); return "REFERENCE";
             case 7: return "STATUS";
@@ -148,7 +183,12 @@ final class NativeSemantics {
     }
 
     static void verify(NativeWire.Packet p) {
+        verify(p,false);
+    }
+
+    static void verify(NativeWire.Packet p, boolean standaloneDepth) {
         var v=new NativeSemantics(p);
+        v.standaloneDepth = standaloneDepth;
         int size = v.raw.remaining();
         require(p.length()==size && p.security()==v.u32(v.dhan ? 4 : 0));
         require(Objects.equals(p.segment(),v.dhan ? Byte.toUnsignedInt(v.raw.get(3)) : null));

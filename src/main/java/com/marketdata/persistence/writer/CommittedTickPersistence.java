@@ -82,7 +82,7 @@ class CommittedTickPersistence {
         consumer.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 128);
         var factory = new DefaultKafkaConsumerFactory<>(consumer, new StringDeserializer(), new StringDeserializer());
         var transaction = new TransactionTemplate(manager);
-        var provider = liveProvider.current();
+        var provider = liveProvider.legacySource();
         var decoder = json.readerFor(json.getTypeFactory().constructParametricType(MarketEventEnvelope.class,
                 NormalizedTick.class));
         var settings = new ContainerProperties(topic);

@@ -117,6 +117,8 @@ public class StalePartitionReprocessingScheduler {
 
     private void reprocessOne(StaleCandlePartition partition) {
         var provider = liveMarketDataProvider.current();
+        if (provider != com.marketdata.instrument.canonical.ProviderName.KITE)
+            throw new IllegalStateException("Legacy candle partition requires Kite authority");
         var canonicalInstrumentId = sessionIdentity(partition,provider);
         if (canonicalInstrumentId.isEmpty()) {
             log.warn("Cannot resolve canonical instrument id for stale partition instrumentToken={}; "

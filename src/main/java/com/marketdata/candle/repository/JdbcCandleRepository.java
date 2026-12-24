@@ -230,7 +230,7 @@ public class JdbcCandleRepository implements CandleRepository {
             // scope), matching the existing assumption made there. A cache miss leaves
             // the column NULL on this write -- COALESCE above means it never regresses a
             // previously-resolved value back to NULL on a subsequent transient miss.
-            UUID canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.current(), c.instrumentToken(),
+            UUID canonicalId = CanonicalInstrumentIdResolver.interval(canonicalIdResolver, liveProvider.legacySource(), c.instrumentToken(),
                             c.bucketStartTime(), c.bucketEndTime())
                     .map(UUID::fromString)
                     .orElse(null);
@@ -483,12 +483,12 @@ public class JdbcCandleRepository implements CandleRepository {
     @Override
     public Optional<ReplayBinding> replayBinding(CandleBar candle) {
         // Only Kite can originate LIVE rows in this deployment. Unsupported source rows stay in SQL.
-        if (liveProvider.current() != com.marketdata.instrument.canonical.ProviderName.KITE) return Optional.empty();
+        if (liveProvider.legacySource() != com.marketdata.instrument.canonical.ProviderName.KITE) return Optional.empty();
         var p = new MapSqlParameterSource().addValue("bucket", Timestamp.from(candle.bucketStartTime()))
                 .addValue("token",candle.instrumentToken()).addValue("frame",candle.timeFrame().getCode())
                 .addValue("open",candle.open()).addValue("high",candle.high()).addValue("low",candle.low())
                 .addValue("close",candle.close()).addValue("volume",candle.volume()).addValue("oi",candle.openInterest())
-                .addValue("ticks",candle.tickCount()).addValue("provider",liveProvider.current().name());
+                .addValue("ticks",candle.tickCount()).addValue("provider",liveProvider.legacySource().name());
         return jdbcTemplate.query("""
                 SELECT canonical_instrument_id, source_updated_at FROM market_candles_1m
                 WHERE bucket=:bucket AND instrument_token=:token AND timeframe=:frame

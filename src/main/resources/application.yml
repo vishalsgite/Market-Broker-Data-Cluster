@@ -92,9 +92,10 @@ marketdata:
     expiry-margin: ${BSS_EXPIRY_MARGIN:PT15S}
     socket-close-timeout: ${BSS_SOCKET_CLOSE_TIMEOUT:PT3S}
   provider:
+    live-selection: ${MBDC_LIVE_SELECTION:KITE}
     historical-selection: ${HISTORICAL_PROVIDER:kite}
     kite:
-      api-key: ${KITE_API_KEY}
+      api-key: ${KITE_API_KEY:}
       max-websocket-connections: ${KITE_WS_CONNECTIONS:1}
       websocket-url: ${KITE_WEBSOCKET_URL:wss://ws.kite.trade}
       websocket-connect-timeout: ${KITE_WS_CONNECT_TIMEOUT:PT10S}

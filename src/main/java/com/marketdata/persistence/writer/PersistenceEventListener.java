@@ -3,6 +3,7 @@ package com.marketdata.persistence.writer;
 import com.marketdata.common.models.QuoteSnapshot;
 import com.marketdata.instrument.canonical.CanonicalInstrumentIdResolver;
 import com.marketdata.instrument.canonical.LiveMarketDataProvider;
+import com.marketdata.instrument.canonical.ProviderName;
 import com.marketdata.normalization.model.EnrichedNormalizedEvent;
 import com.marketdata.observability.metrics.MarketDataMetricsFacade;
 import com.marketdata.persistence.entity.TickEntity;
@@ -49,7 +50,9 @@ public class PersistenceEventListener {
         // (single authoritative seam -- see its javadoc), not hardcoded here.
         var owner = liveProvider.current();
         var wire = event.tick().wireObservation();
-        boolean authorized = wire == null || wire.delivery() == null || owner.name().equals(wire.delivery().provider());
+        // This event type can write a live Kite alias. Foreign traffic has raw custody only.
+        boolean authorized = owner == ProviderName.KITE
+                && (wire == null || wire.delivery() == null || owner.name().equals(wire.delivery().provider()));
         String canonicalId = authorized
                 ? event.admittedCanonical() : null;
         // The admitted event already carries the decision used by the Kafka ticket.

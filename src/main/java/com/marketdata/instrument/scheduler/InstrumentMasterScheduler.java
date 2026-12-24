@@ -8,6 +8,10 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class InstrumentMasterScheduler {
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
+    private String liveSelection = "KITE";
+    private boolean kiteSelected() { return liveSelection.equalsIgnoreCase("KITE"); }
+
 
     private static final Logger log = LoggerFactory.getLogger(InstrumentMasterScheduler.class);
 
@@ -23,6 +27,7 @@ public class InstrumentMasterScheduler {
      */
     @Scheduled(cron = "0 0 8 * * MON-FRI", zone = "Asia/Kolkata")
     public void scheduleDailyMasterDownload() {
+        if (!kiteSelected()) return;
         log.info("CRON TRIGGER: Starting morning 08:00 AM IST Instrument Master download...");
         try {
             masterService.syncMasterDaily();
