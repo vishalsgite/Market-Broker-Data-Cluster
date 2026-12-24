@@ -346,4 +346,70 @@ class ArchiveVintageTest {
             System.out.println("E06 DHAN bridge=111/CE,112/PE approval=as-of invalid=denied rollback=empty");
         }
     }
+
+    @Test void bulkApprovalValidatesEveryRowWithoutLeakingPartialChanges() throws Exception {
+        try (var f = new Lab()) {
+            var history = upgrade(f);
+            for (var migration : List.of("V61__dhan_acquisition","V64__hybrid_reference_and_chart_batch"))
+                f.db.execute(Files.readString(Path.of("src/main/resources/db/migration/"+migration+".sql")));
+            var day = START.atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
+            var run = snapshot(f,day,false);
+            var payload = f.db.queryForObject("""
+                    SELECT jsonb_agg(to_jsonb(p) || jsonb_build_object('evidence_ref','reviewed-7',
+                      'valid_from', greatest(valid_from,?::timestamptz),
+                      'valid_to', least(valid_to,?::timestamptz)) ORDER BY activation)::text
+                    FROM prepare_dhan_charts(?) p WHERE instrument_token=50001 AND candidates=1
+                      AND valid_from < ? AND valid_to > ?
+                    """, String.class,Timestamp.from(START),Timestamp.from(END),run,Timestamp.from(END),Timestamp.from(START));
+            var json = new com.fasterxml.jackson.databind.ObjectMapper();
+            var rows = json.readTree(payload);
+            assertEquals(2,rows.size());
+            assertEquals(111,rows.get(0).path("security_id").asInt());
+            assertEquals(112,rows.get(1).path("security_id").asInt());
+            String sql = "SELECT import_dhan_charts(?::jsonb,?)::text";
+            var dry = json.readTree(f.db.queryForObject(sql,String.class,payload,false));
+            assertEquals(2,dry.path("candidates").asInt(),dry.toString());
+            assertFalse(dry.path("applied").asBoolean());
+            assertFalse(history.resolve(ProviderName.DHAN,50001,START,SWITCH).isPresent());
+            ((com.fasterxml.jackson.databind.node.ObjectNode)rows.get(1)).remove("evidence_ref");
+            var rejected = json.readTree(f.db.queryForObject(sql,String.class,rows.toString(),true));
+            assertEquals("MISSING_EVIDENCE",rejected.at("/errors/0/reason").asText());
+            assertEquals(0,f.db.queryForObject("SELECT count(*) FROM dhan_chart_approval",Integer.class));
+            var accepted = json.readTree(f.db.queryForObject(sql,String.class,payload,true));
+            assertTrue(accepted.path("applied").asBoolean(),accepted.toString());
+            assertEquals(2,accepted.path("inserted").asInt());
+            assertEquals(2,json.readTree(f.db.queryForObject(sql,String.class,payload,true)).path("duplicates").asInt());
+            var conflict = json.readTree(f.db.queryForObject(sql,String.class,payload.replace("reviewed-7","other"),true));
+            assertEquals("CONFLICT",conflict.at("/errors/0/reason").asText());
+            assertEquals(2,f.db.queryForObject("SELECT count(*) FROM dhan_chart_approval",Integer.class));
+            assertTrue(history.resolve(ProviderName.DHAN,50001,START,SWITCH).isPresent());
+            assertTrue(history.resolve(ProviderName.DHAN,50001,SWITCH,END).isPresent());
+            assertTrue(history.resolve(ProviderName.DHAN,50001,START,END).isEmpty());
+            assertTrue(history.resolve(ProviderName.DHAN,50001,day.atStartOfDay(
+                    java.time.ZoneId.of("Asia/Kolkata")).toInstant(),END).isEmpty());
+
+            var ref = MasterOverlapTest.expected(1);
+            var charts = new com.marketdata.dhan.HybridHistory(f.db, history,
+                    new com.marketdata.config.application.JacksonConfig().objectMapper(),
+                    com.marketdata.historical.HistoricalTestProperties.create());
+            var interval = HistoricalInterval.MINUTE;
+            assertEquals("NO_RETAINED_BUCKET",charts.fixed(TOKEN,ref,interval,START,false,null).status());
+            for (String p : List.of("KITE","DHAN")) {
+                var bar = new HistoricalCandleRecord(TOKEN,START,START.plusSeconds(60),interval,
+                        BigDecimal.valueOf(100),BigDecimal.valueOf(110),BigDecimal.valueOf(90),
+                        BigDecimal.valueOf(p.equals("KITE") ? 102 : 103),5000,p.equals("KITE") ? 0L : null,p);
+                f.publisher.publishCandleOrThrow(bar,JOB,CHUNK);
+                f.publisher.publishCandleOrThrow(bar,JOB,CHUNK);
+            }
+            var both = charts.fixed(TOKEN,ref,interval,START,false,null);
+            assertEquals("PROVIDER_DIFFERENCE",both.status(),both::toString);
+            assertEquals(102,both.kite().original().close().intValueExact());
+            assertEquals(103,both.dhan().original().close().intValueExact());
+            assertEquals(both.kite().event(),both.selectedEvent());
+            assertFalse(both.analyticsEligible());
+            assertEquals("OI_UNAVAILABLE",charts.fixed(TOKEN,ref,interval,START,true,both.dhan().event()).status());
+            assertEquals(both.dhan().event(),charts.fixed(TOKEN,ref,interval,START,false,both.dhan().event()).selectedEvent());
+            assertEquals(2,f.db.queryForObject("SELECT count(*) FROM historical_archive_outbox",Integer.class));
+        }
+    }
 }

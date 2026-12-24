@@ -125,13 +125,17 @@ public final class NativeWire {
                 case BIDS,ASKS -> {
                     if (!n.isArray() || n.size()!=5) throw new IllegalArgumentException("Expected five ranks");
                     var side=new ArrayList<DepthEntry>(5);
+                    var unsigned = new ArrayList<UnsignedLevel>(5);
                     for (JsonNode entry:n) {
                         if (!entry.isArray() || entry.size()!=3 || word(entry.get(2))>65535)
                             throw new IllegalArgumentException("Invalid rank");
-                        side.add(new DepthEntry(Math.toIntExact(word(entry.get(0))),price(entry.get(1),scale),
-                                Math.toIntExact(word(entry.get(2)))));
+                        long qty = word(entry.get(0));
+                        var px = price(entry.get(1),scale);
+                        int orders = Math.toIntExact(word(entry.get(2)));
+                        if ("DEPTH_WIDTH".equals(quality)) unsigned.add(new UnsignedLevel(qty,px,orders));
+                        else side.add(new DepthEntry(Math.toIntExact(qty),px,orders));
                     }
-                    yield new Side(side);
+                    yield unsigned.isEmpty() ? new Side(side) : new UnsignedSide(unsigned);
                 }
                 case PRICE,AVERAGE,OPEN,HIGH,LOW,PRIOR_CLOSE,DAY_CLOSE -> {
                     var px=price(n,scale);
@@ -176,7 +180,7 @@ public final class NativeWire {
         }
 
         public List<MarketObservation> dhanLive(String venue, String exchangeSegment, Instant knownAt) {
-            if (!"DHAN".equals(capture.provider) || !"OBSERVED".equals(quality) || canonical == null
+            if (!"DHAN".equals(capture.provider) || !Set.of("OBSERVED","DEPTH_WIDTH").contains(quality) || canonical == null
                     || !com.marketdata.connectivity.dhan.DhanExchangeSegment.fromCode(segment).orElseThrow()
                             .wireName().equals(exchangeSegment)) throw new IllegalArgumentException("Invalid Dhan binding");
             NativeSemantics.verify(this,true);

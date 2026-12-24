@@ -471,4 +471,17 @@ public class WebSocketConnectionManagerImpl implements WebSocketConnectionManage
         }
         return chunks;
     }
+
+    public record LiveSocket(String connectionId, long generation, java.time.Instant connected) {}
+
+    public LiveSocket subscriptionSocket(String id) {
+        if (id==null || id.isBlank() || stopped || !kiteSelected() || !ownership.acceptsLiveWork()) return null;
+        var key = ConnectionIdentifier.of(id);
+        var socket = getConnection(key).orElse(null);
+        Long generation = generations.get(key);
+        if (socket==null || generation==null || socket.getSocket()==null || socket.getConnectedAt()==null
+                || socket.getState()!=ConnectionState.CONNECTED || connecting.containsKey(key)
+                || !sessions.isUsable(generation)) return null;
+        return new LiveSocket(id,generation,socket.getConnectedAt());
+    }
 }

@@ -11,10 +11,11 @@ import org.springframework.stereotype.Component;
 /** Configuration inspection only. Does not contact the broker, verify token expiry or grant eligibility. */
 @Component
 public record DhanReadiness(ApplicationProperties properties, DhanSettings settings,
-                            DhanAuthService auth, LiveMarketDataProvider selector) implements HealthIndicator {
+                            DhanAuthService auth, LiveMarketDataProvider selector,
+                            @org.springframework.beans.factory.annotation.Value("${marketdata.hybrid.enabled:false}") boolean hybrid) implements HealthIndicator {
     @Override public Health health() {
         var dhan = properties.provider().dhan();
-        boolean enabled = selector.current()==ProviderName.DHAN && dhan.liveFeedEnabled();
+        boolean enabled = (selector.current()==ProviderName.DHAN || hybrid) && dhan.liveFeedEnabled();
         boolean valid = true;
         try { settings.validate(dhan.maxWebsocketConnections()); }
         catch (IllegalArgumentException invalid) { valid = false; }

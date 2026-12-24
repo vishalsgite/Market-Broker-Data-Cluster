@@ -12,7 +12,7 @@ import com.marketdata.observability.health.WebSocketLivenessHealthIndicator;
 import com.marketdata.connectivity.model.ConnectionState;
 import com.marketdata.rustsidecar.nativefeed.NativeWire;
 import org.springframework.beans.factory.annotation.*;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -27,7 +27,7 @@ import static com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID;
 
 /** Java operational receiver. Rust receives no second copy of this feed. */
 @Component
-@ConditionalOnProperty(name="marketdata.provider.live-selection", havingValue="DHAN")
+@Conditional(DhanAcquisition.class)
 public final class DhanGateway implements org.springframework.boot.actuate.health.HealthIndicator {
     private final ApplicationProperties.Dhan config;
     private final LiveGatewayOwnership owner;
@@ -59,7 +59,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         if (!config.liveFeedEnabled() || sidecar || properties.provider().angelOne() != null
                 && properties.provider().angelOne().liveFeedEnabled()
                 || !"wss://api-feed.dhan.co".equals(config.websocketUrl()))
-            throw new IllegalStateException("Dhan selection requires explicit exclusive v2 live feed");
+            throw new IllegalStateException("Dhan selection requires explicit JVM v2 feed without another Dhan ingress");
         settings.validate(config.maxWebsocketConnections());
         this.owner = owner;
         this.settings = settings;
@@ -72,6 +72,10 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         this.specialists = new DhanSpecialists(http,auth,store,owner);
     }
 
+    @Value("${marketdata.hybrid.enabled:false}")
+    private boolean hybrid;
+    private volatile UUID snapshotRun;
+    private final Map<DhanInstrumentKey,Instant> subscribedSince = new java.util.concurrent.ConcurrentHashMap<>();
     private Clock clock = Clock.systemUTC();
     private Duration initialDelay;
     private Duration maxDelay;
@@ -107,7 +111,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
 
     private void retire() {
         current = null;
-        liveness.updateConnectionState(false);
+        kiteIndependentLiveness(false);
         rest.stop();
         specialists.stop();
         subscribed = Set.of();
@@ -119,6 +123,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             price.set(null);
             sources.clear();
             observedPrices.clear();
+            subscribedSince.clear();
         }
     }
 
@@ -149,10 +154,18 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             owner.requireLiveWork();
             if (!auth.hasUsableCredentials()) throw new IllegalStateException("Dhan session unavailable");
             var day = today();
+            if (hybrid && store.mappingActivationBusy()) {
+                refresh = "WAITING_FOR_MAPPINGS";
+                retryAt = clock.instant().plus(initialDelay);
+                return;
+            }
             refresh = "PREPARING";
             // A failed download or rolled-back candidate cannot disturb a working session.
-            var rows = master.downloadRoster();
+            var download = hybrid ? master.download() : null;
+            var rows = hybrid ? download.rows() : master.downloadRoster();
+            if (hybrid && download.run() == null) throw new IllegalStateException("Missing Dhan master evidence");
             var roster = store.install(() -> {
+                if (hybrid) store.requireRun(download.run(),day,rows.size());
                 var candidate = new DhanRoster(settings,day,rows,mappings::registerMapping);
                 long maxKeys = candidate.plan(null).size() + 2L*candidate.expiries.size()
                         *(1+settings.strikesBelow()+settings.strikesAbove());
@@ -171,6 +184,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             installPlan(roster.plan(null));
             rest.plan(roster,subscribed);
             owner.requireLiveWork();
+            snapshotRun = hybrid ? download.run() : null;
             current = roster;
             sockets.startConnections();
             specialists.plan(roster);
@@ -224,6 +238,11 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         try {
             sockets.unsubscribe(remove);
             remove.forEach(observedPrices::remove);
+            if (hybrid) {
+                remove.forEach(subscribedSince::remove);
+                var now = clock.instant();
+                next.forEach(key -> subscribedSince.putIfAbsent(key,now));
+            }
             subscribed = Set.copyOf(next);
             sockets.subscribe(next);
         } catch (RuntimeException failed) {
@@ -268,7 +287,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             failed(new IllegalStateException("Dhan authority changed"));
             return;
         }
-        if (!connected()) liveness.updateConnectionState(false);
+        if (!connected()) kiteIndependentLiveness(false);
         BigDecimal latest = price.get();
         if (latest != null && settings.options()) {
             var next = current.plan(latest);
@@ -287,8 +306,12 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                 || c.getState()==ConnectionState.CONNECTED);
     }
 
+    private void kiteIndependentLiveness(boolean connected) {
+        if (!hybrid) liveness.updateConnectionState(connected);
+    }
+
     public void interrupted() {
-        liveness.updateConnectionState(false);
+        kiteIndependentLiveness(false);
         owner.coverageLost();
     }
 
@@ -298,8 +321,8 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             interrupted();
             throw new IllegalStateException("No active Dhan roster");
         }
-        liveness.recordPacketReceived();
-        liveness.updateConnectionState(connected());
+        if (!hybrid) liveness.recordPacketReceived();
+        kiteIndependentLiveness(connected());
         int index = 0;
         var buffer = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
         String socketId = connection.substring(0,connection.lastIndexOf('/'));
@@ -337,7 +360,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                     throw new IllegalArgumentException("Standalone Dhan depth disabled");
                 if (key.segment() == DhanExchangeSegment.IDX_I && Set.of("FULL","DEPTH").contains(packet.kind()))
                     throw new IllegalArgumentException("Index book not supported");
-                if (!"OBSERVED".equals(packet.quality()))
+                if (!Set.of("OBSERVED","DEPTH_WIDTH").contains(packet.quality()))
                     throw new IllegalArgumentException("Unqualified Dhan packet");
                 var observations = packet.dhanLive(binding.instrument().exchange(),key.segment().wireName(),receipt);
                 var sample = new DhanStore.Sample(packet.delivery(),source,receipt,packet.kind(),
@@ -392,8 +415,30 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
     @jakarta.annotation.PreDestroy
     void stop() {
         closed = true;
-        liveness.updateConnectionState(false);
+        kiteIndependentLiveness(false);
         rest.stop();
         specialists.stop();
+    }
+
+    record Subscription(UUID roster, UUID run, UUID source, String connection, Instant since) {}
+
+    DhanRoster installed() { return canConnect() ? current : null; }
+
+    // Capture authority without holding a database lock across a socket callback.
+    Subscription subscription(DhanRoster roster, DhanInstrumentKey key) {
+        if (!hybrid || roster == null || installed()!=roster || !subscribed.contains(key)) return null;
+        for (var socket : sockets.getConnections()) {
+            synchronized (socket) {
+                var id = socket.getConnectionId();
+                if (!sockets.allocatedInstruments(id).contains(key)
+                        || socket.getState()!=ConnectionState.CONNECTED || socket.getSocket()==null) continue;
+                var source = sources.get(id.value());
+                var since = subscribedSince.get(key);
+                if (since==null || source==null || !source.equals(observedPrices.get(key))) return null;
+                var digest = NativeWire.digest((id.value()+"/"+socket.dhanAttempt()).getBytes(StandardCharsets.UTF_8));
+                return installed()==roster ? new Subscription(roster.master,snapshotRun,source,digest,since) : null;
+            }
+        }
+        return null;
     }
 }

@@ -1,0 +1,35 @@
+# Candidate assignments. Loading this profile grants neither broker nor reference activation.
+marketdata:
+  subscription:
+    selection:
+      mode: ADAPTIVE
+      universe:
+        underlyings: [NIFTY]
+        benchmark-symbols: [NIFTY 50, INDIA VIX]
+        include-futures: true
+      modes:
+        core: FULL
+        core-options: FULL
+        extended: FULL
+        futures: FULL
+  historical:
+    options:
+      underlyings: [NIFTY]
+  provider:
+    dhan:
+      pro:
+        underlying: NIFTY
+  hybrid:
+    version: ${MBDC_HYBRID_POLICY:}
+    approval: ${MBDC_HYBRID_APPROVAL:}
+    kite-spot: NIFTY 50
+    kite-context: INDIA VIX
+    compare: true
+    transition-delay: ${MBDC_HYBRID_DELAY:PT10S}
+    rules:
+      - { group: SPOT, price: KITE, day: KITE, freshness: "${MBDC_HYBRID_FRESHNESS:PT15S}" }
+      - { group: CONTEXT, price: KITE, day: KITE, freshness: "${MBDC_HYBRID_FRESHNESS:PT15S}" }
+      - { group: EQUITY, price: KITE, day: KITE, volume: KITE, depth: KITE5, freshness: "${MBDC_HYBRID_FRESHNESS:PT15S}" }
+      - { group: FUTURE, price: KITE, day: KITE, volume: KITE, oi: KITE, depth: KITE5, freshness: "${MBDC_HYBRID_FRESHNESS:PT15S}" }
+      - { group: CALL, price: KITE, day: KITE, volume: KITE, oi: KITE, depth: KITE5, freshness: "${MBDC_HYBRID_FRESHNESS:PT15S}" }
+      - { group: PUT, price: KITE, day: KITE, volume: KITE, oi: KITE, depth: KITE5, freshness: "${MBDC_HYBRID_FRESHNESS:PT15S}" }

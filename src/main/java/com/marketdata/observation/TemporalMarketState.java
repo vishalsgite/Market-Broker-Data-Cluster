@@ -222,11 +222,14 @@ public final class TemporalMarketState {
     private static boolean validBook(MarketObservation m) {
         BigDecimal bid = null;
         for (Field field : new Field[]{BIDS, ASKS}) {
-            if (!(m.fields().get(field) instanceof Side side)) continue;
+            var v = m.fields().get(field);
+            if (!(v instanceof Side || v instanceof UnsignedSide)) continue;
+            if (!valid(field,v)) return false;
+            var prices = v instanceof UnsignedSide u
+                    ? u.levels().stream().filter(l -> l.quantity()!=0).map(UnsignedLevel::price).toList()
+                    : ((Side)v).levels().stream().filter(l -> l.quantity()!=0).map(l -> l.price()).toList();
             BigDecimal prior = null;
-            for (var level : side.levels()) {
-                if (level.quantity() == 0) continue;
-                BigDecimal price = level.price();
+            for (var price : prices) {
                 if (price == null || (prior != null && (field == BIDS
                         ? price.compareTo(prior) >= 0 : price.compareTo(prior) <= 0))) return false;
                 if (prior == null && field == BIDS) bid = price;
@@ -239,6 +242,8 @@ public final class TemporalMarketState {
 
     private static boolean valid(Field field, Value value) {
         if (value instanceof Missing absence) return absence.presence() != Presence.INVALID;
+        if (value instanceof UnsignedSide side)
+            return side.levels().stream().allMatch(l -> l.quantity()==0 || l.price().signum()>0);
         if (value instanceof Side side) {
             return side.levels().stream().allMatch(l -> l.quantity() >= 0 && l.orderCount() >= 0
                     && l.price() != null && l.price().signum() >= 0 && (l.quantity() == 0 || l.price().signum() > 0));

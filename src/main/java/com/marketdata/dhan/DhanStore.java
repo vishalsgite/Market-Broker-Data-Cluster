@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.observation.*;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,7 +20,7 @@ import static com.marketdata.observation.MarketObservation.*;
 
 /** Append-only acquisition archive and transactional publication intent. */
 @Component
-@ConditionalOnProperty(name="marketdata.provider.live-selection", havingValue="DHAN")
+@Conditional(DhanAcquisition.class)
 public class DhanStore {
     private final LiveGatewayOwnership owner;
     private final ObservationJournal journal;
@@ -28,6 +28,21 @@ public class DhanStore {
     private final DhanSettings settings;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Value("${marketdata.provider.dhan.pro.wide-depth-topic:mbdc.dhan.observations.v2}")
+    private String wideDepthTopic;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void checkTopics(org.springframework.beans.factory.ObjectProvider<com.marketdata.config.kafka.KafkaTopicProperties> topics) {
+        var reserved = topics.getIfAvailable();
+        var names = Set.of(settings.topic(),wideDepthTopic);
+        for (String topic : names) {
+            if (topic.length()>249 || !topic.matches("[a-zA-Z0-9_.-]+") || topic.equals(".") || topic.equals(".."))
+                throw new IllegalArgumentException("Invalid Dhan observation topic");
+        }
+        if (reserved!=null) json.valueToTree(reserved).forEach(v -> {
+            if (names.contains(v.asText())) throw new IllegalArgumentException("Dhan requires independent observation topics");
+        });
+    }
     ObjectMapper mapper() { return json; }
 
     public DhanStore(LiveGatewayOwnership owner, ObservationJournal journal, ObjectMapper mapper, JdbcTemplate jdbc,
@@ -58,6 +73,26 @@ public class DhanStore {
         return roster;
     }
 
+    // Do not hold the owner pin waiting for a large concurrent Kite activation.
+    boolean mappingActivationBusy() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT FROM pg_locks WHERE relation='provider_instrument_mappings'::regclass
+                  AND mode='ShareRowExclusiveLock' AND granted AND pid<>pg_backend_pid()
+                  AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))
+                """,Boolean.class));
+    }
+
+    void requireRun(UUID run, LocalDate date, int size) {
+        jdbc.execute("LOCK TABLE provider_instrument_mappings IN SHARE ROW EXCLUSIVE MODE NOWAIT");
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT FROM instrument_master_snapshot_runs
+                WHERE run_id=? AND provider='DHAN' AND snapshot_date=? AND run_status='COMPLETED'
+                  AND completed_at <= clock_timestamp() AND total_parsed=? AND total_persisted=?
+                  AND total_persisted=(SELECT count(*) FROM provider_instrument_master_snapshots WHERE run_id=?))
+                """, Boolean.class,run,date,size,size,run)))
+            throw new IllegalStateException("Dhan master evidence incomplete");
+    }
+
     void save(DhanRoster roster, List<Sample> batch) {
         owner.withQuotePin(db -> {
             write(db,roster,batch);
@@ -69,7 +104,9 @@ public class DhanStore {
         for (Sample s : batch) {
             var b = s.binding();
             var id = b == null ? null : b.canonical();
-            ObjectNode doc = json.createObjectNode().put("schema",1).put("provider","DHAN")
+            boolean wide = s.observations().stream().anyMatch(o -> o.fields().values().stream()
+                    .anyMatch(MarketObservation.UnsignedSide.class::isInstance));
+            ObjectNode doc = json.createObjectNode().put("schema",wide ? 2 : 1).put("provider","DHAN")
                     .put("gateway",owner.generation()).put("sourceId",s.source().toString())
                     .put("master",roster.master.toString()).put("tradingDate",roster.day.toString())
                     .put("constituents",roster.config.constituentVersion()).put("product",s.product())
@@ -99,7 +136,7 @@ public class DhanStore {
                     VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?) ON CONFLICT(delivery) DO NOTHING
                     """,s.id(),owner.generation(),roster.master,s.source(),s.product(),id,
                     Timestamp.from(s.receipt()),trade == null ? null : Timestamp.from(trade),
-                    price,doc.toString(),s.wire(),publish ? settings.topic() : null);
+                    price,doc.toString(),s.wire(),publish ? (wide ? wideDepthTopic : settings.topic()) : null);
             if (inserted == 0) {
                 if (!Boolean.TRUE.equals(db.queryForObject("""
                         SELECT evidence = ?::jsonb AND original IS NOT DISTINCT FROM ?::bytea

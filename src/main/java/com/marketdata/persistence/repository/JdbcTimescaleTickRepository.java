@@ -354,4 +354,10 @@ public class JdbcTimescaleTickRepository implements TimescaleTickRepository {
         });
         return count.get();
     }
+
+    /** Point lookup in the idempotent delivery registry. No price/time based approximation. */
+    public java.util.Optional<TickEntity> byDelivery(com.marketdata.observation.Delivery delivery) {
+        return jdbcTemplate.query("SELECT * FROM market_tick_deliveries WHERE delivery_id=?",
+                tickRowMapper,delivery.key()).stream().findFirst();
+    }
 }

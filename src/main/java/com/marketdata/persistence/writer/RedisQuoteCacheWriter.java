@@ -469,6 +469,12 @@ public class RedisQuoteCacheWriter {
         }
     }
 
+    /** A composite read must keep the same owner lock and database transaction throughout. */
+    public Optional<QuoteSnapshot> getPinnedQuote(JdbcTemplate jdbc,long token) {
+        gateway.lockCurrentOwner();
+        return eligible(jdbc,token);
+    }
+
     private Optional<QuoteSnapshot> eligible(JdbcTemplate jdbc,long token) {
         if (!order().readable(token)) return Optional.empty();
         Head proof=head(jdbc,token);

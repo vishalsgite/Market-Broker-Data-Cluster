@@ -86,6 +86,8 @@ public class DhanInstrumentMappingSyncService {
     /** Syncs asynchronously after startup, only when the Dhan live feed is enabled. */
     @org.springframework.beans.factory.annotation.Value("${marketdata.provider.live-selection:KITE}")
     private String live = "KITE";
+    @org.springframework.beans.factory.annotation.Value("${marketdata.hybrid.enabled:false}")
+    private boolean hybrid;
 
     // The operational gateway installs exactly the master used to plan subscriptions.
     @org.springframework.beans.factory.annotation.Value("${marketdata.provider.historical-selection:kite}")
@@ -95,12 +97,18 @@ public class DhanInstrumentMappingSyncService {
     @org.springframework.scheduling.annotation.Scheduled(
             cron="${marketdata.provider.dhan.historical-master-cron:-}", zone="Asia/Kolkata")
     void archiveForCharts() {
-        if (!"DHAN".equalsIgnoreCase(historical) || "DHAN".equalsIgnoreCase(live)
+        if (hybrid || !"DHAN".equalsIgnoreCase(historical) || "DHAN".equalsIgnoreCase(live)
                 || !properties.historical().enabled() || !properties.provider().dhan().enabled()) return;
         downloadRoster();
     }
 
     public synchronized java.util.List<DhanScripMasterParser.Entry> downloadRoster() {
+        return download().rows();
+    }
+
+    public record Download(java.util.UUID run, java.util.List<DhanScripMasterParser.Entry> rows) {}
+
+    public synchronized Download download() {
         var rows = new java.util.ArrayList<DhanScripMasterParser.Entry>();
         var archive = beginSnapshotSafely(ProviderName.DHAN);
         try {
@@ -116,12 +124,12 @@ public class DhanInstrumentMappingSyncService {
             catch (RuntimeException ignored) { log.warn("Dhan snapshot unavailable"); }
             throw failure;
         }
-        return rows;
+        return new Download(archive.runId(), rows);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        if (live.equalsIgnoreCase("DHAN") || !properties.provider().dhan().liveFeedEnabled()) {
+        if (hybrid || live.equalsIgnoreCase("DHAN") || !properties.provider().dhan().liveFeedEnabled()) {
             log.debug("Dhan live feed disabled; skipping Dhan scrip master mapping sync");
             return;
         }

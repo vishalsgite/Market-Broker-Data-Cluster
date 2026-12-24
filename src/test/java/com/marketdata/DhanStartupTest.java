@@ -63,31 +63,39 @@ class DhanStartupTest {
 
     static class Feed implements SmartInitializingSingleton {
         private final HttpClient client;
-        private final WebSocket socket = mock(WebSocket.class);
-        private WebSocket.Listener listener;
+        final WebSocket socket = mock(WebSocket.class);
+        WebSocket.Listener listener;
+        final java.util.List<WebSocket.Listener> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final java.util.List<WebSocket> clients = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-        Feed(HttpClient client) { this.client = client; }
+        private final String master;
+        Feed(HttpClient client) { this(client,null); }
+        Feed(HttpClient client,String master) { this.client=client; this.master=master; }
 
         @Override public void afterSingletonsInstantiated() {
             assertTrue(mockingDetails(client).isMock());
             try {
-                String csv = """
+                String csv = master!=null ? master : """
                         SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,SEM_TICK_SIZE,SEM_EXPIRY_FLAG
                         NSE,I,11,INDEX,SPOT,1,,,,5,
                         """;
                 @SuppressWarnings("unchecked")
                 HttpResponse<InputStream> response = mock(HttpResponse.class);
                 when(response.statusCode()).thenReturn(200);
-                when(response.body()).thenReturn(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
+                when(response.body()).thenAnswer(call -> new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
                 doReturn(response).when(client).send(argThat(q -> "/test.csv".equals(q.uri().getPath())),any());
                 var builder = mock(WebSocket.Builder.class,RETURNS_SELF);
                 when(client.newWebSocketBuilder()).thenReturn(builder);
-                when(socket.sendText(anyString(),eq(true))).thenReturn(CompletableFuture.completedFuture(socket));
-                when(socket.sendClose(anyInt(),anyString())).thenReturn(CompletableFuture.completedFuture(socket));
                 when(builder.buildAsync(any(),any())).thenAnswer(call -> {
-                    listener = call.getArgument(1);
-                    listener.onOpen(socket);
-                    return CompletableFuture.completedFuture(socket);
+                    var clientSocket = clients.isEmpty() ? socket : mock(WebSocket.class);
+                    when(clientSocket.sendText(anyString(),eq(true))).thenReturn(CompletableFuture.completedFuture(clientSocket));
+                    when(clientSocket.sendClose(anyInt(),anyString())).thenReturn(CompletableFuture.completedFuture(clientSocket));
+                    WebSocket.Listener opened = call.getArgument(1);
+                    if (clients.isEmpty()) listener = opened;
+                    clients.add(clientSocket);
+                    listeners.add(opened);
+                    opened.onOpen(clientSocket);
+                    return CompletableFuture.completedFuture(clientSocket);
                 });
             } catch (Exception e) { throw new AssertionError(e); }
         }

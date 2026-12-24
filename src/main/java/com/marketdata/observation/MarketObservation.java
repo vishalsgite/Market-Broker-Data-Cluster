@@ -60,10 +60,11 @@ public record MarketObservation(Scope scope, Delivery delivery, Kind kind, Strin
     @JsonSubTypes({
         @JsonSubTypes.Type(value = Scalar.class, name = "number"),
         @JsonSubTypes.Type(value = Side.class, name = "side"),
+        @JsonSubTypes.Type(value = UnsignedSide.class, name = "side-u32"),
         @JsonSubTypes.Type(value = Text.class, name = "text"),
         @JsonSubTypes.Type(value = Missing.class, name = "missing")
     })
-    public sealed interface Value permits Scalar, Side, Text, Missing {
+    public sealed interface Value permits Scalar, Side, UnsignedSide, Text, Missing {
         default Presence presence() { return Presence.PRESENT; }
     }
     public record Scalar(BigDecimal number) implements Value {
@@ -72,6 +73,16 @@ public record MarketObservation(Scope scope, Delivery delivery, Kind kind, Strin
     }
     public record Side(List<DepthEntry> levels) implements Value {
         public Side { levels = List.copyOf(levels); }
+    }
+    /** Dhan FULL uses uint32. Keep the legacy int32 side type for compatible frames. */
+    public record UnsignedLevel(long quantity, BigDecimal price, int orderCount) {
+        public UnsignedLevel {
+            if (quantity < 0 || quantity > 0xffff_ffffL || price.signum()<0 || orderCount<0 || orderCount>65535)
+                throw new IllegalArgumentException("Invalid depth entry");
+        }
+    }
+    public record UnsignedSide(List<UnsignedLevel> levels) implements Value {
+        public UnsignedSide { levels = List.copyOf(levels); }
     }
     public record Text(String value) implements Value {
         public Text { if (value.isBlank()) throw new IllegalArgumentException("Empty observation"); }
@@ -125,7 +136,8 @@ public record MarketObservation(Scope scope, Delivery delivery, Kind kind, Strin
                 case CORRECTION, WITHDRAWAL, HISTORICAL -> true;
             };
             boolean validType = value instanceof Missing || switch (field) {
-                case BIDS, ASKS -> value instanceof Side;
+                case BIDS, ASKS -> value instanceof Side || value instanceof UnsignedSide
+                        && scope.role()==Role.LIVE && "DHAN".equals(scope.provider());
                 case MARKET_STATUS, CHAIN, REASON -> value instanceof Text;
                 default -> value instanceof Scalar;
             };

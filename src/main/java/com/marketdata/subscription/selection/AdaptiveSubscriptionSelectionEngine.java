@@ -35,6 +35,8 @@ public class AdaptiveSubscriptionSelectionEngine {
     private final SelectionProperties properties;
     private final Clock clock;
     private final RestrictedLiveUniverse restricted;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.dhan.HybridConstituents hybridConstituents;
 
     @Autowired
     public AdaptiveSubscriptionSelectionEngine(
@@ -112,6 +114,10 @@ public class AdaptiveSubscriptionSelectionEngine {
         Set<String> requiredCoverage = new HashSet<>();
 
         discoverBenchmarks(allCandidates, candidateReasons);
+        if (hybridConstituents!=null && (restricted==null || !restricted.enabled())) {
+            for (var equity:hybridConstituents.resolveTargets())
+                allCandidates.put(equity.contractIdentity(),equity);
+        }
         if (restricted != null && restricted.singleUnderlying()) {
             return selectPinned(now, runId, context, masterVersion, allCandidates, candidateReasons);
         }
