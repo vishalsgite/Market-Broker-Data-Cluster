@@ -61,7 +61,7 @@ import java.util.Set;
  *     with a {@code null} sequence are treated as the lowest possible precedence --
  *     see {@link #sequenceValue}).</li>
  *     <li><b>Conflicting equal-sequence / cross-provider records</b>: if two or more
- *     candidates tie at the highest sequence and are NOT value-identical (e.g. two
+ *     candidates tie at any sequence and are NOT value-identical (e.g. two
  *     providers' candles resolved to the same canonical instrument, or a genuine
  *     concurrent-correction race), this is never silently guessed -- {@link #replace}
  *     throws {@link AuthoritativeCandleAmbiguityException} so the caller can route the
@@ -119,13 +119,13 @@ public final class IcebergRowDeltaWriter {
     // Candle-value fields compared to decide whether two candidates tied at the same
     // archive_sequence are a true duplicate (safe to dedup) vs. a genuine conflict
     // (must be classified ambiguous, never silently picked). Deliberately excludes
-    // provenance-only fields (record_id, source_job_id, source_chunk_id, ingested_at):
+    // retry metadata (record_id, source_job_id, backfill source_chunk_id, ingested_at).
     // two independently-archived copies of the identical candle legitimately have
     // different provenance metadata and that alone must never make them "conflicting".
     private static final List<String> VALUE_COMPARISON_FIELDS = List.of(
             "provider", "provider_instrument_token", "exchange", "segment", "trading_symbol",
             "bucket_end_time", "open", "high", "low", "close", "volume", "open_interest",
-            "schema_version"
+            "schema_version", "source_system"
     );
 
     /**
@@ -182,12 +182,6 @@ public final class IcebergRowDeltaWriter {
         }
         Objects.requireNonNull(operationId, "operationId must not be null");
 
-        if (isOperationAlreadyCommitted(table, operationId)) {
-            log.info("IcebergRowDeltaWriter.replace(): operationId={} already committed in an earlier "
-                    + "attempt (recovered after an uncertain outcome); skipping duplicate commit.", operationId);
-            return;
-        }
-
         RuntimeException lastConflict = null;
         for (int attempt = 1; attempt <= MAX_COMMIT_RETRIES; attempt++) {
             // Partition evolution compatibility + concurrent-writer safety: schema/spec and the
@@ -195,6 +189,7 @@ public final class IcebergRowDeltaWriter {
             // never cached across retries, so a concurrent spec change or a concurrent commit
             // that happened since the previous attempt is always seen before we try again.
             table.refresh();
+            var baseSnapshot = table.currentSnapshot();
             Schema schema = table.schema();
             PartitionSpec spec = table.spec();
 
@@ -225,7 +220,12 @@ public final class IcebergRowDeltaWriter {
             // already committed) regress an already-archived correction. Re-evaluated against
             // fresh state on every retry attempt, so a conflicting concurrent commit that just
             // landed is picked up rather than fought against with stale information.
-            List<Record> rowsToApply = dropStaleAgainstCommitted(table, authoritativeRows);
+            List<Record> rowsToApply = dropStaleAgainstCommitted(table, newRows, authoritativeRows);
+            // Recovery by operation ID cannot bypass payload conflict detection.
+            if (isOperationAlreadyCommitted(table, operationId)) {
+                if (!rowsToApply.isEmpty()) throw new IllegalStateException("Reused operation with new rows");
+                return;
+            }
 
             if (rowsToApply.isEmpty()) {
                 log.info("IcebergRowDeltaWriter.replace(): every candidate for partition {} was stale "
@@ -276,8 +276,8 @@ public final class IcebergRowDeltaWriter {
                         .conflictDetectionFilter(conflictDetectionFilter(rowsToApply))
                         .validateNoConflictingDataFiles()
                         .validateNoConflictingDeleteFiles();
-                if (table.currentSnapshot() != null) {
-                    rowDelta.validateFromSnapshot(table.currentSnapshot().snapshotId());
+                if (baseSnapshot != null) {
+                    rowDelta.validateFromSnapshot(baseSnapshot.snapshotId());
                 }
                 rowDelta.commit();
 
@@ -360,35 +360,38 @@ public final class IcebergRowDeltaWriter {
     }
 
     private static Record selectAuthoritativeForKey(String key, List<Record> candidates) {
-        if (candidates.size() == 1) {
-            return candidates.get(0);
+        var versions = new java.util.TreeMap<Integer, Record>();
+        for (var candidate : candidates) {
+            int seq = sequenceValue(candidate);
+            Record prior = versions.putIfAbsent(seq, candidate);
+            if (prior != null && !candleValuesEqual(prior, candidate))
+                throw new AuthoritativeCandleAmbiguityException(key, seq, List.of(prior, candidate));
+            // Independent acquisitions may have equivalent values but different retry IDs.
+            if (prior != null && String.valueOf(candidate.getField("record_id"))
+                    .compareTo(String.valueOf(prior.getField("record_id"))) < 0)
+                versions.put(seq, candidate);
         }
-
-        int maxSequence = candidates.stream().mapToInt(IcebergRowDeltaWriter::sequenceValue).max().orElseThrow();
-        List<Record> tiedAtMax = candidates.stream()
-                .filter(r -> sequenceValue(r) == maxSequence)
-                .toList();
-
-        if (tiedAtMax.size() == 1) {
-            if (candidates.size() > 1) {
-                log.info("Authoritative candle selection: key={} selected archive_sequence={} out of {} candidate(s)",
-                        key, maxSequence, candidates.size());
-            }
-            return tiedAtMax.get(0);
+        java.time.Instant floor = null;
+        for (var version : versions.values()) {
+            var known = knowledge(version);
+            if (known == null) continue; // retrospective evidence only
+            var end = ((java.time.OffsetDateTime) version.getField("bucket_end_time")).toInstant();
+            if (known.isBefore(end) || (floor != null && known.isBefore(floor)))
+                throw new AuthoritativeCandleAmbiguityException(key, sequenceValue(version), candidates);
+            floor = known;
         }
+        return versions.lastEntry().getValue();
+    }
 
-        Record first = tiedAtMax.get(0);
-        boolean allValueIdentical = tiedAtMax.stream().skip(1).allMatch(r -> candleValuesEqual(first, r));
-        if (allValueIdentical) {
-            log.debug("Authoritative candle selection: key={} deduplicated {} identical duplicate record(s) "
-                    + "at archive_sequence={}", key, tiedAtMax.size(), maxSequence);
-            return first;
-        }
-
-        throw new AuthoritativeCandleAmbiguityException(key, maxSequence, tiedAtMax);
+    private static java.time.Instant knowledge(Record row) {
+        Object value = row.getField("known_at_iso");
+        return value == null ? null : java.time.Instant.parse(value.toString());
     }
 
     private static boolean candleValuesEqual(Record a, Record b) {
+        if (!Objects.equals(knowledge(a), knowledge(b))) return false;
+        if ("S1-LIVE-CORRECTION".equalsIgnoreCase((String) a.getField("source_system"))
+                && !Objects.equals(a.getField("source_chunk_id"), b.getField("source_chunk_id"))) return false;
         for (String field : VALUE_COMPARISON_FIELDS) {
             if (a.getField(field) instanceof java.math.BigDecimal left
                     && b.getField(field) instanceof java.math.BigDecimal right
@@ -412,46 +415,28 @@ public final class IcebergRowDeltaWriter {
                 + Objects.toString(row.getField(FIELD_BUCKET_START_TIME), "null");
     }
 
-    /**
-     * Reads back whatever is currently committed for each candidate's equality key and drops
-     * any candidate whose {@code archive_sequence} is not strictly newer (rem-4.3: a crashed
-     * or re-delivered stale correction/backfill event must never regress an already-authoritative
-     * archived row). When neither the incoming candidate nor the committed row carries any
-     * sequence information at all (both legacy / {@code null}), staleness cannot be determined
-     * and the candidate is allowed through unchanged -- identical to this writer's pre-rem-4.3
-     * behavior for that case, so legacy-only data flows are not regressed by this change.
-     */
-    private static List<Record> dropStaleAgainstCommitted(Table table, List<Record> candidates) {
-        Map<String, Integer> committedSequenceByKey = readCommittedSequences(table, candidates);
-
-        List<Record> accepted = new ArrayList<>(candidates.size());
-        for (Record candidate : candidates) {
+    /** Validate equal revisions even below the high water mark. Null is one unknown vintage. */
+    private static List<Record> dropStaleAgainstCommitted(Table table, List<Record> all, List<Record> winners) {
+        Map<String, List<Record>> committed = readCommitted(table, winners);
+        var combined = new LinkedHashMap<String, List<Record>>();
+        for (var row : all) combined.computeIfAbsent(equalityKey(row), k -> new ArrayList<>()).add(row);
+        List<Record> accepted = new ArrayList<>(winners.size());
+        for (var candidate : winners) {
             String key = equalityKey(candidate);
-            Integer committedSeq = committedSequenceByKey.get(key);
-            int committedValue = committedSeq == null ? Integer.MIN_VALUE : committedSeq;
-            int incomingValue = sequenceValue(candidate);
-
-            boolean eitherSideHasSequenceInfo = committedValue > Integer.MIN_VALUE || incomingValue > Integer.MIN_VALUE;
-            if (eitherSideHasSequenceInfo && incomingValue <= committedValue) {
-                log.warn("Authoritative candle selection: dropping stale candidate for key={} "
-                                + "(incoming archive_sequence={}, already-committed archive_sequence={})",
-                        key, incomingValue, committedSeq);
-                continue;
+            var previous = committed.get(key);
+            if (previous != null) {
+                var evidence = combined.get(key);
+                evidence.addAll(previous);
+                selectAuthoritativeForKey(key, evidence); // validate even hidden lower revisions
+                int highest = previous.stream().mapToInt(IcebergRowDeltaWriter::sequenceValue).max().orElseThrow();
+                if (sequenceValue(candidate) <= highest) continue;
             }
             accepted.add(candidate);
         }
         return accepted;
     }
 
-    private static Map<String, Integer> readCommittedSequences(Table table, List<Record> candidates) {
-        // Deliberately filter only on (canonical_instrument_id, candle_interval) -- plain
-        // string equality, always safe to express as an Iceberg literal -- rather than also
-        // including bucket_start_time: the generic data-model Record API stores timestamp
-        // fields as java.time.OffsetDateTime, which Iceberg's Expressions.equal cannot turn
-        // into a literal directly (it expects the type's internal/epoch representation).
-        // Exactness is still enforced below in memory via equalityKey(), which compares the
-        // full (instrument, interval, bucket_start_time) tuple; this filter is purely a
-        // scan-narrowing optimization, not a correctness boundary.
+    private static Map<String, List<Record>> readCommitted(Table table, List<Record> candidates) {
         Set<String> candidateKeys = new java.util.HashSet<>();
         Expression filter = Expressions.alwaysFalse();
         for (Record candidate : candidates) {
@@ -463,18 +448,14 @@ public final class IcebergRowDeltaWriter {
             filter = Expressions.or(filter, keyFilter);
         }
 
-        Map<String, Integer> result = new LinkedHashMap<>();
+        Map<String, List<Record>> result = new LinkedHashMap<>();
         try (CloseableIterable<Record> committed = IcebergGenerics.read(table).where(filter).build()) {
             for (Record row : committed) {
                 String key = equalityKey(row);
                 if (!candidateKeys.contains(key)) {
                     continue;
                 }
-                int seq = sequenceValue(row);
-                // Defensive: should be at most one committed row per key once this writer is the
-                // only writer, but fold to the maximum if more than one is ever found rather than
-                // picking an arbitrary one.
-                result.merge(key, seq, Math::max);
+                result.computeIfAbsent(key, k -> new ArrayList<>()).add(row.copy());
             }
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read currently-committed rows for staleness check", e);

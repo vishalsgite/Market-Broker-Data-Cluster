@@ -40,6 +40,7 @@ class ArchiveVintageTest {
             MasterOverlapTest.migrate(db);
             db.execute(Files.readString(Path.of("src/main/resources/db/migration/V38__historical_archive_outbox.sql")));
             db.execute(Files.readString(Path.of("src/main/resources/db/migration/V58__archive_origin_and_conflict.sql")));
+            db.execute(Files.readString(Path.of("src/main/resources/db/migration/V59__archive_claim_generation.sql")));
             app=new MasterOverlapTest.Run(db.getDataSource());
             var named=new NamedParameterJdbcTemplate(db);
             outbox=new JdbcHistoricalArchiveOutboxRepository(named,

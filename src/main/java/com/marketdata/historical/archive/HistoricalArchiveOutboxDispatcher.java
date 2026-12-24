@@ -78,13 +78,20 @@ public class HistoricalArchiveOutboxDispatcher {
         }
         log.info("Historical archive outbox sweep claimed {} pending row(s) for dispatch", batch.size());
         for (HistoricalArchiveOutboxEntry entry : batch) {
+            if (Thread.currentThread().isInterrupted()) return;
             dispatch(entry);
         }
     }
 
     private void dispatch(HistoricalArchiveOutboxEntry entry) {
+        // Earlier sends in this batch may have used the entire lease.
+        if (!outboxRepository.renew(entry)) {
+            stale(entry, "renewal");
+            return;
+        }
         HistoricalArchiveRecord event = entry.payload();
         try {
+            event.checkCompletion();
             SendResult<String, Object> receipt = kafkaTemplate
                     .send(archiveTopic, event.canonicalInstrumentId(), event)
                     .get(publishAckTimeoutSeconds, TimeUnit.SECONDS);
@@ -94,11 +101,17 @@ public class HistoricalArchiveOutboxDispatcher {
                     event.recordId(), event.canonicalInstrumentId(), event.sourceSystem(),
                     metadata.topic(), metadata.partition(), metadata.offset());
 
-            outboxRepository.markPublished(entry.logicalEventId());
+            if (!outboxRepository.markPublished(entry)) stale(entry, "acknowledgement");
         } catch (Exception e) {
             log.error("Failed to dispatch historical archive outbox row {} (canonical instrument {}, attempt {}): {}",
-                    entry.logicalEventId(), event.canonicalInstrumentId(), entry.attemptCount() + 1, e.toString());
-            outboxRepository.markFailed(entry.logicalEventId(), e.toString(), maxAttempts);
+                    entry.logicalEventId(), event.canonicalInstrumentId(), entry.attemptCount() + 1, e.getClass().getSimpleName());
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (!outboxRepository.markFailed(entry, e.getClass().getSimpleName(), maxAttempts)) stale(entry, "failure");
         }
+    }
+
+    private static void stale(HistoricalArchiveOutboxEntry entry, String operation) {
+        log.warn("Rejected stale archive {} for {} generation {}", operation,
+                entry.logicalEventId(), entry.claimGeneration());
     }
 }

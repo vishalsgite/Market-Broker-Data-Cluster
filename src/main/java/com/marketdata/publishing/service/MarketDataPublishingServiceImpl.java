@@ -155,6 +155,9 @@ public class MarketDataPublishingServiceImpl implements MarketDataPublishingServ
     }
 
     private CompletableFuture<PublishReceipt> publishCandle(CandleBar candle, String traceId, String expected) {
+        if (!candle.hasCompletionEvidence()) {
+            throw new IllegalArgumentException("Final candle requires original closure evidence");
+        }
         if (candle.isSynthetic()) {
             throw new IllegalArgumentException("Synthetic candles cannot be published as finalized market data");
         }

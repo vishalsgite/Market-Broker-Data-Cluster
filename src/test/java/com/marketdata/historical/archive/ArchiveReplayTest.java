@@ -47,7 +47,8 @@ class ArchiveReplayTest {
         int i=f.number();
         int slot=f.slot();
         Instant start=bucket(i);
-        Instant known=start.plusSeconds(new int[]{1,300,600}[rev]).plusNanos(f.nanos());
+        Instant known=start.plusSeconds(new int[]{62,300,600}[rev])
+                .plusNanos((rev==0?123456789:0)+f.nanos());
         var price=BigDecimal.valueOf(f.base());
         var source=new UUID(4,3L*i+rev);
         return new HistoricalArchiveRecord(2,source,new UUID(2026,slot).toString(),"KITE",50000L+slot,
@@ -81,6 +82,7 @@ class ArchiveReplayTest {
                     old.ingestedAt(),LIVE,0);
             dao.insertPending(legacy);
             jdbc.execute(Files.readString(migrations.resolve("V58__archive_origin_and_conflict.sql")));
+            jdbc.execute(Files.readString(migrations.resolve("V59__archive_claim_generation.sql")));
             var view=new ArchiveRevisionHistory(jdbc,json);
             assertEquals(ArchiveRevisionHistory.Status.UNKNOWN_KNOWLEDGE,
                     view.liveAt(new UUID(91,1),"KITE","ONE_MINUTE",EVENT,EVENT.plusSeconds(2000)).status());
@@ -107,6 +109,7 @@ class ArchiveReplayTest {
             checkClock(view);
             assertEquals(7501,jdbc.queryForObject("SELECT count(*) FROM historical_archive_outbox",Integer.class));
             var digest=MessageDigest.getInstance("SHA-256");
+            var ledger=new ArrayList<String>();
             tx.executeWithoutResult(status->{
                 for(var f:fixtures) {
                     Instant b=bucket(f.number());
@@ -136,18 +139,26 @@ class ArchiveReplayTest {
                         assertEquals(r.recordId(),r.sourceChunkId());
                         assertEquals(new UUID(9,revision==0?1:2),r.sourceJobId());
                         assertEquals(b.plusSeconds(900).plusNanos(f.number()),r.ingestedAt());
-                        assertEquals(b.plusSeconds(revision==0?1:revision*300L).plusNanos(f.nanos()),r.knownAt());
+                        assertEquals(b.plusSeconds(revision==0?62:revision*300L)
+                                .plusNanos(f.nanos()+(revision==0?123456789:0)),r.knownAt());
                         assertEquals(close,r.close().intValueExact());
                         assertEquals(f.base(),r.open().intValueExact());
                         assertEquals(f.base()+10,r.high().intValueExact());
                         assertEquals(f.base()-10,r.low().intValueExact());
                         assertEquals(f.volume(),r.volume());
                         assertEquals(f.oi(),r.openInterest());
+                        ledger.add(String.join("|", id.toString(),r.provider(),Long.toString(r.providerInstrumentToken()),
+                            r.tradingSymbol(),r.exchange(),r.segment(),r.interval(),r.bucketStartTime().toString(),
+                            r.bucketEndTime().toString(),r.recordId().toString(),r.sourceJobId().toString(),
+                            r.sourceChunkId().toString(),r.sourceSystem(),Integer.toString(r.archiveSequence()),
+                            r.open().toPlainString(),r.high().toPlainString(),r.low().toPlainString(),r.close().toPlainString(),
+                            Long.toString(r.volume()),String.valueOf(r.openInterest()),r.knownAt().toString(),r.ingestedAt().toString()));
                         digest.update((f.number()+"|"+slot+"|"+revision+"|"+close+"|"+r.volume()+"|"
                                 +r.openInterest()+"|"+r.knownAt().getNano()+"\n").getBytes(StandardCharsets.US_ASCII));
                     }
                 }
             });
+            Files.write(Path.of("target/archive-revisions.psv"),ledger,StandardCharsets.UTF_8);
             System.out.println("A2 LEDGER "+SEED+",10000,7500,7500,10000,"+HexFormat.of().formatHex(digest.digest()));
         }
     }
@@ -161,10 +172,75 @@ class ArchiveReplayTest {
         }
         assertEquals(Arrays.asList(null,100,102,101),observed);
         for(int i=0;i<3;i++) for(int offset:new int[]{-1,0,1}) {
-            Instant cut=EVENT.plusSeconds(new int[]{1,300,600}[i]).plusNanos(offset);
+            Instant cut=EVENT.plusSeconds(new int[]{62,300,600}[i]).plusNanos((i==0?123456789:0)+offset);
             var value=view.liveAt(id,"KITE","ONE_MINUTE",EVENT,cut).value();
+            System.out.println("C1 EDGE "+cut+","+(value==null?"-":value.close()));
             assertEquals(offset<0?i-1:i,value==null?-1:value.archiveSequence());
         }
+        for (Instant early : List.of(EVENT.plusSeconds(1),EVENT.plusSeconds(60).minusNanos(1),EVENT.plusSeconds(60))) {
+            var result=view.liveAt(id,"KITE","ONE_MINUTE",EVENT,early);
+            assertEquals(ArchiveRevisionHistory.Status.BEFORE_KNOWLEDGE,result.status());
+            System.out.println("C1 EDGE "+early+",-");
+        }
+        assertEquals("10:00", EVENT.atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalTime().toString());
         System.out.println("A2 CLOCK absent,100,102,101,9-BOUNDARIES");
+    }
+
+    @Test
+    void populatedClaimGenerationUpgrade(@TempDir Path dir) throws Exception {
+        Path migrations=Path.of("src/main/resources/db/migration");
+        var path=dir.resolve("lease");
+        try (var pg=server(path)) {
+            var ds=pg.getPostgresDatabase();
+            var db=new JdbcTemplate(ds);
+            var dao=new JdbcHistoricalArchiveOutboxRepository(new NamedParameterJdbcTemplate(ds),new JacksonConfig().objectMapper());
+            db.execute(Files.readString(migrations.resolve("V38__historical_archive_outbox.sql")));
+            db.execute(Files.readString(migrations.resolve("V58__archive_origin_and_conflict.sql")));
+            var list=fixtures();
+            for (int i=0;i<5;i++) {
+                var r=input(list.get(i),0);
+                dao.insertPending(r);
+                db.update("UPDATE historical_archive_outbox SET status=?,attempt_count=?,last_attempt_at="
+                        +"clock_timestamp()-?*interval '1 hour' WHERE source_chunk_id=?",
+                        new String[]{"PENDING","DISPATCHING","DISPATCHING","PUBLISHED","FAILED"}[i],i,
+                        i==2?1:0,r.sourceChunkId());
+            }
+            db.execute("INSERT INTO historical_archive_conflict(logical_event_id,original,rejected) "
+                    +"SELECT logical_event_id,payload,payload-'volume' FROM historical_archive_outbox LIMIT 1");
+            db.execute("INSERT INTO historical_archive_origin(logical_event_id,source_job_id,source_chunk_id,record_id) "
+                    +"SELECT logical_event_id,source_job_id,source_chunk_id,source_chunk_id FROM historical_archive_outbox LIMIT 1 "
+                    +"ON CONFLICT DO NOTHING");
+            String inventory="SELECT logical_event_id,status,attempt_count,last_attempt_at,payload::text FROM "
+                    +"historical_archive_outbox ORDER BY logical_event_id";
+            var before=db.queryForList(inventory);
+            var origins=db.queryForList("SELECT * FROM historical_archive_origin");
+            assertFalse(origins.isEmpty());
+            db.execute(Files.readString(migrations.resolve("V59__archive_claim_generation.sql")));
+            assertEquals(before,db.queryForList(inventory));
+            assertEquals(origins,db.queryForList("SELECT * FROM historical_archive_origin"));
+            assertEquals(1,db.queryForObject("SELECT count(*) FROM historical_archive_conflict WHERE original<>rejected",Integer.class));
+        }
+        try (var pg=server(path)) {
+            var dao=new JdbcHistoricalArchiveOutboxRepository(new NamedParameterJdbcTemplate(pg.getPostgresDatabase()),
+                    new JacksonConfig().objectMapper());
+            var claimed=dao.claimBatch(10);
+            assertEquals(List.of(0,2),claimed.stream().map(HistoricalArchiveOutboxEntry::attemptCount).sorted().toList());
+            assertTrue(claimed.stream().allMatch(c -> c.claimGeneration()==1));
+            System.out.println("C1 UPGRADE 5,2,PENDING+expired,origin+conflict-preserved");
+        }
+    }
+
+    @Test
+    void exactCompletionAcrossAllLiveFramesAndProvisionalIsolation() {
+        var close = java.time.ZonedDateTime.of(2026,11,11,15,30,0,0,java.time.ZoneId.of("Asia/Kolkata")).toInstant();
+        for (var frame:com.marketdata.candle.model.TimeFrame.values()) {
+            Instant open = close.minus(frame.getDuration());
+            var p = BigDecimal.TEN;
+            for (boolean closed : List.of(true,false)) for (int offset : new int[]{-1,0,1}) {
+                var bar = new com.marketdata.candle.model.CandleBar(41,open,close,frame,p,p,p,p,
+                        0,null,1,closed,false,close.plusNanos(offset));
+                assertEquals(closed && offset>=0, bar.hasCompletionEvidence());
+            }
+        }
     }
 }

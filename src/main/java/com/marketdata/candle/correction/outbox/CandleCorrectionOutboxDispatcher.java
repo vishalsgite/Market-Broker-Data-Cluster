@@ -125,6 +125,7 @@ public class CandleCorrectionOutboxDispatcher {
             String traceId = resolveTraceId();
             if (entry.finalizedCandle() != null) {
                 var candle = entry.finalizedCandle();
+                if (!candle.hasCompletionEvidence()) throw new IllegalArgumentException("Unproven finalized candle");
                 EventType type = switch (candle.timeFrame()) {
                     case ONE_MINUTE -> EventType.CANDLE_ONE_MINUTE;
                     case FIVE_MINUTE -> EventType.CANDLE_FIVE_MINUTE;
@@ -138,6 +139,9 @@ public class CandleCorrectionOutboxDispatcher {
                 outboxRepository.markPublished(entry.correctionId());
                 return;
             }
+            if (!record.correctedCandle().hasCompletionEvidence() || record.appliedAt() == null
+                    || record.appliedAt().isBefore(record.correctedCandle().bucketEndTime()))
+                throw new IllegalArgumentException("Unproven correction time");
             if (entry.canonicalId() == null || entry.provider() == null)
                 throw new IllegalStateException("Correction lacks original identity evidence");
             EventMetadata metadata = stableMetadata(entry, EventType.CANDLE_CORRECTED, record.instrumentToken(),

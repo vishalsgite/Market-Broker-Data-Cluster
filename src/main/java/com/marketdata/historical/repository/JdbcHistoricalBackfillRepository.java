@@ -387,6 +387,7 @@ public class JdbcHistoricalBackfillRepository implements HistoricalBackfillRepos
         List<HistoricalCandleRecord> orderedCandles = new ArrayList<>(candles.size());
         List<UUID> orderedCanonicalIds = new ArrayList<>(candles.size());
         for (HistoricalCandleRecord c : candles) {
+            c.requireCompletedAt(Instant.now());
             // Phase 3 (R6): resolve canonical identity point-in-time (asOf the candle's own
             // bucket, not "now") using the same R5-fixed resolveCanonicalId(asOf) path used by
             // HistoricalArchiveEventPublisher -- this is the historically-correct resolution,

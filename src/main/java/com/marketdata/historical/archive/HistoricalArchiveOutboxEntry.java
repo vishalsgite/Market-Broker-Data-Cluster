@@ -9,6 +9,7 @@ import java.util.UUID;
 public record HistoricalArchiveOutboxEntry(
         UUID logicalEventId,
         HistoricalArchiveRecord payload,
-        int attemptCount
+        int attemptCount,
+        long claimGeneration
 ) {
 }

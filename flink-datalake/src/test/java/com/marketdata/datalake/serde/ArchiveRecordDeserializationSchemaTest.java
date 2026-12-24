@@ -124,4 +124,40 @@ class ArchiveRecordDeserializationSchemaTest {
         assertThat(collect(new ConsumerRecord<>("archive",0,7L,null,json.writeValueAsBytes(original)))
                 .get(0).isValid()).isFalse();
     }
+
+    @Test
+    void prematureFinalBarMustNotEnterArchive() {
+        var r = sampleRecord();
+        r.setBucketEndTime(r.getBucketStartTime().plusSeconds(60));
+        r.setInterval("ONE_MINUTE");
+        r.setSourceSystem("S1-LIVE-NORMAL");
+        r.setKnownAt(r.getBucketStartTime().plusSeconds(1));
+        var result = com.marketdata.datalake.model.ArchiveRecordValidator.validate(r);
+        System.out.println("C1 VALIDATE " + result);
+        assertThat(result).isPresent();
+    }
+
+    @Test
+    void exactCloseUnknownLegacyAndMalformedClock() throws Exception {
+        var json = ArchiveJsonMapper.get();
+        for (long duration : List.of(60L,180L,300L,600L,900L,1800L,3600L,86400L)) {
+            var candle = sampleRecord();
+            candle.setInterval(duration==86400 ? "DAY" : duration==3600 ? "1h" : (duration/60)+"m");
+            var end = candle.getBucketStartTime().plusSeconds(duration);
+            candle.setBucketEndTime(end);
+            for (int shift : new int[]{-1,0,1}) {
+                candle.setKnownAt(end.plusNanos(shift));
+                var result = collect(new ConsumerRecord<>("archive",0,0,null,json.writeValueAsBytes(candle))).get(0);
+                assertThat(result.isValid()).isEqualTo(shift>=0);
+            }
+            var raw = json.valueToTree(candle);
+            var node = (com.fasterxml.jackson.databind.node.ObjectNode)raw;
+            node.put("knownAt","not-a-clock");
+            assertThat(collect(new ConsumerRecord<>("archive",0,0,null,json.writeValueAsBytes(node))).get(0).isValid()).isFalse();
+            node.remove("knownAt");
+            var old = collect(new ConsumerRecord<>("archive",0,0,null,json.writeValueAsBytes(node))).get(0);
+            assertThat(old.isValid()).isTrue();
+            assertThat(old.record().getKnownAt()).isNull();
+        }
+    }
 }

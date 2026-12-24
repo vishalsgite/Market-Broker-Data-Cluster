@@ -41,7 +41,8 @@ public class JdbcHistoricalArchiveOutboxRepository implements HistoricalArchiveO
                 return new HistoricalArchiveOutboxEntry(
                         UUID.fromString(rs.getString("logical_event_id")),
                         payload,
-                        rs.getInt("attempt_count")
+                        rs.getInt("attempt_count"),
+                        rs.getLong("claim_generation")
                 );
             } catch (Exception e) {
                 throw new SQLException("Failed to deserialize historical_archive_outbox payload for logical_event_id="
@@ -53,6 +54,7 @@ public class JdbcHistoricalArchiveOutboxRepository implements HistoricalArchiveO
     @Override
     @Transactional
     public void insertPending(HistoricalArchiveRecord record) {
+        record.checkCompletion();
         UUID logicalEventId = HistoricalArchiveRecord.computeLogicalEventId(
                 record.canonicalInstrumentId(), record.provider(), record.interval(),
                 record.bucketStartTime(), record.sourceSystem(), record.archiveSequence());
@@ -152,16 +154,17 @@ public class JdbcHistoricalArchiveOutboxRepository implements HistoricalArchiveO
     public List<HistoricalArchiveOutboxEntry> claimBatch(int limit) {
         String sql = """
             UPDATE historical_archive_outbox
-            SET status = 'DISPATCHING', last_attempt_at = now()
+            SET status = 'DISPATCHING', last_attempt_at = clock_timestamp(),
+                claim_generation = claim_generation + 1
             WHERE logical_event_id IN (
                 SELECT logical_event_id FROM historical_archive_outbox
                 WHERE status = 'PENDING'
-                   OR (status = 'DISPATCHING' AND last_attempt_at < now() - INTERVAL '%s')
+                   OR (status = 'DISPATCHING' AND (last_attempt_at IS NULL OR last_attempt_at <= clock_timestamp() - INTERVAL '%s'))
                 ORDER BY created_at ASC
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
             )
-            RETURNING logical_event_id, payload, attempt_count
+            RETURNING logical_event_id, payload, attempt_count, claim_generation
         """.formatted(STALE_LEASE_INTERVAL);
         MapSqlParameterSource params = new MapSqlParameterSource().addValue("limit", limit);
         return jdbcTemplate.query(sql, params, rowMapper);
@@ -172,43 +175,54 @@ public class JdbcHistoricalArchiveOutboxRepository implements HistoricalArchiveO
     public Optional<HistoricalArchiveOutboxEntry> claimByLogicalEventId(UUID logicalEventId) {
         String sql = """
             UPDATE historical_archive_outbox
-            SET status = 'DISPATCHING', last_attempt_at = now()
+            SET status = 'DISPATCHING', last_attempt_at = clock_timestamp(),
+                claim_generation = claim_generation + 1
             WHERE logical_event_id = :id
-              AND (status = 'PENDING' OR (status = 'DISPATCHING' AND last_attempt_at < now() - INTERVAL '%s'))
-            RETURNING logical_event_id, payload, attempt_count
+              AND (status = 'PENDING' OR (status = 'DISPATCHING' AND (last_attempt_at IS NULL OR last_attempt_at <= clock_timestamp() - INTERVAL '%s')))
+            RETURNING logical_event_id, payload, attempt_count, claim_generation
         """.formatted(STALE_LEASE_INTERVAL);
         MapSqlParameterSource params = new MapSqlParameterSource().addValue("id", logicalEventId);
         List<HistoricalArchiveOutboxEntry> result = jdbcTemplate.query(sql, params, rowMapper);
         return result.isEmpty() ? Optional.empty() : Optional.of(result.getFirst());
     }
 
-    @Override
-    @Transactional
-    public void markPublished(UUID logicalEventId) {
-        String sql = """
-            UPDATE historical_archive_outbox
-            SET status = 'PUBLISHED', published_at = now()
-            WHERE logical_event_id = :id
-        """;
-        jdbcTemplate.update(sql, new MapSqlParameterSource().addValue("id", logicalEventId));
+    // Use database wall time even inside long transactions. An expired lease cannot be revived.
+    private static final String OWNED = """
+            WHERE logical_event_id = :id AND status = 'DISPATCHING'
+              AND claim_generation = :generation AND claim_generation > 0
+              AND last_attempt_at > clock_timestamp() - INTERVAL '%s'
+            """.formatted(STALE_LEASE_INTERVAL);
+
+    private static MapSqlParameterSource owner(HistoricalArchiveOutboxEntry claim) {
+        return new MapSqlParameterSource("id", claim.logicalEventId())
+                .addValue("generation", claim.claimGeneration());
     }
 
     @Override
     @Transactional
-    public void markFailed(UUID logicalEventId, String error, int maxAttempts) {
-        String truncatedError = error == null ? null : error.substring(0, Math.min(error.length(), 2000));
-        String sql = """
-            UPDATE historical_archive_outbox
-            SET attempt_count = attempt_count + 1,
-                last_error = :error,
-                status = CASE WHEN attempt_count + 1 >= :maxAttempts THEN 'FAILED' ELSE 'PENDING' END
-            WHERE logical_event_id = :id
-        """;
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("id", logicalEventId)
-                .addValue("error", truncatedError)
-                .addValue("maxAttempts", maxAttempts);
-        jdbcTemplate.update(sql, params);
+    public boolean renew(HistoricalArchiveOutboxEntry claim) {
+        return jdbcTemplate.update("""
+                UPDATE historical_archive_outbox SET last_attempt_at = clock_timestamp()
+                """ + OWNED, owner(claim)) == 1;
+    }
+
+    @Override
+    @Transactional
+    public boolean markPublished(HistoricalArchiveOutboxEntry claim) {
+        return jdbcTemplate.update("""
+                UPDATE historical_archive_outbox SET status = 'PUBLISHED', published_at = clock_timestamp()
+                """ + OWNED, owner(claim)) == 1;
+    }
+
+    @Override
+    @Transactional
+    public boolean markFailed(HistoricalArchiveOutboxEntry claim, String error, int maxAttempts) {
+        String truncated = error == null ? null : error.substring(0, Math.min(error.length(), 2000));
+        return jdbcTemplate.update("""
+                UPDATE historical_archive_outbox
+                   SET attempt_count = attempt_count + 1, last_error = :error,
+                       status = CASE WHEN attempt_count + 1 >= :maxAttempts THEN 'FAILED' ELSE 'PENDING' END
+                """ + OWNED, owner(claim).addValue("error", truncated).addValue("maxAttempts", maxAttempts)) == 1;
     }
 
     @Override

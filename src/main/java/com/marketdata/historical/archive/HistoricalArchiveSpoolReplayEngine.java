@@ -146,6 +146,7 @@ public class HistoricalArchiveSpoolReplayEngine {
         if (!node.path("volume").isIntegralNumber() || !node.path("volume").canConvertToLong())
             throw new IllegalArgumentException("Missing legacy volume");
         HistoricalArchiveRecord record = objectMapper.readValue(line, HistoricalArchiveRecord.class);
+        record.checkCompletion();
         if (record.canonicalInstrumentId()==null || record.canonicalInstrumentId().isBlank()
                 || record.provider()==null || record.provider().isBlank() || record.ingestedAt()==null
                 || record.schemaVersion()<1 || record.schemaVersion()>HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION)

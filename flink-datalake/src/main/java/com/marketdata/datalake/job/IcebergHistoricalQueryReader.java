@@ -95,8 +95,8 @@ public final class IcebergHistoricalQueryReader {
         // of reading and materializing every file for the instrument/interval regardless of how
         // far outside [from, to) its rows fall. The exact in-memory check below is retained as a
         // correctness backstop (residual row-level filtering), not removed by this pushdown.
-        long fromMicros = Math.multiplyExact(spec.from().toEpochMilli(), 1000L);
-        long toMicros = Math.multiplyExact(spec.to().toEpochMilli(), 1000L);
+        long fromMicros = firstRepresentableMicros(spec.from());
+        long toMicros = firstRepresentableMicros(spec.to());
         org.apache.iceberg.expressions.Expression filter = Expressions.and(
                 Expressions.and(
                         Expressions.equal("canonical_instrument_id", spec.canonicalInstrumentId()),
@@ -111,6 +111,7 @@ public final class IcebergHistoricalQueryReader {
             scanBuilder = scanBuilder.useSnapshot(resolvedSnapshotId);
         } else if (table.currentSnapshot() != null) {
             resolvedSnapshotId = table.currentSnapshot().snapshotId();
+            scanBuilder = scanBuilder.useSnapshot(resolvedSnapshotId);
         }
 
         List<Record> matchedRecords = new ArrayList<>();
@@ -145,6 +146,12 @@ public final class IcebergHistoricalQueryReader {
             truncated = true;
         }
         return new QueryOutcome(matched, truncated, resolvedSnapshotId);
+    }
+
+    // For [from,to) on a microsecond grid both search bounds must round upward.
+    private static long firstRepresentableMicros(Instant instant) {
+        return Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1_000_000L),
+                (instant.getNano() + 999L) / 1000L);
     }
 
     private static QueryRow toQueryRow(Record row) {

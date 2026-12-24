@@ -31,7 +31,7 @@ public class ArchiveRevisionHistory {
                 SELECT payload::text, revision, source_system, logical_event_id
                   FROM historical_archive_outbox
                  WHERE canonical_instrument_id=? AND provider=? AND timeframe=? AND bucket_start_time=?
-                   AND source_system IN (?,?) ORDER BY revision DESC
+                   AND source_system IN (?,?) ORDER BY revision ASC
                 """, (rs, n) -> {
             try {
                 var row = json.readValue(rs.getString(1), HistoricalArchiveRecord.class);
@@ -49,25 +49,31 @@ public class ArchiveRevisionHistory {
         }, canonical, provider, interval, Timestamp.from(bucket), HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL,
                 HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_CORRECTION);
         HistoricalArchiveRecord winner = null;
-        Status missing = Status.NO_EVIDENCE;
+        HistoricalArchiveRecord previous = null;
         for (var r : candidates) {
             // PostgreSQL may index two nanosecond keys at one microsecond.
             if (!bucket.equals(r.bucketStartTime())) continue;
-            if (r.knownAt() == null) return new View(Status.UNKNOWN_KNOWLEDGE,null);
-            if (r.knownAt().isAfter(cutoff)) {
-                missing = Status.BEFORE_KNOWLEDGE;
-                continue;
+            if (r.knownAt() == null) return new View(Status.UNKNOWN_KNOWLEDGE, null);
+            try {
+                r.checkCompletion();
+            } catch (IllegalArgumentException impossible) {
+                return new View(Status.CONFLICT, null);
             }
-            if ((r.archiveSequence()==0) != HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL.equals(r.sourceSystem())
-                    || r.archiveSequence()<0 || r.knownAt().isBefore(bucket))
-                return new View(Status.CONFLICT,null);
-            if (winner == null) winner = r;
-            else if (winner.archiveSequence() == r.archiveSequence()
-                    || !winner.bucketEndTime().equals(r.bucketEndTime())
-                    || winner.providerInstrumentToken()!=r.providerInstrumentToken()
-                    || !winner.exchange().equals(r.exchange()) || !winner.segment().equals(r.segment()))
-                return new View(Status.CONFLICT,null);
+            // Validate the chain before applying the cutoff. A backdated higher revision
+            // must not win merely because its real predecessor is still in the future.
+            if ((r.archiveSequence() == 0) != HistoricalArchiveRecord.SOURCE_SYSTEM_LIVE_NORMAL.equals(r.sourceSystem())
+                    || r.archiveSequence() != (previous == null ? 0 : previous.archiveSequence() + 1)
+                    || previous != null && (r.knownAt().isBefore(previous.knownAt())
+                        || !previous.bucketEndTime().equals(r.bucketEndTime())
+                        || previous.providerInstrumentToken() != r.providerInstrumentToken()
+                        || !Objects.equals(previous.tradingSymbol(), r.tradingSymbol())
+                        || !Objects.equals(previous.exchange(), r.exchange())
+                        || !Objects.equals(previous.segment(), r.segment())))
+                return new View(Status.CONFLICT, null);
+            previous = r;
+            if (!r.knownAt().isAfter(cutoff)) winner = r;
         }
-        return winner == null ? new View(missing,null) : new View(Status.AVAILABLE,winner);
+        if (winner != null) return new View(Status.AVAILABLE, winner);
+        return new View(previous == null ? Status.NO_EVIDENCE : Status.BEFORE_KNOWLEDGE, null);
     }
 }

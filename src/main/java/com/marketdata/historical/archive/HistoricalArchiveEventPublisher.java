@@ -73,6 +73,7 @@ public class HistoricalArchiveEventPublisher {
         ProviderName provider = ProviderName.valueOf(candle.sourceProvider());
         var instrument = requireIdentity(provider, candle.instrumentToken(), candle.bucketStartTime(),
                 candle.bucketEndTime(), persistedIdentity);
+        candle.requireCompletedAt(Instant.now());
         recordAndDispatch(new HistoricalArchiveRecord(HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,
                 UUID.randomUUID(), instrument.canonicalInstrumentId().toString(), provider.name(),
                 candle.instrumentToken(), instrument.exchange(), instrument.segment(), instrument.tradingSymbol(),
@@ -125,6 +126,9 @@ public class HistoricalArchiveEventPublisher {
 
     private HistoricalArchiveRecord liveRecord(CandleBar bar, UUID pinned, ProviderName provider,
                                                 UUID eventId, int sequence, Instant available) {
+        if (!bar.hasCompletionEvidence() || available == null || available.isBefore(bar.bucketEndTime())) {
+            throw new IllegalArgumentException("Final live candle needs original completion evidence");
+        }
         var instrument = requireIdentity(provider, bar.instrumentToken(), bar.bucketStartTime(), bar.bucketEndTime(), pinned);
         boolean corrected = sequence > 0;
         return new HistoricalArchiveRecord(HistoricalArchiveRecord.CURRENT_SCHEMA_VERSION,

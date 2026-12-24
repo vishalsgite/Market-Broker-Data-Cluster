@@ -266,7 +266,7 @@ class IcebergRowDeltaWriterTest {
     }
 
     @Test
-    void replaceAllowsOverwriteWhenBothCommittedAndIncomingAreLegacyWithNoSequenceInfo() throws Exception {
+    void replaceRejectsConflictWhenBothCommittedAndIncomingAreLegacyWithNoSequenceInfo() throws Exception {
         Table table = bootstrapTable();
         OffsetDateTime bucketStart = OffsetDateTime.of(2024, 1, 2, 9, 15, 0, 0, ZoneOffset.UTC);
 
@@ -274,15 +274,16 @@ class IcebergRowDeltaWriterTest {
         IcebergRowDeltaWriter.replace(table, List.of(legacyOriginal));
         table.refresh();
 
-        // Neither side carries any sequence information -- staleness cannot be determined,
-        // so (matching this writer's pre-rem-4.3 behavior) the replace proceeds.
+        // Missing revision evidence cannot authorize a financially different replacement.
         Record legacyReplacement = newRow(table.schema(), "CANON-1", "KITE", "1m", bucketStart, new BigDecimal("60.0000"), null);
-        IcebergRowDeltaWriter.replace(table, List.of(legacyReplacement));
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> IcebergRowDeltaWriter.replace(table, List.of(legacyReplacement)))
+                .isInstanceOf(AuthoritativeCandleAmbiguityException.class);
 
         table.refresh();
         List<Record> rows = scanAll(table);
         assertThat(rows).hasSize(1);
-        assertThat(rows.get(0).getField("close")).isEqualTo(new BigDecimal("60.0000"));
+        assertThat(rows.get(0).getField("close")).isEqualTo(new BigDecimal("50.0000"));
     }
 
     // ---- rem-4.4: durable operation identity / recovery / concurrent writer safety ------
@@ -364,5 +365,59 @@ class IcebergRowDeltaWriterTest {
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).getField("archive_sequence")).isEqualTo(2);
         assertThat(rows.get(0).getField("close")).isEqualTo(new BigDecimal("99.0000"));
+    }
+
+    @Test
+    void conflictingClocksAndLineageAreNeverRetries() throws Exception {
+        Table table = bootstrapTable();
+        OffsetDateTime start = OffsetDateTime.parse("2026-11-11T04:30:00Z");
+        var fields = List.of("known_at_iso","source_system","provider","provider_instrument_token","close");
+        var changes = List.of("2026-11-11T04:31:02.123456790Z","S1-LIVE-CORRECTION","DHAN",124L,new BigDecimal("101.0000"));
+        var original = newRow(table.schema(),"C","1m",start,new BigDecimal("100.0000"),0);
+        original.setField("known_at_iso","2026-11-11T04:31:02.123456789Z");
+        original.setField("source_system","S1-LIVE-NORMAL");
+        IcebergRowDeltaWriter.replace(table,List.of(original));
+        var outcomes = new ArrayList<String>();
+        for (int i=0; i<fields.size(); i++) {
+            var other = original.copy();
+            other.setField(fields.get(i),changes.get(i));
+            for (var rows : List.of(List.of(original,other),List.of(other,original),List.of(other))) {
+                try {
+                    IcebergRowDeltaWriter.replace(table,rows);
+                    outcomes.add("silent");
+                } catch (AuthoritativeCandleAmbiguityException expected) {
+                    outcomes.add("conflict");
+                }
+            }
+        }
+        System.out.println("C1 ICE "+outcomes);
+        assertThat(outcomes).containsOnly("conflict");
+        assertThat(scanAll(table)).hasSize(1);
+    }
+
+    @Test
+    void hiddenRevisionCorrectionLineageAndReusedOperationMustAgree() throws Exception {
+        Table table=bootstrapTable();
+        var start=OffsetDateTime.parse("2026-11-11T04:30:00Z");
+        var first=newRow(table.schema(),"Q","1m",start,new BigDecimal("100.0000"),1);
+        first.setField("source_system","S1-LIVE-CORRECTION");
+        first.setField("known_at_iso","2026-11-11T04:35:00Z");
+        var retry=first.copy();
+        retry.setField("known_at_iso","2026-11-11T10:05:00+05:30");
+        var conflict=first.copy();
+        conflict.setField("source_chunk_id",new UUID(8,3).toString());
+        var next=first.copy();
+        next.setField("archive_sequence",2);
+        next.setField("known_at_iso","2026-11-11T04:36:00Z");
+        IcebergRowDeltaWriter.replace(table,List.of(first),"op-1");
+        IcebergRowDeltaWriter.replace(table,List.of(retry),"op-1");
+        for (var candidate:List.of(List.of(conflict),List.of(conflict,next),List.of(next,first,conflict))) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> IcebergRowDeltaWriter.replace(table,candidate,"op-1"))
+                    .isInstanceOf(AuthoritativeCandleAmbiguityException.class);
+        }
+        next.setField("known_at_iso","2026-11-11T04:34:00Z");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> IcebergRowDeltaWriter.replace(table,List.of(next)))
+                .isInstanceOf(AuthoritativeCandleAmbiguityException.class);
+        assertThat(scanAll(table)).hasSize(1);
     }
 }

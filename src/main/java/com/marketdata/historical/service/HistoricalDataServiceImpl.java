@@ -157,9 +157,10 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
             return List.of();
         }
 
+        Instant received = Instant.now();
         Instant previous = null;
         for (var bar : rawCandles) {
-            if (!provider.name().equals(bar.sourceProvider()) || bar.instrumentToken() != instrumentToken
+            if (bar.bucketEndTime().isAfter(received) || !provider.name().equals(bar.sourceProvider()) || bar.instrumentToken() != instrumentToken
                     || bar.interval() != HistoricalInterval.MINUTE || bar.bucketStartTime().isBefore(from)
                     || bar.bucketEndTime().isAfter(to) || (previous != null && previous.isAfter(bar.bucketStartTime()))) {
                 throw new InvalidHistoricalRequestException("Inconsistent synchronous gap response");
@@ -190,7 +191,7 @@ public class HistoricalDataServiceImpl implements HistoricalDataService {
                     1,
                     true,
                     false,
-                    Instant.now()
+                    received
             ));
         }
 

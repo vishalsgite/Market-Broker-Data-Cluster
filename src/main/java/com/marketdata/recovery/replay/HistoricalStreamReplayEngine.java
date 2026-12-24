@@ -69,6 +69,8 @@ public class HistoricalStreamReplayEngine implements ReplayEngine {
                 var stored = new CandleBar(bar.instrumentToken(), bar.bucketStartTime(), bar.bucketEndTime(),
                         bar.timeFrame(), bar.open(), bar.high(), bar.low(), bar.close(), bar.volume(), bar.openInterest(),
                         bar.tickCount(), bar.isClosed(), bar.isSynthetic(), evidence.storedAt());
+                if (!stored.hasCompletionEvidence())
+                    throw new IllegalStateException("Incomplete replay candle");
                 await(publishingService.publishPinnedCandle(stored, traceId, evidence.canonical().toString()));
                 candlesReplayed++;
             }

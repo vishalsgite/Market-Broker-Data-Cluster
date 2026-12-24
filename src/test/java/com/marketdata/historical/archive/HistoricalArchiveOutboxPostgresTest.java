@@ -135,7 +135,7 @@ class HistoricalArchiveOutboxPostgresTest {
     @BeforeEach
     void setUp() {
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("TRUNCATE TABLE historical_archive_outbox");
+        jdbc.execute("TRUNCATE historical_archive_outbox, historical_archive_conflict, historical_archive_origin");
 
         ObjectMapper objectMapper = new ObjectMapper();
         objectMapper.registerModule(new JavaTimeModule());
@@ -244,7 +244,7 @@ class HistoricalArchiveOutboxPostgresTest {
         // Still within the lease window: a concurrent sweep must not re-claim it.
         assertTrue(repository.claimBatch(10).isEmpty());
 
-        repository.markPublished(firstClaim.getFirst().logicalEventId());
+        assertTrue(repository.markPublished(firstClaim.getFirst()));
         assertTrue(repository.claimBatch(10).isEmpty(), "a PUBLISHED row must never be re-claimed");
     }
 
@@ -320,8 +320,7 @@ class HistoricalArchiveOutboxPostgresTest {
         }
 
         UUID oneId = logicalIds.get(backlogSize / 2);
-        assertTrue(repository.claimByLogicalEventId(oneId).isPresent());
-        repository.markPublished(oneId);
+        assertTrue(repository.markPublished(repository.claimByLogicalEventId(oneId).orElseThrow()));
 
         assertEquals("PUBLISHED", jdbc.queryForObject(
                 "SELECT status FROM historical_archive_outbox WHERE logical_event_id = ?", String.class, oneId));
@@ -370,10 +369,10 @@ class HistoricalArchiveOutboxPostgresTest {
         // acknowledged, simulating an in-flight or failed publish).
         for (int i = 0; i < 97; i++) {
             UUID id = logicalIds.get(i);
-            repository.claimByLogicalEventId(id);
-            repository.markPublished(id);
+            var owner = repository.claimByLogicalEventId(id).orElseThrow();
+            assertTrue(repository.markPublished(owner));
             // Duplicate acknowledgement of the SAME observation must not inflate the count.
-            repository.markPublished(id);
+            assertFalse(repository.markPublished(owner));
         }
 
         Optional<ArchivePublicationCounts> counts = repository.countsForJob(jobId);
@@ -447,5 +446,127 @@ class HistoricalArchiveOutboxPostgresTest {
             else assertTrue(counts.isEmpty());
         }
         System.out.println("A2 CONCURRENT 8,1,3,4");
+    }
+
+    private static HistoricalArchiveRecord timed(int revision, Instant known) {
+        var r = ArchiveReplayTest.input(ArchiveReplayTest.fixtures().getFirst(), revision);
+        return new HistoricalArchiveRecord(r.schemaVersion(), r.recordId(), r.canonicalInstrumentId(),
+                r.provider(), r.providerInstrumentToken(), r.exchange(), r.segment(), r.tradingSymbol(),
+                r.interval(), r.bucketStartTime(), r.bucketEndTime(), r.open(), r.high(), r.low(),
+                r.close(), r.volume(), r.openInterest(), r.sourceJobId(), r.sourceChunkId(), r.ingestedAt(),
+                r.sourceSystem(), revision, known);
+    }
+
+    private ArchiveRevisionHistory.View at(Instant cutoff) {
+        return new ArchiveRevisionHistory(jdbc, new ObjectMapper().registerModule(new JavaTimeModule()))
+                .liveAt(new UUID(2026,4), "KITE", "ONE_MINUTE", ArchiveReplayTest.EVENT, cutoff);
+    }
+
+    @Test
+    void legacyCompletedCandleCannotLeak() throws Exception {
+        Instant start = ArchiveReplayTest.EVENT;
+        repository.insertPending(timed(0, start.plusSeconds(60)));
+        var invalid = timed(0, start.plusSeconds(1));
+        String json = new ObjectMapper().registerModule(new JavaTimeModule()).writeValueAsString(invalid);
+        jdbc.update("UPDATE historical_archive_outbox SET payload=CAST(? AS jsonb)", json);
+        var outcomes = java.util.stream.IntStream.of(0,1,59,60,120).mapToObj(s -> at(start.plusSeconds(s))).toList();
+        System.out.println("C1 CLOCK " + outcomes.stream().map(v -> v.status()+"/"+
+                (v.value()==null?"-":v.value().close())).toList());
+        assertTrue(outcomes.stream().allMatch(v -> v.value()==null));
+        assertThrows(IllegalArgumentException.class, () -> repository.insertPending(invalid));
+    }
+
+    @Test
+    void staleClaimDoesNotChangeSuccessor() throws Exception {
+        var results = new java.util.ArrayList<String>();
+        for (int n : new int[]{0,9,2,3}) {
+            jdbc.execute("TRUNCATE historical_archive_outbox");
+            repository.insertPending(timed(0, ArchiveReplayTest.EVENT.plusSeconds(60)));
+            var ready = new CountDownLatch(1);
+            var resume = new CountDownLatch(1);
+            try (var workers = Executors.newSingleThreadExecutor()) {
+                var late = workers.submit(() -> {
+                    var a = repository.claimBatch(1).getFirst();
+                    ready.countDown();
+                    if (!resume.await(15, TimeUnit.SECONDS)) throw new AssertionError("successor stalled");
+                    assertFalse(repository.renew(a));
+                    if (n==0 || n==9) assertFalse(repository.markFailed(a, "late",10));
+                    else assertFalse(repository.markPublished(a));
+                    return a;
+                });
+                try {
+                    assertTrue(ready.await(15,TimeUnit.SECONDS));
+                    var id = jdbc.queryForObject("UPDATE historical_archive_outbox SET attempt_count=?, "
+                            +"last_attempt_at=clock_timestamp()-interval '1 day' RETURNING logical_event_id",UUID.class,n);
+                    var b = repository.claimByLogicalEventId(id).orElseThrow();
+                    assertEquals(2L,b.claimGeneration());
+                    if (n==2) assertTrue(repository.markFailed(b,"successor",10));
+                    else if (n!=3) assertTrue(repository.markPublished(b));
+                } finally {
+                    resume.countDown();
+                }
+                late.get(15,TimeUnit.SECONDS);
+            }
+            results.add(jdbc.queryForObject("SELECT status||'/'||attempt_count||'/'||coalesce(last_error,'-') "
+                    +"FROM historical_archive_outbox",String.class));
+        }
+        System.out.println("C1 RACE "+results);
+        assertEquals(List.of("PUBLISHED/0/-","PUBLISHED/9/-","PENDING/3/successor","DISPATCHING/3/-"),results);
+    }
+
+    @Test
+    void chainRequiresPrefixAndMonotoneOriginalEvidence() {
+        var end = ArchiveReplayTest.EVENT.plusSeconds(60);
+        repository.insertPending(timed(0,end));
+        assertNull(at(end.minusNanos(1)).value());
+        assertEquals(100,at(end).value().close().intValueExact());
+        repository.insertPending(timed(2,end.plusSeconds(20)));
+        assertEquals(ArchiveRevisionHistory.Status.CONFLICT,at(end.plusSeconds(20)).status());
+        repository.insertPending(timed(1,end.plusSeconds(20)));
+        assertEquals(100,at(end.plusSeconds(20).minusNanos(1)).value().close().intValueExact());
+        assertEquals(101,at(end.plusSeconds(20)).value().close().intValueExact());
+        assertThrows(RuntimeException.class,()->repository.insertPending(timed(2,end.plusSeconds(21))));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM historical_archive_conflict WHERE original<>rejected",Integer.class));
+        jdbc.execute("TRUNCATE historical_archive_outbox");
+        repository.insertPending(timed(0,end.plusSeconds(10)));
+        repository.insertPending(timed(1,end.plusSeconds(9)));
+        for (var t:List.of(end.plusSeconds(9),end.plusSeconds(10),end.plusSeconds(11)))
+            assertEquals(ArchiveRevisionHistory.Status.CONFLICT,at(t).status());
+        jdbc.execute("TRUNCATE historical_archive_outbox");
+        repository.insertPending(timed(0,null));
+        assertEquals(ArchiveRevisionHistory.Status.UNKNOWN_KNOWLEDGE,at(end.plusSeconds(800)).status());
+    }
+
+    @Test
+    void leaseExpiresBeforeSendAndBeforeBothCompletions() {
+        repository.insertPending(timed(0,ArchiveReplayTest.EVENT.plusSeconds(61)));
+        var a=repository.claimBatch(1).getFirst();
+        assertTrue(repository.renew(a));
+        jdbc.update("UPDATE historical_archive_outbox SET last_attempt_at=clock_timestamp()-interval '1 day'");
+        assertFalse(repository.renew(a));
+        assertFalse(repository.markPublished(a));
+        assertFalse(repository.markFailed(a,"expired",1));
+        var b=repository.claimBatch(1).getFirst();
+        assertEquals(a.claimGeneration()+1,b.claimGeneration());
+        assertTrue(repository.markFailed(b,"current",1));
+        assertFalse(repository.markPublished(a));
+        assertFalse(repository.markPublished(b));
+        assertTrue(repository.claimByLogicalEventId(a.logicalEventId()).isEmpty());
+        assertEquals("FAILED",jdbc.queryForObject("SELECT status FROM historical_archive_outbox",String.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void expiredBatchTailIsNotSent() {
+        repository.insertPending(timed(0, ArchiveReplayTest.EVENT.plusSeconds(61)));
+        var batch = repository.claimBatch(1);
+        jdbc.update("UPDATE historical_archive_outbox SET last_attempt_at=clock_timestamp()-interval '1 hour'");
+        var stale = org.mockito.Mockito.spy(repository);
+        org.mockito.Mockito.doReturn(batch).when(stale).claimBatch(1);
+        var kafka = org.mockito.Mockito.mock(org.springframework.kafka.core.KafkaTemplate.class);
+        var config = new com.marketdata.config.kafka.KafkaTopicProperties("t","m","d","e");
+        new HistoricalArchiveOutboxDispatcher(stale,kafka,config,3,1,2).sweepPending();
+        org.mockito.Mockito.verifyNoInteractions(kafka);
+        assertEquals(2L,repository.claimBatch(1).getFirst().claimGeneration());
     }
 }

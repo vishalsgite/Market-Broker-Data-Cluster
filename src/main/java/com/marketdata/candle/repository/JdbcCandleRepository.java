@@ -94,6 +94,7 @@ public class JdbcCandleRepository implements CandleRepository {
             TimeFrame tf = resolveTimeFrame(tfCode);
             boolean isSynthetic = rs.getBoolean("is_synthetic");
 
+            var stored = rs.getTimestamp("source_updated_at");
             return new CandleBar(
                     rs.getLong("instrument_token"),
                     bucket,
@@ -108,7 +109,7 @@ public class JdbcCandleRepository implements CandleRepository {
                     rs.getInt("tick_count"),
                     rs.getBoolean("is_closed"),
                     isSynthetic,
-                    Instant.now()
+                    stored == null ? null : stored.toInstant()
             );
         }
     };
@@ -228,6 +229,8 @@ public class JdbcCandleRepository implements CandleRepository {
         List<CandleBar> orderedCandles = new ArrayList<>(candles.size());
         List<UUID> orderedCanonicalIds = new ArrayList<>(candles.size());
         for (CandleBar c : candles) {
+            if (c.isClosed() && !c.hasCompletionEvidence())
+                throw new IllegalArgumentException("Unproven candle closure");
             TimeFrame tf = c.timeFrame() != null ? c.timeFrame() : TimeFrame.ONE_MINUTE;
             // Phase 3 (R6): resolve canonical identity from the same read-optimized,
             // in-memory cache already used for Kafka partitioning and tick persistence
@@ -417,6 +420,8 @@ public class JdbcCandleRepository implements CandleRepository {
     @Override
     @Transactional
     public int applyCorrection(CandleBar correctedCandle) {
+        if (!correctedCandle.hasCompletionEvidence())
+            throw new IllegalArgumentException("Cannot correct with an incomplete candle");
         TimeFrame tf = correctedCandle.timeFrame() != null ? correctedCandle.timeFrame() : TimeFrame.ONE_MINUTE;
         String sql = """
             UPDATE market_candles_1m SET

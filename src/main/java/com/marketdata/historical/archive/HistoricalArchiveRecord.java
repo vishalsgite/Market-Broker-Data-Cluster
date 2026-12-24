@@ -132,4 +132,20 @@ public record HistoricalArchiveRecord(
                 bucketStartTime.toString(), sourceSystem, Integer.toString(revision));
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
+
+    /** Unknown source availability remains archival evidence only. Never substitute ingestion time. */
+    public void checkCompletion() {
+        if (bucketStartTime == null || bucketEndTime == null || !bucketEndTime.isAfter(bucketStartTime)
+                || ingestedAt == null || ingestedAt.isBefore(bucketEndTime)
+                || (knownAt != null && (knownAt.isBefore(bucketEndTime) || knownAt.isAfter(ingestedAt)))) {
+            throw new IllegalArgumentException("Invalid completed candle chronology");
+        }
+        if (knownAt != null) {
+            for (var frame : com.marketdata.candle.model.TimeFrame.values()) {
+                if ((frame.name().equals(interval) || frame.getCode().equals(interval))
+                        && !bucketEndTime.equals(bucketStartTime.plus(frame.getDuration())))
+                    throw new IllegalArgumentException("Incomplete archive interval");
+            }
+        }
+    }
 }

@@ -60,4 +60,11 @@ public record HistoricalCandleRecord(
             throw new IllegalArgumentException("Invalid historical OHLC values");
         }
     }
+
+    /** Acquisition time bounds completion. It does not prove original source availability. */
+    public void requireCompletedAt(Instant received) {
+        if (bucketEndTime.isAfter(received)) {
+            throw new IllegalArgumentException("Historical candle still in progress");
+        }
+    }
 }

@@ -48,15 +48,18 @@ public interface HistoricalArchiveOutboxRepository {
      */
     Optional<HistoricalArchiveOutboxEntry> claimByLogicalEventId(UUID logicalEventId);
 
-    /** Marks a successfully published row as terminal; never claimed again. */
-    void markPublished(UUID logicalEventId);
+    /** False means lost or expired ownership. Never send after a failed renewal. */
+    boolean renew(HistoricalArchiveOutboxEntry claim);
+
+    /** Terminal on success. False means a stale completion, including a repeated acknowledgement. */
+    boolean markPublished(HistoricalArchiveOutboxEntry claim);
 
     /**
      * Records a failed dispatch attempt. Reverts to {@code PENDING} for retry unless
      * {@code attemptCount + 1 >= maxAttempts}, in which case the row becomes terminal
      * {@code FAILED} (kept for operator visibility -- never silently dropped).
      */
-    void markFailed(UUID logicalEventId, String error, int maxAttempts);
+    boolean markFailed(HistoricalArchiveOutboxEntry claim, String error, int maxAttempts);
 
     /**
      * R1.14: accurate, distinct-logical-identity publication reconciliation for one

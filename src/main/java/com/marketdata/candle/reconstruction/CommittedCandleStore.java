@@ -132,6 +132,7 @@ public class CommittedCandleStore {
     }
 
     boolean insertBase(Key key, CandleBar bar) {
+        if (!bar.hasCompletionEvidence()) throw new IllegalArgumentException("Premature base candle");
         return jdbc.update("""
                 INSERT INTO market_candles_1m (bucket, instrument_token, timeframe, open_price, high_price, low_price,
                   close_price, volume, open_interest, tick_count, is_closed, is_synthetic, data_source, source_provider,

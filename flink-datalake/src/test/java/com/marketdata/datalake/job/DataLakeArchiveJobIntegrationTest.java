@@ -273,4 +273,139 @@ class DataLakeArchiveJobIntegrationTest {
             COLLECTED_DLQ_EVENTS.add(value);
         }
     }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="mbdc.archive.dispatch-probe",matches=".+")
+    void recoveredPostgresOutboxHasOneLogicalQueryResult() throws Exception {
+        String endpoint = System.getProperty("mbdc.archive.test-bootstrap", "");
+        assertThat(endpoint).matches("127[.]0[.]0[.]1:[0-9]+");
+        String topic = System.getProperty("mbdc.archive.dispatch-probe");
+        var env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        env.enableCheckpointing(250);
+        var source = DataLakeArchiveJob.archiveSource(endpoint, topic, topic+"-audit")
+                .setBounded(org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer.latest()).build();
+        var valid = env.fromSource(source, WatermarkStrategy.noWatermarks(), "sql-redelivery").process(new RecordRouter());
+        valid.getSideOutput(RecordRouter.DLQ_TAG).addSink(new CollectingDlqSink());
+        var rows = valid.map(ArchiveRecordRowConverter::toRow).returns(ArchiveRowTableSchema.ROW_TYPE_INFO);
+        var identifier = TableIdentifier.of(HistoricalCandleIcebergSchema.NAMESPACE, HistoricalCandleIcebergSchema.TABLE_NAME);
+        var catalog = IcebergCatalogBootstrap.createCatalogLoader(icebergConfig, hadoopConf);
+        FlinkSink.forRow(rows, ArchiveRowTableSchema.SCHEMA)
+                .tableLoader(TableLoader.fromCatalog(catalog, identifier)).upsert(false).append();
+        env.execute("recovered-outbox");
+        assertThat(COLLECTED_DLQ_EVENTS).hasSize(1);
+        Table table = IcebergCatalogBootstrap.createCatalog(icebergConfig, hadoopConf).loadTable(identifier);
+        String id = new UUID(2026,4).toString();
+        Instant start = Instant.parse("2026-11-11T04:30:00Z");
+        try (var scan = IcebergGenerics.read(table).build()) {
+            var all = StreamSupport.stream(scan.spliterator(), false).toList();
+            assertThat(all).hasSize(7);
+            var regular = all.stream().filter(r -> id.equals(r.getField("canonical_instrument_id"))).toList();
+            assertThat(regular).extracting(r -> r.getField("archive_sequence")).containsExactlyInAnyOrder(0,0,1,1,2);
+            for (var row : regular) {
+                int rev = (Integer) row.getField("archive_sequence");
+                assertThat(row.getField("provider_instrument_token")).isEqualTo(50004L);
+                assertThat(row.getField("provider")).isEqualTo("KITE");
+                assertThat(row.getField("trading_symbol")).isEqualTo("25000CE-E1");
+                assertThat(row.getField("exchange")).isEqualTo("NFO");
+                assertThat(row.getField("segment")).isEqualTo("NFO-OPT");
+                assertThat(row.getField("candle_interval")).isEqualTo("ONE_MINUTE");
+                assertThat(row.getField("bucket_start_time").toString()).isEqualTo("2026-11-11T04:30Z");
+                assertThat(row.getField("bucket_end_time").toString()).isEqualTo("2026-11-11T04:31Z");
+                assertThat(row.getField("volume")).isEqualTo(0L);
+                assertThat(row.getField("open_interest")).isEqualTo(0L);
+                assertThat(row.getField("record_id")).isEqualTo(new UUID(4,rev).toString());
+                assertThat(row.getField("source_chunk_id")).isEqualTo(new UUID(4,rev).toString());
+                assertThat(row.getField("source_job_id")).isEqualTo(new UUID(9,rev==0?1:2).toString());
+                assertThat(row.getField("source_system")).isEqualTo(rev==0?"S1-LIVE-NORMAL":"S1-LIVE-CORRECTION");
+                assertThat(row.getField("ingested_at_iso")).isEqualTo("2026-11-11T04:45:00Z");
+                var known = List.of("04:31:02.123456789","04:35:00","04:40:00").get(rev);
+                assertThat(row.getField("known_at_iso")).isEqualTo("2026-11-11T"+known+"Z");
+                var close = List.of(100,102,101).get(rev);
+                var values = List.of(100,110,90,close);
+                int i=0;
+                for (var field:List.of("open","high","low","close"))
+                    assertThat((BigDecimal)row.getField(field)).isEqualByComparingTo(BigDecimal.valueOf(values.get(i++)));
+                System.out.println("C1 ROW "+rev+","+row.getField("record_id")+","+known+","+close);
+            }
+        }
+        var window = new IcebergHistoricalQueryReader.QuerySpec(id,"ONE_MINUTE",start,start.plusSeconds(60),"KITE",null,50);
+        var result = IcebergHistoricalQueryReader.query(table,window);
+        assertThat(result.rows()).hasSize(1);
+        assertThat(result.rows().get(0).close()).isEqualByComparingTo("101");
+        var tiny = new IcebergHistoricalQueryReader.QuerySpec(id,"ONE_MINUTE",start,
+                start.plusNanos(1),"KITE",result.resolvedSnapshotId(),50);
+        assertThat(IcebergHistoricalQueryReader.query(table,tiny).rows()).hasSize(1);
+        var ambiguous = new IcebergHistoricalQueryReader.QuerySpec(new UUID(2026,9).toString(),"ONE_MINUTE",start,
+                start.plusSeconds(60),"KITE",result.resolvedSnapshotId(),50);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> IcebergHistoricalQueryReader.query(table,ambiguous))
+                .isInstanceOf(com.marketdata.datalake.iceberg.AuthoritativeCandleAmbiguityException.class);
+        System.out.println("C1 QUERY 7,5,3,2,1,101,CONFLICT,DLQ_1");
+    }
+
+    /** A checkpoint failure after emission, before a recoverable acknowledgement. */
+    private static final class InterruptCheckpoint
+            extends org.apache.flink.streaming.api.functions.source.RichSourceFunction<ArchiveCandleRecord>
+            implements org.apache.flink.streaming.api.checkpoint.CheckpointedFunction {
+        private final String file;
+        private final byte[] bytes;
+        private transient volatile boolean emitted;
+        private transient volatile boolean cancelled;
+
+        InterruptCheckpoint(Path file, ArchiveCandleRecord candle) throws Exception {
+            this.file=file.toString();
+            bytes=com.marketdata.datalake.serde.ArchiveJsonMapper.get().writeValueAsBytes(candle);
+        }
+
+        @Override public void run(SourceContext<ArchiveCandleRecord> context) throws Exception {
+            var candle=com.marketdata.datalake.serde.ArchiveJsonMapper.get().readValue(bytes, ArchiveCandleRecord.class);
+            synchronized (context.getCheckpointLock()) {
+                context.collect(candle);
+                emitted=true;
+            }
+            if (getRuntimeContext().getAttemptNumber()>0) {
+                java.nio.file.Files.createFile(Path.of(file+".retry"));
+                return;
+            }
+            var stop=System.nanoTime()+Duration.ofSeconds(30).toNanos();
+            while (!cancelled && System.nanoTime()<stop) java.util.concurrent.locks.LockSupport.parkNanos(10000000L);
+            if (!cancelled) throw new AssertionError("checkpoint was never reached");
+        }
+
+        @Override public void cancel() { cancelled=true; }
+        @Override public void initializeState(org.apache.flink.runtime.state.FunctionInitializationContext ignored) {}
+        @Override public void snapshotState(org.apache.flink.runtime.state.FunctionSnapshotContext context) throws Exception {
+            if (emitted && getRuntimeContext().getAttemptNumber()==0) {
+                java.nio.file.Files.writeString(Path.of(file),Long.toString(context.getCheckpointId()));
+                throw new java.io.IOException("deliberate test checkpoint interruption");
+            }
+        }
+    }
+
+    @Test
+    void failedCheckpointRestartsWithoutDoublingTheCommittedCandle() throws Exception {
+        var env=StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        env.enableCheckpointing(250);
+        env.setRestartStrategy(org.apache.flink.api.common.restartstrategy.RestartStrategies.fixedDelayRestart(1,100));
+        var record=sampleRecord(new UUID(5,12).toString(),73);
+        var marker=tempDir.resolve("checkpoint");
+        var rows=env.addSource(new InterruptCheckpoint(marker,record))
+                .map(ArchiveRecordRowConverter::toRow).returns(ArchiveRowTableSchema.ROW_TYPE_INFO);
+        var id=TableIdentifier.of(HistoricalCandleIcebergSchema.NAMESPACE,HistoricalCandleIcebergSchema.TABLE_NAME);
+        var catalog=IcebergCatalogBootstrap.createCatalogLoader(icebergConfig,hadoopConf);
+        FlinkSink.forRow(rows,ArchiveRowTableSchema.SCHEMA)
+                .tableLoader(TableLoader.fromCatalog(catalog,id)).upsert(false).append();
+        env.execute("interrupted-checkpoint");
+        assertThat(Long.parseLong(java.nio.file.Files.readString(marker))).isPositive();
+        assertThat(java.nio.file.Files.isRegularFile(Path.of(marker+".retry"))).isTrue();
+        var table=IcebergCatalogBootstrap.createCatalog(icebergConfig,hadoopConf).loadTable(id);
+        try (var scan=IcebergGenerics.read(table).build()) {
+            var all=StreamSupport.stream(scan.spliterator(),false).toList();
+            assertThat(all).hasSize(1);
+            assertThat(all.get(0).getField("record_id")).isEqualTo(record.getRecordId());
+            assertThat(all.get(0).getField("volume")).isEqualTo(73L);
+            System.out.println("C1 CHECKPOINT interrupted,restarted,1");
+        }
+    }
 }
