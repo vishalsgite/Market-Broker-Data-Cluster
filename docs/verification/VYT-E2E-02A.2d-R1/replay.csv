@@ -1,0 +1,3 @@
+export,rows,sha256,same bytes
+archive-revisions.psv,7500,2687c1a5c8a7465fb11d883486a6958b02cb9f8e12ec6d071bafbfc36f0fa141,02A.2c-R1 observed.csv without header as pipe-delimited LF
+custody-packets.csv,10000,e6091d3c4d6d6f0e30e31bd726f6ee085337e9bd034171c7a223666d133e8ccc,02A.2d observed.csv with header LF

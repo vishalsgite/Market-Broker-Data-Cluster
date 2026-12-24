@@ -721,3 +721,7 @@ Spring consumer-group registry entry applies to either).
 | S2/S3-facing dataset lifecycle | 2 (`historical.dataset-manifest`, `historical.research-dataset-revision`) |
 | Rolling-option archive/data-lake | 2 (`historical.rolling-option-archive`, `historical.rolling-option-archive.dlq`) |
 | **Total** | **13** |
+
+## Candle coverage header
+
+The durable live candle and correction publishers, archive dispatcher and archive spool replay attach the ASCII header `mbdc-candle-scope` with value `UNVERIFIED_V1`. Keys, payloads, revision numbers and topics remain unchanged. This permits inspection and replay. Neither these messages nor messages missing the header grant analytical eligibility. Require a separate positive [qualified read](REST_API_REFERENCE.md#qualified-candles) and disable trusted consumption by clients lacking that gate.

@@ -1,0 +1,19 @@
+D1 WIDTH ONE_MINUTE model=false outbox=false sql=CONFLICT
+D1 WIDTH MINUTE model=true outbox=true sql=AVAILABLE
+D1 WIDTH SIXTY_MINUTE model=true outbox=true sql=AVAILABLE
+D1 WIDTH DAY model=true outbox=true sql=AVAILABLE
+D1 WIDTH UNKNOWN model=true outbox=true sql=AVAILABLE
+D1 NULL MINUTE dto=true completed=true archive=true
+D1 NULL THREE_MINUTE dto=true completed=true archive=true
+D1 NULL FIVE_MINUTE dto=true completed=true archive=true
+D1 NULL TEN_MINUTE dto=true completed=true archive=true
+D1 NULL FIFTEEN_MINUTE dto=true completed=true archive=true
+D1 NULL THIRTY_MINUTE dto=true completed=true archive=true
+D1 NULL SIXTY_MINUTE dto=true completed=true archive=true
+D1 NULL DAY dto=true completed=true archive=true
+[ERROR]   HistoricalArchiveOutboxPostgresTest.absenceOfKnowledgeCannotRelaxHistoricalDuration:643 expected: <[]> but was: <[MINUTE, THREE_MINUTE, FIVE_MINUTE, TEN_MINUTE, FIFTEEN_MINUTE, THIRTY_MINUTE, SIXTY_MINUTE, DAY]>
+[ERROR]   HistoricalArchiveOutboxPostgresTest.declaredWidthsProtectBothNewAndImportedRows:620 expected: <[]> but was: <[MINUTE, SIXTY_MINUTE, DAY, UNKNOWN]>
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  41.816 s
+[INFO] Finished at: 2026-12-24T11:43:42+05:30

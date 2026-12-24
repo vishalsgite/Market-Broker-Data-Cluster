@@ -336,6 +336,14 @@ Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/v1/calendar/sync/2025" -Header
 
 ## 5. Historical Backfill (Job Submission)
 
+### Qualified candles
+
+`GET /api/v1/historical/qualified-candle` accepts the required query parameters `canonical` (UUID), `provider` (provider enum), `frame` (TimeFrame enum), `start` and `cutoff` (ISO instants). The response uses `Cache-Control: no-store` and `X-MBDC-Candle-Scope: LOCAL_INVENTORY_V1`.
+
+A 200 response contains the eligible candle, coverage, diagnostic availability, session alignment, evidence IDs and evidence time. A 409 has a null `eligibleCandle`. Unavailable storage and missing proof must also block use. The cutoff limits both financial knowledge and inventory evidence. Decision time uses current safety checks. A superseded projection can become ineligible even when a raw earlier revision is readable. The scope covers only the specified local captured inventory. Daily and partial-session authorization remain unavailable.
+
+Existing SQL and research candle responses use `X-MBDC-Candle-Scope: UNVERIFIED_V1`. Raw records, exports and absent headers convey no acquisition assurance. Existing coverage endpoints count bars or dataset constituents. Even a COMPLETE daily count threshold does not qualify individual candles.
+
 Controller: [`HistoricalController`](../../src/main/java/com/marketdata/historical/controller/HistoricalController.java)
 — base path `/api/v1/historical`.
 
@@ -662,9 +670,10 @@ Invoke-RestMethod -Uri "$BaseUrl/actuator/prometheus"
 | Connectivity | 3 |
 | Trading calendar | 5 |
 | Historical backfill/jobs | 11 |
+| Qualified candle | 1 |
 | Research datasets | 8 |
 | Exports | 2 |
 | Dataset lineage | 1 |
 | Kite session consumer status | 1 |
 | Actuator (framework-provided) | 4 |
-| **Total** | **48** |
+| **Total** | **49** |

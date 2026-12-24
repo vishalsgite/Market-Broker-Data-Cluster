@@ -1,0 +1,9 @@
+C1 SQL 0,d1bec4ca-ec95-3ba6-9b7e-bf1ab0ed23d9,published,generation2
+C1 SQL 1,8f8a82b3-0be9-3d95-990f-446229c623a7,published,generation2
+C1 SQL 2,a9895ace-b30d-36fb-872e-add27136f4d0,published,generation2
+C1 BROKER 8,5-regular,2-conflicting,1-impossible
+C1 TIMEOUT lost-reply,2,1,published
+[INFO] BUILD FAILURE
+[INFO] Total time:  0.101 s
+[INFO] Finished at: 2026-12-24T12:35:17+05:30
+[ERROR] Plugin org.apache.maven.plugins:maven-clean-plugin:3.2.0 or one of its dependencies could not be resolved:

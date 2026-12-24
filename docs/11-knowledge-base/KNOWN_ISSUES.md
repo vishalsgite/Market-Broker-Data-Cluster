@@ -1,5 +1,10 @@
 # Known Issues
 
+## VYT-E2E-02A.2d-R1
+
+* **KI-100** covers the historical-name and null-knowledge width bypass. Interval v1 rejects the reproduced one-second inputs at Java and Flink boundaries. Preserve malformed legacy records for investigation. Provider tail and special-session authority remain open.
+* **KI-98 follow-up** adds append-only scope, explicit exclusions and a qualified HTTP path with full minute inventories. A receipt links a closed local capture to its exact revision. Missing source evidence still withholds the result. The service has no independent live inventory issuer. Legacy consumers must adopt the new boundary before trusted use. An exception discovered after the sole receipt for a revision blocks that revision pending independent review. See [limits](../verification/VYT-E2E-02A.2d-R1/04-VERIFICATION-AND-GAPS.md).
+
 ## VYT-E2E-02A.2d acquisition findings
 
 * **KI-87 follow-up**. With retained head evidence the reviewed stale prior was withheld. After expiry, a successor could expose a partial quote lacking its required history. Managed replacements now need a complete fresh baseline. Earlier raw bytes and unrecorded economic clocks remain unproven. See the [crash evidence](../verification/VYT-E2E-02A.2d/07-KI87-ROOT-CAUSE-AND-REMEDIATION.md).

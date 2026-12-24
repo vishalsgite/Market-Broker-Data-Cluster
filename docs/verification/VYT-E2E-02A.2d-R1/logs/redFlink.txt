@@ -1,0 +1,25 @@
+D1 FLINK ONE_MINUTE known=true model=false decoded=false
+D1 FLINK ONE_MINUTE known=false model=true decoded=true
+D1 FLINK MINUTE known=true model=false decoded=false
+D1 FLINK MINUTE known=false model=true decoded=true
+D1 FLINK THREE_MINUTE known=true model=false decoded=false
+D1 FLINK THREE_MINUTE known=false model=true decoded=true
+D1 FLINK FIVE_MINUTE known=true model=false decoded=false
+D1 FLINK FIVE_MINUTE known=false model=true decoded=true
+D1 FLINK TEN_MINUTE known=true model=false decoded=false
+D1 FLINK TEN_MINUTE known=false model=true decoded=true
+D1 FLINK FIFTEEN_MINUTE known=true model=false decoded=false
+D1 FLINK FIFTEEN_MINUTE known=false model=true decoded=true
+D1 FLINK THIRTY_MINUTE known=true model=false decoded=false
+D1 FLINK THIRTY_MINUTE known=false model=true decoded=true
+D1 FLINK SIXTY_MINUTE known=true model=false decoded=false
+D1 FLINK SIXTY_MINUTE known=false model=true decoded=true
+D1 FLINK DAY known=true model=false decoded=false
+D1 FLINK DAY known=false model=true decoded=true
+D1 FLINK UNKNOWN known=true model=false decoded=false
+D1 FLINK UNKNOWN known=false model=true decoded=true
+[ERROR]   ArchiveRecordDeserializationSchemaTest.oneSecondDoesNotRepresentAnySupportedCandle:181
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+[INFO] BUILD FAILURE
+[INFO] Total time:  7.678 s
+[INFO] Finished at: 2026-12-24T11:43:57+05:30

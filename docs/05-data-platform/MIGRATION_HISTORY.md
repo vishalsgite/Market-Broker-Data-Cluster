@@ -168,3 +168,7 @@ V53 adds a separate PostgreSQL table keyed by packet delivery ID with a unique f
 ## DHAN-02C-R5A
 
 V54 adds gateway_generation and gateway_execution. Generation zero preserves any V45 incumbent. Old inserts omit a required generation. Coordinate upgrade with every old binary stopped and externally fenced. Do not roll back binaries against an upgraded schema. A stale restore requires independent high-water reconciliation before startup.
+
+## V60 candle coverage evidence
+
+V60 adds a separate append-only table, immutable row trigger and scoped, execution and per-revision indexes. It references V54 gateway executions and derives no assertions from legacy data. A populated V59 fixture retained its existing gap with zero new receipts. Stop writers and keep evidence intact across any binary rollback. Older readers cannot qualify coverage. Keep trusted consumers off until the V60-aware path has reconciled the interval. Never drop evidence or replay old migrations as a recovery step.

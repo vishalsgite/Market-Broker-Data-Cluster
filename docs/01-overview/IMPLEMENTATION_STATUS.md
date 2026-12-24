@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-02A.2d-R1 candle authority
+
+[Interval and coverage verification](../verification/VYT-E2E-02A.2d-R1/01-VERDICT-AND-BASELINE.md) separates a readable archive revision from an eligible candle. Interval checks also apply when original availability is unknown. V60 retains scoped acquisition exceptions and independent inventory evidence. Only the new qualified read can authorize a closed local inventory. No live provider currently issues that proof automatically. Older candle, research, export and Kafka results remain diagnostic for coverage. Consumer adoption, actual source continuity and production activation remain blocked.
+
 ### VYT-E2E-02A.2d acquisition boundary
 
 A successor gateway with no valid quote head now requires a fresh capability-complete baseline for managed Kite quotes. V57 recovery changes are ordered and repairs must match the observed obligation version. Java reception gaps are sticky in the current gateway and sampled into V54. Repeated native refusal evidence no longer adds a received frame for the same capture. These are local safety controls. The original 236 unconfirmed captures and three separate memory obligations remain unresolved.

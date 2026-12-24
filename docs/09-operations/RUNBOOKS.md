@@ -1,5 +1,12 @@
 # Runbooks
 
+## Candle coverage and recovery
+
+1. Read the [qualified API](../06-api-contracts/REST_API_REFERENCE.md#qualified-candles) with the exact provider, canonical UUID, interval, start and knowledge cutoff. On a conflict, missing scope header or service failure, withhold analytics. Never fall back to a raw lookup.
+2. In read-only diagnostics compare the evidence IDs in V60 with the overlapping V54 execution, original delivery IDs, tick provenance, historical binding, session and archive revision. A missing roster or clock is a reason to stop. A gap without exact identity must retain its wider scope.
+3. Preserve source bytes, pending receipts, conflicts and corrections. Replay only authorized original deliveries through the normal idempotent custody path. Reconcile each expected input against an independent closed inventory before separate audit approval. An operator must never generate a certificate from surviving rows, reconnect state or OHLCV. There is no automatic approval or HTTP write endpoint.
+4. Re-query after the new proof time and check all constituent minutes. Leave a disputed or superseded receipt untouched. Escalate for independent reconciliation if the same revision has conflicting proof, the mapping is uncertain or the independent roster is unavailable. Keep downstream trusted consumption disabled until compatible.
+
 ## VYT-E2E-02A.2d acquisition recovery
 
 Use the [execution and custody procedure](../verification/VYT-E2E-02A.2d/21-OPERATIONAL-RECOVERY-RUNBOOK.md). Preserve gateway history, leases, unresolved coverage files, failure bounds, raw evidence and committed offsets together. Compare identities and original clocks before allowing dependent activity. A clean reconnect or successful repair of a current quote cannot certify an earlier candle or a missing depth transition. The previous archive owner fencing procedure remains in effect.
