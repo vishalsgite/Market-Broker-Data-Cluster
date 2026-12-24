@@ -1,8 +1,9 @@
 # Migration History — Service 1 (Market Broker Data Cluster, MBDC; formerly Market Data Service)
 
+V61 adds the Dhan packet and snapshot archive, pending delivery index, request reservations and a diagnostic last-trade-time minute view. Apply it before enabling DHAN. Switching the selector back to Kite leaves all Dhan evidence and pending publications intact. Drain pending rows under a fenced Dhan gateway.
 V44 adds verified trading session evidence with a segment/date/recorded-time lookup. Candle recovery extends V25 JSON payloads without changing applied migrations.
 
-The current tree contains V1 through V45. The earlier count of 43 below describes the original Part 5 closure before verified sessions and live gateway ownership. The NIFTY-first profile and shared manifest preflight reuse existing schema.
+The gateway baseline contained V1 through V45. The earlier count of 43 below describes the original Part 5 closure before verified sessions and live gateway ownership. The NIFTY-first profile and shared manifest preflight reuse existing schema.
 
 > Chronological list of every Flyway migration found under
 > [`../../src/main/resources/db/migration`](../../src/main/resources/db/migration) (V1 through V43 — the full

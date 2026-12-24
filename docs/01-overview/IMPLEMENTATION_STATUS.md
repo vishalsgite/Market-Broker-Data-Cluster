@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-DHAN-03
+
+The [Dhan JVM feed and snapshot adapters](../verification/VYT-E2E-DHAN-03/01-IMPLEMENTATION-AND-VERDICT.md) use V61 and a dedicated outbox. Default selection remains Kite. Live entitlements, broker acceptance, continuity and external consumer adoption are open.
+
 ### VYT-E2E-02A.2e field integrity
 
 The [field register](../verification/VYT-E2E-02A.2e/fields.csv) separates provider evidence, normalized values and projections. Identified tick recovery checks clock consistency and integral quantities. V49 JSONB carries an optional exact trade timestamp when SQL microseconds cannot. Committed candle reconstruction defers unexplained counter decreases. Dhan chart parsing preserves decimal input through validation. Native Kite and Dhan publication stays restricted to shadow evidence. Provider parity, original market coverage and consumer eligibility remain open.

@@ -47,15 +47,11 @@ Preserve the MBDC freeze. The only immediate MBDC remediation candidate is M-G03
 
 | Provider | Registered as `LiveMarketDataProvider`? | `live-feed-enabled` default | Can be *the* active live broker today? |
 |---|---|---|---|
-| Kite | Yes (`KiteLiveMarketDataProvider`) | n/a (always active; no enable flag) | **Yes — fixed policy** |
-| Dhan | Yes (`DhanLiveMarketDataProvider`) | `false` | No — `LiveMarketDataProvider.current()` always returns `ProviderName.KITE` |
-| Angel One | Yes (`AngelOneLiveMarketDataProvider`) | `false` | No — same fixed policy as Dhan |
+| Kite | Yes | Default | Selected unless a Dhan gateway is explicitly enabled |
+| Dhan | Yes | Disabled | Opt in through the [DHAN-03 settings](../verification/VYT-E2E-DHAN-03/03-CONFIGURATION-AND-ACTIVATION.md) |
+| Angel One | Yes | Disabled | No |
 
-Source of truth: `../../src/main/java/com/marketdata/instrument/canonical/LiveMarketDataProvider.java`
-(`current()` hardcodes `ProviderName.KITE`) and
-`../../src/main/java/com/marketdata/connectivity/provider/LiveProviderRegistry.java` (dynamic
-Spring-bean discovery, no hard-coded allowlist — a provider is *registered* independent of whether
-it is the *active* broker).
+LiveMarketDataProvider selects one feed. Legacy tick processing keeps Kite lineage when draining a previous deployment. The [DHAN-03 matrix](../verification/VYT-E2E-DHAN-03/02-PROVIDER-CAPABILITY-MATRIX.csv) supersedes the earlier Dhan inventory.
 
 Historical-provider selection is **independent** and configurable:
 `marketdata.provider.historical-selection` (default `kite`; `dhan` is also valid per
@@ -67,12 +63,12 @@ Historical-provider selection is **independent** and configurable:
 |---|---|---|---|
 | Live WebSocket adapter implemented | Yes | Yes | Yes |
 | `capabilities().liveMarketDataSupported()` | `true` | `false` (unverified) | `false` (unverified) |
-| Binary tick decoding location | Java (`KiteBinaryPacketDecoder`) | Rust sidecar (no Java decoder) | Rust sidecar (no Java decoder) |
+| Binary tick decoding location | Java (`KiteBinaryPacketDecoder`) | Java operational, Rust shadow | Rust sidecar (no Java decoder) |
 | Subscribe/unsubscribe ack from provider | None (inferred from tick flow) | JSON request/response, no formal ack confirmed | JSON request/response, no formal ack confirmed |
 | Heartbeat | Shared `HeartbeatMonitor` | Shared `HeartbeatMonitor` | Text `"ping"`/`"pong"` + shared monitor |
 | Max WebSocket connections (configured) | 1 (`@Max(3)`) | 5 | 1 (vendor cap documented as 3) |
 | Max tokens/connection (configured) | 3000 | 5000 | 1000 |
-| Max depth levels decoded | 5 (bid+ask) | 0 (not decoded in Java) | 5 via Snap Quote mode (mode 4/20-level not decoded) |
+| Max depth levels decoded | 5 (bid+ask) | 5 ordinary, separate 20 and 200 | 5 via Snap Quote mode (mode 4/20-level not decoded) |
 
 ## 3. Historical data
 
@@ -119,8 +115,8 @@ Historical-provider selection is **independent** and configurable:
 
 | Provider | Live data | Historical data | Instrument master | Active today |
 |---|---|---|---|---|
-| **Kite** | Full (decoded in Java) | Provider-supported candles via REST; see M-F01 | Yes | **Yes — fixed live broker** |
-| **Dhan** | Partial (transport only; decoding delegated to Rust sidecar, unverified live) | Ordinary candles plus separate ATM-relative rolling options; no exact expired-option guarantee | Yes | No (disabled by default; policy-blocked from live role) |
+| **Kite** | Java | Provider candles | Yes | Default |
+| **Dhan** | Java v2 and specialist channels, broker unverified | Fixed and rolling | Yes | Explicit selection |
 | **Angel One** | Partial (transport only; decoding delegated to Rust sidecar, unverified live) | **None** | Yes | No (disabled by default; policy-blocked from live role) |
 
 ## 8. Known documentation staleness identified during this pass

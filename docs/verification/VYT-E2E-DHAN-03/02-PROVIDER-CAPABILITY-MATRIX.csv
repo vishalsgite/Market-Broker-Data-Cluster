@@ -1,0 +1,22 @@
+Capability,Previous,Implementation,Status,Output,Qualification required
+Selection and session,Kite selector and Dhan manual credentials,DhanGateway and DhanReadiness,Existing corrected,Selector plus live gate and rejected credential status,Real session and expiry rotation
+Ordinary ticker quote full,Dhan transport with native shadow,DhanGateway and NativeWire,New offline,V51 journal and V61 original plus typed Kafka,Dhan handshake and segment subscription acceptance
+Reference OI and control,Shadow or transport only,DhanWebSocketFrameListener and DhanGateway,New offline,Independent prior fields and OI plus status and disconnect evidence,Provider cadence and reconnect continuity
+Scrip master and selection,Standalone mapping sync,DhanRoster,Existing corrected,V61 roster and pinned instrument mapping with active option window,Dated compact master aliases and units
+LTP OHLC quote REST,Absent,DhanRest,New offline,REST_LTP REST_OHLC REST_QUOTE and linked original responses,POST shapes and account permissions
+Expiry and option chain,Absent,DhanRest,New offline,EXPIRIES CHAIN CHAIN_COVERAGE leg prices OI and provider IV and Greeks,Actual response fields and strike coverage
+Ordinary five-level,Shadow,NativeSemantics,New offline,FULL five ranks per side and optional standalone DEPTH,Confirm code 3 separately and large size domains
+Twenty-level,Absent,DhanSpecialists,New offline,DEPTH_20_BID and DEPTH_20_ASK snapshot evidence for NSE equity or FNO,Permitted instruments and header semantics
+Two hundred levels,Absent,DhanSpecialists,New offline,DEPTH_200_BID and DEPTH_200_ASK with actual rank count,One prioritized instrument per socket and actual entitlement
+Index depth,Outside product,DhanRoster,Unsupported,No ordinary or specialist index book,Use index ticker
+CAS,Absent,DhanSpecialists,New offline,CAS_AUCTION and CAS_INDEX distinct from continuous data,Permitted equities and index formats and auction hours
+Movers,Absent,DhanRest,New offline,NIFTY_50 price gainers and losers plus derivative expiry volume and OI responses,Category eligibility and instrument universe returned
+Technical data,Absent,DhanRest,New offline,Provider responses for configured stock and index indicators,Accepted timeframe and indicator catalog
+Headlines,Absent,DhanRest,New offline,NEWS by stock list with original metadata including any supplied sentiment,Instrument associations and time semantics
+Company,Absent,DhanRest,New offline,COMPANY stock snapshots including requested company ratio and shareholding data,Coverage and update dates
+Daily and intraday candles,Existing,DhanHistoricalClient,Existing offline,Active mapped fixed contracts index equity and eligible OI on supported intervals,Historical mapping and provider date conventions
+Rolling expired options,Existing flat adapter,DhanRollingOptionClient and rolling worker,Existing corrected,Side-specific relative series with requested IV strike spot and OHLCV plus SQL and archive intent,Date inclusivity and provider range and precision
+Exact expired contract or historical tick depth and Greeks,Unavailable through chart routes,No inference from rolling series,Missing provider contract,No substitution,Requires independent history contract
+Live quote and minute,Kite only,DhanGateway and V61,New offline,Current connection price and LTT snapshot minutes for inspection,No trusted Dhan candle or Redis publication
+Publication and replay,Dhan native shadow,DhanStore,New offline,Dedicated versioned Kafka JSON from SQL outbox plus retained readback,At least once delivery and consumer adoption
+BSS refresh and external interpretation,Kite BSS only,Manual Dhan session and versioned events,Other service,BSS session authority QFAE valuation GMIE interpretation,Integration needs downstream work

@@ -237,3 +237,8 @@ KI-76 remains open. R4.2 could continue returning cached admission after a raw c
 * **KI-103** covers Dhan chart decimal rounding and duplicate JSON names. MBDC validates the original decimal against SQL precision before use. Earlier converted values and Kite SDK primitive presence cannot be independently certified by reserialization.
 * **KI-70 through KI-72** remain open beyond the [field verification](../verification/VYT-E2E-02A.2e/01-VERDICT.md). Legacy native projections lack a packet ordinal and cannot replace IPC v3. Signed change economics, external consumers, raw retention, clock provenance and actual source coverage still need evidence.
 * **KI-104** remains open for native Kafka producer time. On the 02A.2e isolated topic the Java consumer reported CreateTime with NO_TIMESTAMP on all 45 records from the Rust kafka 0.10.0 producer. Its record has no timestamp parameter. Preserve the original capture receipt separately. A valid envelope does not qualify this transport clock. Require timestamp-capable transport and separate consumer qualification before relying on a native creation time.
+
+## Dhan acquisition
+
+* **KI-105** tracks the rolling client rejecting side-specific arrays and submitting oversized requests. [DHAN-03](../verification/VYT-E2E-DHAN-03/04-TEST-RESULTS-AND-REMAINING-GAPS.md) covers both with offline tests. Account-specific range endpoints and retained IV precision still need live evidence.
+* **KI-106** tracks acquisition continuity for the new Dhan route. Delivery evidence begins at SQL commit. A transport break or failure before commit can leave an unresolved interval. Preserve the gateway coverage record and inspect quarantine and pending rows. Never clear coverage with a REST refresh or a later subscription.

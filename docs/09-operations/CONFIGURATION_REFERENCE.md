@@ -1,5 +1,9 @@
 # Configuration Reference
 
+## Dhan acquisition
+
+`MBDC_LIVE_SELECTION` defaults to KITE. Dhan uses a dedicated roster and typed topic. Keep all live switches off outside an authorized test. See the [configuration and safeguards](../verification/VYT-E2E-DHAN-03/03-CONFIGURATION-AND-ACTIVATION.md).
+
 ## VYT-E2E-02A.2d custody and coverage
 
 No new deployment switch or migration. Preserve the gateway authority history, live scope restrictions and configuration-selected native mode. A deferred submission may wait in memory until the forced group is closed and renamed. Keep the default synchronous handoff where a volatile queue is unsuitable. Never count queue admission as a storage confirmation.
@@ -166,7 +170,7 @@ Leave `marketdata.native-shadow.enabled` absent. Enabling requires an isolated r
 
 ## DHAN-02C-R1
 
-The Dhan manager rejects live acquisition at initialization. No Rust or shadow flag overrides this fence. See [all combinations](../verification/VYT-E2E-DHAN-02C-R1/09-CONFIGURATION-TRUTH-TABLE.csv). Native bindings accept a terms object with revision, contract-vintage, quantity-convention, tick-rule, lot-authority, calendar and classification. Archive the complete original roster with every deployment. Changed economic content withholds pending work. Never substitute current settings for the [original manifest](../verification/VYT-E2E-DHAN-02C-R1/06-ECONOMIC-BINDING-CONTRACT.md).
+The earlier live gate now requires an explicit DHAN selection, live feed switch, validated roster and exclusive gateway. See [DHAN-03](../verification/VYT-E2E-DHAN-03/03-CONFIGURATION-AND-ACTIVATION.md).
 
 ## DHAN-02C-R2
 

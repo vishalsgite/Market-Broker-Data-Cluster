@@ -1,19 +1,13 @@
 # DhanHQ Integration Reference
 
-Status: **Disabled by default** (`marketdata.provider.dhan.enabled: false`). Dhan is implemented
-as a registered live-feed adapter and a historical REST client, but is not the active live broker
-— `LiveMarketDataProvider.current()`
-(`../../src/main/java/com/marketdata/instrument/canonical/LiveMarketDataProvider.java`) always
-resolves to `ProviderName.KITE` for the generic live pipeline, regardless of whether Dhan's own
-live feed is enabled. Dhan **can** be selected as the active **historical** data provider via
-`marketdata.provider.historical-selection=dhan`.
+Dhan is off by default. Follow the [DHAN-03 activation guide](../verification/VYT-E2E-DHAN-03/03-CONFIGURATION-AND-ACTIVATION.md) for the explicit Java route, entitlement checks and specialist products. Kite remains the default. The independent historical switch is `marketdata.provider.historical-selection=dhan`.
 
 ## 1. Capabilities summary
 
 | Capability | Status | Evidence |
 |---|---|---|
 | Live WebSocket connection/session management | Supported | `DhanWebSocketConnectionManager`, `JavaNetDhanWebSocketClient` |
-| Live binary tick decoding (ticker/quote/full) in Java | **Not implemented** — binary frames are forwarded to the Rust sidecar, not decoded in the JVM | `DhanWebSocketFrameListener.handleCompleteMessage()` |
+| Live binary decoding | Java, offline | DhanGateway, NativeSemantics and NativeWire |
 | Feed Disconnect (error) decoding | Supported (Java) | `DhanFeedDisconnect.java` |
 | Historical daily/intraday candles | Supported | `DhanHistoricalClient.java` (`POST /v2/charts/historical`, `POST /v2/charts/intraday`) |
 | Historical rolling ATM-relative options (`/v2/charts/rollingoption`) | Supported (request/response client) + durable ingestion orchestration (Batch 4 / Task 2.1-2.4) | `DhanRollingOptionClient.java`, `historical.rollingoption` package |
@@ -23,7 +17,7 @@ live feed is enabled. Dhan **can** be selected as the active **historical** data
 
 ## 2. Authentication
 
-Unlike Kite, Dhan has **no interactive login/OAuth flow**. `DhanAuthService`
+MBDC consumes an externally authorized Dhan session. `DhanAuthService`
 (`../../src/main/java/com/marketdata/auth/service/DhanAuthService.java`) and its impl
 `DhanAuthServiceImpl` document and enforce a static-credential model:
 - `getAccessToken()` / `getClientId()` return the configured values only if non-blank and
@@ -41,7 +35,7 @@ Unlike Kite, Dhan has **no interactive login/OAuth flow**. `DhanAuthService`
 
 | Property | Env var | Default | Purpose |
 |---|---|---|---|
-| `enabled` | — | `false` | Master on/off switch for Dhan (live + historical paths both check this) |
+| `enabled` | — | `false` | Historical client switch. Live selection uses `live-selection` and `live-feed-enabled`. |
 | `access-token` | `DHAN_ACCESS_TOKEN` | — | Static access token (no refresh mechanism) |
 | `client-id` | `DHAN_CLIENT_ID` | — | Dhan client ID |
 | `timestamp-unit` | `DHAN_TIMESTAMP_UNIT` | — | `SECOND` or `MILLISECOND` — historical response epoch unit |
@@ -71,17 +65,9 @@ Unlike Kite, Dhan has **no interactive login/OAuth flow**. `DhanAuthService`
   is exceeded. It replays subscriptions after reconnect, schedules reconnects via the shared
   `ReconnectManager`, and suspends connections on non-retryable Feed Disconnect reasons.
 
-### No Java-side ticker/quote/full binary decoder
+### Java operational receiver
 
-`DhanWebSocketFrameListener.handleCompleteMessage()`
-(`../../src/main/java/com/marketdata/connectivity/websocket/DhanWebSocketFrameListener.java`)
-reassembles fragmented frames (capped at 65,536 bytes), recognizes **Feed Disconnect** packets
-specifically, and forwards every other complete binary message to the Rust sidecar bridge
-(`../../src/main/java/com/marketdata/connectivity/rust/RustFrameForwardingBridge.java`) for
-decoding there — **byte-level ticker/quote/full packet layouts are not parsed in the JVM for
-Dhan**. If forwarding to the Rust bridge fails, the frame is counted and dropped (not decoded as
-a fallback). This is a materially different architecture from Kite, whose binary packets are
-decoded directly in Java (`KiteBinaryPacketDecoder`).
+DhanWebSocketFrameListener forwards reassembled packets to DhanGateway on the selected route. NativeSemantics supplies the common wire traversal. Typed evidence and raw packets commit with an outbox intent. The live selector excludes the Rust shadow sidecar. A separate subscription carries each specialist channel. The [current capability matrix](../verification/VYT-E2E-DHAN-03/02-PROVIDER-CAPABILITY-MATRIX.csv) lists the distinct outputs.
 
 ### Feed Disconnect (error) decoding
 
@@ -162,8 +148,7 @@ distinct historical-options dataset shapes and conclude, for Dhan specifically:
    (`historical.rollingoption` package, below) durably ingests, archives and reconciles its
    output. This remains a structurally distinct, non-canonical-identity dataset (see
    `RollingOptionObservation`'s javadoc) — it is never merged into exact-contract candle storage.
-3. **Historical option-chain snapshot** (full strike ladder at a past point in time): not
-   implemented; not offered by Dhan per the reviewed documentation either.
+3. **Retained chain snapshots** can be queried in V61 from acquisition onward. Past ladders before collection remain unavailable.
 
 **Net effect**: today, this service can fetch ordinary (non-expired, non-continuous) daily/intraday
 candles from Dhan for equities, indices, and *currently active* F&O contracts, **plus**
@@ -196,8 +181,8 @@ either, because a rolling-option series has no canonical listed-instrument ident
   multi-worker race on last-writer-wins job status. A separate unbounded `supervisorExecutor` runs
   the one per-job supervisory task so that `max-concurrent-requests=1` cannot deadlock the
   supervisor against its own child workers.
-- **Outbox dispatch**: `RollingOptionOutboxDispatcher` + `JdbcRollingOptionOutboxRepository` mirror
-  `HistoricalArchiveOutboxDispatcher`/`JdbcHistoricalArchiveOutboxRepository` exactly: `FOR UPDATE
+- **Outbox dispatch**: `RollingOptionOutboxDispatcher` + `JdbcRollingOptionOutboxRepository` use
+  `FOR UPDATE
   SKIP LOCKED` batch claim, a 2-minute stale-lease reclaim window, and `ON CONFLICT (logical_event_id)
   DO NOTHING` insert so a retried chunk never duplicates its archive event.
 - **Kafka contract**: `RollingOptionArchiveEvent`, published to the new
@@ -208,12 +193,8 @@ either, because a rolling-option series has no canonical listed-instrument ident
 - **REST API**: `RollingOptionIngestionController` — `POST /api/v1/historical/rolling-options`
   (submit), `GET /api/v1/historical/rolling-options/jobs/{jobId}` (status),
   `POST .../resume`, `POST .../cancel`.
-- **Scope limitation (explicitly deferred to a later batch)**: full Iceberg/Parquet commitment,
-  `ResearchDatasetRevision` and dataset-discovery integration for this new data category are
-  **not yet implemented** — the outbox durably records archival intent and a Kafka event is
-  published, but no Flink/Iceberg consumer for `rolling-option-archive` exists yet. Treat archival
-  publication evidence here the same way Batch 2/3 treat the exact-contract outbox: Kafka
-  acknowledgement proves Kafka publication, not Iceberg commitment.
+- RollingOptionArchiveJob consumes the dedicated stream. Check Iceberg commitment separately from Kafka delivery.
+- DhanRollingOptionClient reads side-specific arrays and legacy single series. Each vendor request covers at most 30 days. Verify the configured end-date convention before activation.
 
 ### Endpoint validation status
 
@@ -236,9 +217,7 @@ configured `max-requests-per-second`, default `0`).
   `NSE|D` → `NSE_FNO`), and parses security ID, symbol, expiry, strike, option type, lot size, and
   tick size into `(DhanInstrumentKey, CanonicalInstrumentAttributes)` pairs; unsupported/malformed
   rows are counted and skipped.
-- `DhanInstrumentMappingSyncService` registers parsed entries with the canonical mapping service.
-  This snapshot-only sync (no historical archive) is the root cause of the exact-contract gap
-  described above.
+- DhanInstrumentMappingSyncService records the downloaded catalogue. DhanRoster qualifies the selected contracts and pins the roster in V61. Historical chart authority still needs independent period evidence.
 
 ## 6. Error handling and connection health
 
@@ -267,20 +246,11 @@ configured `max-requests-per-second`, default `0`).
 
 ## 8. Runtime verification status
 
-No Dhan-specific Docker-runtime verification evidence (live credentials, live feed session, or
-live historical call) was found in `../service-1-phase5/EXECUTION_TRACKER.md` or
-`../service-1-phase5/SESSION_EVIDENCE_SUMMARY.md`. Verification to date is unit/code-level only
-(the test files listed above). `../S1_PROVIDER_CAPABILITY_MATRIX.md`'s older claim that "no live
-Dhan WebSocket adapter exists" is **stale** — a concrete adapter now exists in source
-(`DhanLiveMarketDataProvider`, `DhanWebSocketConnectionManager`, `JavaNetDhanWebSocketClient`), it
-is simply unverified against a live feed and disabled by default.
+See the [DHAN-03 integration evidence](../verification/VYT-E2E-DHAN-03/04-TEST-RESULTS-AND-REMAINING-GAPS.md). The ordinary live route uses controlled socket callbacks, PostgreSQL and Kafka in tests. No authenticated provider session was exercised.
 
 ## 9. Known issues / open items
 
-- **No Java-side binary tick decoder for Dhan** — ticker/quote/full packets are opaque to the JVM
-  and depend entirely on the Rust sidecar bridge; if the sidecar is disabled
-  (`marketdata.rust-sidecar.enabled: false`, the default), Dhan live ticks have no decode path at
-  all today.
+- Real provider activation, shared entitlements and delivery continuity remain unverified.
 - Exact-contract (expired option) historical data by absolute strike/contract identity remains
   unavailable; ATM-relative rolling-option series are now supported (Batch 4, section 4a).
 - Dhan's documented 25-minute interval is unsupported by `DhanHistoricalClient` (daily/intraday);
@@ -297,6 +267,4 @@ is simply unverified against a live feed and disabled by default.
 - Secondary-source claims (5-year retention, 5 req/sec + 100,000 req/day) in
   `../archive/service-1-phase4/PHASE_4_PROVIDER_CAPABILITY_MATRIX.md` conflict with the official OpenAPI
   spec's "current day" intraday wording — unresolved.
-- Rolling-option full Iceberg/Parquet dataset-discovery integration is explicitly deferred (see
-  section 4a's scope limitation) — the outbox/Kafka contract exists, but no downstream Flink
-  consumer for `rolling-option-archive` exists yet.
+- RollingOptionArchiveJob consumes the independent rolling archive stream. Live delivery and deployment still require separate qualification.
