@@ -179,7 +179,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                         *(1+settings.strikesBelow()+settings.strikesAbove());
                 if (maxKeys > (long)config.maxWebsocketConnections()*config.maxTokensPerConnection())
                     throw new IllegalArgumentException("Insufficient Dhan capacity for configured ATM window");
-                if (!day.equals(today()) || closed || !auth.active(credential))
+                if (!day.equals(today()) || closed || !auth.permitsData(credential))
                     throw new IllegalStateException("Dhan activation expired");
                 return candidate;
             });
@@ -187,7 +187,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             owner.requireLiveWork();
             if (current != null) interrupted();
             retire();
-            if (!day.equals(today()) || closed || !auth.active(credential))
+            if (!day.equals(today()) || closed || !auth.permitsData(credential))
                 throw new IllegalStateException("Dhan activation expired");
             if (credential.managed() && !auth.drained())
                 throw new IllegalStateException("Waiting for Dhan transport closure");
@@ -198,7 +198,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             owner.requireLiveWork();
             snapshotRun = hybrid ? download.run() : null;
             current = roster;
-            if (!auth.active(credential)) throw new IllegalStateException("Dhan session replaced");
+            if (!auth.permitsData(credential)) throw new IllegalStateException("Dhan session replaced");
             sockets.startConnections();
             specialists.plan(roster);
             refresh = "INSTALLED";
@@ -214,6 +214,15 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
 
     private synchronized void cycle() {
         if (sockets == null || closed) return;
+        if (auth.dataDenied()) {
+            refresh = "ENTITLEMENT_DENIED";
+            retryAt = null;
+            if (current != null) {
+                interrupted();
+                retire();
+            }
+            return;
+        }
         var session=auth.current();
         if (current!=null && session.filter(current::accepts).isEmpty()) {
             interrupted();
@@ -270,6 +279,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         var grant=owner.companion();
         if (grant!=null && grant.digest()!=null)
             health.withDetail("restrictedCompanion",grant.approved() ? "APPROVED" : "EXPIRED");
+        if (auth.dataDenied()) health.withDetail("entitlement","DENIED").withDetail("disconnectReason",806);
         return health.withDetail("custody",store.ready() ? "AVAILABLE" : "UNRESOLVED")
                 .withDetail("pendingReceipts",store.pendingReceipts())
                 .withDetail("recoveredReceipts",store.recoveredReceipts())
@@ -313,7 +323,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
 
     public boolean canConnect() {
         var roster = current;
-        return !closed && roster != null && roster.day.equals(today()) && store.ready() && roster.permitted()
+        return !closed && !auth.dataDenied() && roster != null && roster.day.equals(today()) && store.ready() && roster.permitted()
                 && owner.acceptsLiveWork() && auth.current().filter(roster::accepts).isPresent();
     }
 

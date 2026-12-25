@@ -253,7 +253,7 @@ public class DhanWebSocketConnectionManager {
     }
 
     private boolean dispatchable(WebSocketConnection connection) {
-        return !shuttingDown && (!config.managed() || authService.active(sessions.get(connection.getConnectionId())))
+        return !shuttingDown && !authService.dataDenied() && (!config.managed() || authService.active(sessions.get(connection.getConnectionId())))
                 && !operatorReconnects.contains(connection.getConnectionId())
                 && !suspended.contains(connection.getConnectionId()) && connection.getState() == ConnectionState.CONNECTED;
     }
@@ -273,7 +273,7 @@ public class DhanWebSocketConnectionManager {
         }
         synchronized (connection) {
             if (shuttingDown || operatorReconnects.contains(id) || event.attempt() != connection.dhanAttempt()) return;
-            if (suspended.contains(id)) {
+            if (suspended.contains(id) || authService.dataDenied()) {
                 stateManager.transitionState(connection, ConnectionState.SUSPENDED,
                         "Dhan Feed Disconnect reason is not retryable; operator action required");
                 return;
@@ -299,7 +299,9 @@ public class DhanWebSocketConnectionManager {
             var session = sessions.get(event.connectionId());
             if (config.managed() && !authService.active(session)) return;
             int reason = event.reasonCode();
-            if (DhanFeedDisconnect.isAuthenticationFailure(reason)) {
+            if (DhanFeedDisconnect.isEntitlementDenial(reason)) {
+                if (session != null) authService.denyData(session);
+            } else if (DhanFeedDisconnect.isAuthenticationFailure(reason)) {
                 if (session!=null) authService.reject(session,reason);
                 else if (!config.managed()) authService.current().ifPresent(s -> authService.reject(s,reason));
             }
@@ -329,7 +331,8 @@ public class DhanWebSocketConnectionManager {
         // onConnectionStateChanged schedules the reconnect from that event - so this method
         // deliberately does not schedule a second one.
         synchronized (connection) {
-            if (shuttingDown || gateway != null && !gateway.canConnect() || suspended.contains(connection.getConnectionId()))
+            if (shuttingDown || authService.dataDenied() || gateway != null && !gateway.canConnect()
+                    || suspended.contains(connection.getConnectionId()))
                 return CompletableFuture.completedFuture(null);
             if (session.managed() && (gateway==null || !gateway.authorized(session)))
                 return CompletableFuture.failedFuture(new IllegalStateException("Dhan session changed"));
@@ -368,7 +371,7 @@ public class DhanWebSocketConnectionManager {
             return;
         }
         synchronized (connection) {
-            if (shuttingDown || operatorReconnects.contains(id) || suspended.contains(id)
+            if (shuttingDown || authService.dataDenied() || operatorReconnects.contains(id) || suspended.contains(id)
                     || config.managed() && !authService.active(sessions.get(id))) return;
             if (connection.getSocket() == null || connection.getState() != ConnectionState.CONNECTED) {
                 log.warn("Cannot replay Dhan subscriptions on [{}]: socket is not CONNECTED", id);
@@ -380,6 +383,8 @@ public class DhanWebSocketConnectionManager {
     }
 
     public CompletableFuture<Void> forceReconnect(ConnectionIdentifier id) {
+        if (authService.dataDenied())
+            return CompletableFuture.failedFuture(new IllegalStateException("Dhan Data API entitlement denied"));
         WebSocketConnection connection = getConnection(id).orElseThrow();
         var credential = authService.current().filter(s -> !s.clientId().isBlank());
         if (credential.isEmpty()) {

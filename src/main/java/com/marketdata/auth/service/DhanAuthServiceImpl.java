@@ -21,6 +21,7 @@ public class DhanAuthServiceImpl implements DhanAuthService {
     private final AtomicInteger rejected = new AtomicInteger();
     private volatile long rejectedGeneration;
     private volatile boolean stopped;
+    private volatile boolean dataDenied;
     private int limit, charged;
 
     @Autowired
@@ -62,6 +63,14 @@ public class DhanAuthServiceImpl implements DhanAuthService {
                 new Session(wellFormed(config.clientId()).orElse(""), null, null, 0, t));
     }
 
+    @Override public synchronized void denyData(Session session) {
+        // 806 has no product-specific scope. A token refresh is not evidence of
+        // entitlement. Hold this binding until an operator verifies and restarts it.
+        if (active(session)) dataDenied = true;
+    }
+
+    @Override public boolean dataDenied() { return dataDenied; }
+
     @Override public synchronized void reject(Session session, int reason) {
         if (!active(session)) return;
         rejectedGeneration = session.generation();
@@ -89,7 +98,7 @@ public class DhanAuthServiceImpl implements DhanAuthService {
     @Override public synchronized boolean drained() { return charged==0; }
 
     @Override public synchronized Permit reserve(Session session) {
-        if (!active(session)) throw new IllegalStateException("Dhan session retired");
+        if (!permitsData(session)) throw new IllegalStateException("Dhan data access unavailable");
         if (client == null) return () -> {};
         if (charged >= limit) throw new IllegalStateException("Dhan transport budget held");
         charged++;

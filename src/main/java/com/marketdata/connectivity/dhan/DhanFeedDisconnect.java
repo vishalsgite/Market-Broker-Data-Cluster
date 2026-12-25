@@ -41,8 +41,12 @@ public final class DhanFeedDisconnect {
         return reasonCode >= 804 && reasonCode <= 810;
     }
 
+    public static boolean isEntitlementDenial(int reasonCode) {
+        return reasonCode == 806;
+    }
+
     public static boolean isAuthenticationFailure(int reasonCode) {
-        return reasonCode >= 806 && reasonCode <= 810;
+        return reasonCode >= 807 && reasonCode <= 810;
     }
 
     public static String describe(int reasonCode) {

@@ -643,6 +643,13 @@ class DhanHistoricalClientTest {
                 assertTrue(stale.retryable());
                 assertEquals(minute,fixed.fetchCandles(TOKEN,FROM,TO,HistoricalInterval.MINUTE,false,true).getFirst());
                 assertEquals(0,rolling.fetchSeries(req).getFirst().impliedVolatility().compareTo(new BigDecimal("12.34")));
+                var current=auth.current().orElseThrow();
+                auth.denyData(current);
+                assertTrue(auth.active(current));
+                assertEquals("entitlement-denied",health.health().getDetails().get("state"));
+                assertFalse(assertThrows(HistoricalClientException.class,() ->
+                        fixed.fetchCandles(TOKEN,FROM,TO,HistoricalInterval.MINUTE,false,true)).retryable());
+                assertFalse(assertThrows(HistoricalClientException.class,() -> rolling.fetchSeries(req)).retryable());
                 assertEquals(6,hits.get());
                 assertEquals(0,errors.get());
             } finally { server.stop(0); }

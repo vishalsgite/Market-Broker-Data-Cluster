@@ -270,6 +270,7 @@ class HybridGatewayTest {
             @Autowired MarketDataIngestionService ingress, @Autowired JdbcTemplate db,
             @Autowired SubscriptionRepository subscriptions, @Autowired RedisQuoteCacheWriter quotes,
             @Autowired com.marketdata.connectivity.heartbeat.HeartbeatMonitor heartbeat,
+            @Autowired com.marketdata.auth.service.DhanAuthService dhanAuth,
             @Autowired WebSocketConnectionManagerImpl manager) throws Exception {
         await().atMost(Duration.ofMinutes(9)).until(() -> mappings.current().orElseThrow().ready());
         await().atMost(Duration.ofSeconds(45)).untilAsserted(
@@ -464,7 +465,18 @@ class HybridGatewayTest {
         if (sessions!=null) {
             assertEquals(1,db.queryForObject("select count(*) from dhan_acquisition where product='ROSTER' "
                     +"and evidence#>>'{brokerSession,generation}'='1'",Integer.class));
+            var credential=dhanAuth.current().orElseThrow();
+            send(feed,dhan(50,10,0,0).putShort((short)806));
+            assertTrue(dhanAuth.active(credential));
+            assertTrue(dhanAuth.dataDenied());
+            assertFalse(gateway.canConnect());
+            assertEquals("KITE",authority.current(1026,key).at("/decision/selection/selected/PRICE/source").asText());
+            assertFalse(authority.current(1026,key).at("/decision/selection/selected/OI").isObject());
+            await().atMost(Duration.ofSeconds(20)).until(() -> db.queryForObject(
+                    "SELECT count(*) FROM dhan_acquisition WHERE product='DISCONNECT' AND acknowledged_at IS NOT NULL",
+                    Integer.class)==1);
             sessions.owner("revoke",Map.of("generation",1,"mode","LOCAL"));
+            await().atMost(Duration.ofSeconds(15)).until(() -> !dhanAuth.hasUsableCredentials());
             await().atMost(Duration.ofSeconds(15)).until(() -> !gateway.canConnect());
             assertTrue(gateway.quote(stock).isEmpty());
             assertTrue(quotes.getLatestQuote(1026).isPresent());

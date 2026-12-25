@@ -108,7 +108,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     @Override
     public void onOpen(WebSocket webSocket) {
         synchronized (connection) {
-            if (!authorized.getAsBoolean()) {
+            if (!authorized.getAsBoolean() || (peerClosed != null && connection.dhanAttempt() != attempt)) {
                 webSocket.sendClose(WebSocket.NORMAL_CLOSURE,"Retired").exceptionally(e -> null);
                 webSocket.request(1);
                 return;
@@ -127,9 +127,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
         synchronized (connection) {
             if (!owns(webSocket)) {
-                // Keep draining retired transports so the close frame can confirm release.
-                if (peerClosed!=null && !terminal && !webSocket.isInputClosed()) webSocket.request(1);
-                return null;
+                return drainRetired(webSocket);
             }
             if (!disconnected) {
                 var pause=accumulate(data,last);
@@ -259,11 +257,18 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             log.warn("Dhan shadow handoff unconfirmed (cumulative={})",dropped);
     }
 
+    // Close also consumes receive demand. Replace exactly the credit spent by this
+    // retired callback without accepting a frame or updating the active heartbeat.
+    private CompletionStage<?> drainRetired(WebSocket socket) {
+        if (peerClosed != null && !terminal && !socket.isInputClosed()) socket.request(1);
+        return null;
+    }
+
     @Override
     public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
         // Dhan documents no text responses on the market feed; log anything received.
         synchronized (connection) {
-            if (!owns(webSocket) || disconnected) return null;
+            if (!owns(webSocket) || disconnected) return drainRetired(webSocket);
             activity();
             log.info("Dhan text received (characters={}, final={})", data.length(), last);
         }
@@ -278,7 +283,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
 
     @Override public CompletionStage<?> onPing(WebSocket socket, ByteBuffer message) {
         synchronized (connection) {
-            if (!owns(socket) || disconnected) return null;
+            if (!owns(socket) || disconnected) return drainRetired(socket);
             activity();
         }
         return WebSocket.Listener.super.onPing(socket, message);
@@ -286,7 +291,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
 
     @Override public CompletionStage<?> onPong(WebSocket socket, ByteBuffer message) {
         synchronized (connection) {
-            if (!owns(socket) || disconnected) return null;
+            if (!owns(socket) || disconnected) return drainRetired(socket);
             activity();
         }
         socket.request(1);

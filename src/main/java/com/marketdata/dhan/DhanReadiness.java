@@ -20,15 +20,16 @@ public record DhanReadiness(ApplicationProperties properties, DhanSettings setti
         try { settings.validate(dhan.maxWebsocketConnections()); }
         catch (IllegalArgumentException invalid) { valid = false; }
         boolean session = auth.hasUsableCredentials();
+        boolean denied = auth.dataDenied();
         boolean supported = "wss://api-feed.dhan.co".equals(dhan.websocketUrl());
         String status = !enabled ? "DISABLED" : !supported ? "CONTRACT_UNSUPPORTED"
-                : !valid ? "MISSING_CONFIGURATION" : !session ? "MISSING_SESSION" : "READY_FOR_CONTROLLED_TEST";
-        return (enabled && (!valid || !session || !supported) ? Health.down() : Health.up())
+                : denied ? "ENTITLEMENT_DENIED" : !valid ? "MISSING_CONFIGURATION" : !session ? "MISSING_SESSION" : "READY_FOR_CONTROLLED_TEST";
+        return (enabled && (denied || !valid || !session || !supported) ? Health.down() : Health.up())
                 .withDetail("activation",status)
                 .withDetail("roster",valid ? "CONFIGURED" : "MISSING_CONFIGURATION")
                 .withDetail("contract",supported ? "V2" : "CONTRACT_UNSUPPORTED")
                 .withDetail("session",dhan.managed() ? auth.state() : session ? "CONFIGURED" : "MISSING_SESSION")
-                .withDetail("entitlement","UNVERIFIED")
+                .withDetail("entitlement",denied ? "DENIED" : "UNVERIFIED")
                 .withDetail("products",settings.products()).build();
     }
 }

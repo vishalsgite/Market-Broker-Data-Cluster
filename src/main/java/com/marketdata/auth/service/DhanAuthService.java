@@ -16,6 +16,10 @@ public interface DhanAuthService {
     Optional<Session> current();
     default boolean active(Session session) { return session != null && current().filter(session::equals).isPresent(); }
     default boolean hasUsableCredentials() { return current().filter(s -> !s.clientId().isBlank()).isPresent(); }
+    // The Data API subscription belongs to the account, independently of login.
+    void denyData(Session session);
+    boolean dataDenied();
+    default boolean permitsData(Session session) { return !dataDenied() && active(session); }
     void reject(Session session, int reasonCode);
     int rejectionReasonCode();
     String state();

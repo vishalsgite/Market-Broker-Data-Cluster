@@ -158,7 +158,9 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
                     if (permit!=null && failure!=null) auth.failedHandshake(session,permit,failure);
                     if (attempt != connection.dhanAttempt() || connection.getState() != ConnectionState.CONNECTING
                             || managed && !gateway.authorized(session)) {
-                        if (socket != null && connection.getSocket() != socket) socket.abort();
+                        // A managed handshake can finish after retirement. Its listener sends
+                        // the close and must remain able to receive the peer acknowledgement.
+                        if (permit == null && socket != null && connection.getSocket() != socket) socket.abort();
                         throw new ConnectionFailedException("Superseded Dhan attempt");
                     }
                     if (failure != null || socket == null || connection.getSocket() != socket) {

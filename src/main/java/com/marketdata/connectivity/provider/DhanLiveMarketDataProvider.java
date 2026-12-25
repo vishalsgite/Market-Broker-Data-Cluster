@@ -63,7 +63,7 @@ public class DhanLiveMarketDataProvider implements LiveMarketDataProvider {
 
     @Override
     public boolean isConnected() {
-        return connectionManager.getPrimaryConnection()
+        return !authService.dataDenied() && connectionManager.getPrimaryConnection()
                 .map(connection -> connection.getState() == ConnectionState.CONNECTED)
                 .orElse(false);
     }

@@ -128,7 +128,7 @@ final class DhanRest {
     }
 
     synchronized void poll(DhanRoster r) {
-        if (busy.get() || active != r || r.config.products().isEmpty()) return;
+        if (auth.dataDenied() || busy.get() || active != r || r.config.products().isEmpty()) return;
         var additions = requests(r,Instant.now());
         if (additions.stream().anyMatch(j -> j.product().quote())) jobs.removeIf(j -> j.product().quote());
         for (var job : additions) if (!jobs.contains(job)) jobs.addLast(job);
@@ -149,6 +149,7 @@ final class DhanRest {
 
     void execute(DhanRoster r, Request job) throws Exception {
         if (active != r) return;
+        if (auth.dataDenied()) throw new IllegalStateException("Dhan Data API entitlement denied");
         r.requireAuthorized(job.bindings().stream().map(DhanRoster.Binding::key).toList());
         var session=auth.current().filter(r::accepts)
                 .orElseThrow(() -> new IllegalStateException("Dhan request session unavailable"));
@@ -174,7 +175,7 @@ final class DhanRest {
 
     private synchronized void accept(DhanRoster r, Request job, DhanAuthService.Session session,
                                      HttpResponse<byte[]> response, Instant receipt) throws Exception {
-        if (active!=r || !auth.active(session) || !r.permitted()) {
+        if (active!=r || !auth.permitsData(session) || !r.permitted()) {
             store.interruption();
             throw new IllegalStateException("Response from retired Dhan request");
         }
@@ -215,7 +216,7 @@ final class DhanRest {
             throw failure;
         }
         try {
-            if (!auth.active(session)) {
+            if (!auth.permitsData(session)) {
                 store.interruption();
                 throw new IllegalStateException("Session expired during Dhan response");
             }

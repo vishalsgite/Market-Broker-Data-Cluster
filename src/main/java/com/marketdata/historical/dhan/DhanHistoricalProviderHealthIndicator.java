@@ -34,6 +34,10 @@ public class DhanHistoricalProviderHealthIndicator implements HealthIndicator {
             return Health.outOfService().withDetail("state", "misconfigured")
                     .withDetail("externalCheck", false).build();
         }
+        if (auth != null && auth.dataDenied()) {
+            return Health.outOfService().withDetail("state","entitlement-denied")
+                    .withDetail("externalCheck",false).build();
+        }
         if (config.managed() && (auth == null || !auth.hasUsableCredentials())) {
             return Health.outOfService().withDetail("state","missing-session")
                     .withDetail("externalCheck",false).build();

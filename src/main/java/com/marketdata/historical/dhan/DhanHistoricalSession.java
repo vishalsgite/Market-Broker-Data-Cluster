@@ -7,6 +7,7 @@ import com.marketdata.historical.client.HistoricalClientException;
 /** One generation per logical fetch, including pages and rate-limited retries. */
 record DhanHistoricalSession(DhanAuthService auth, DhanAuthService.Session session) {
     static DhanHistoricalSession begin(DhanAuthService auth) {
+        requireEntitlement(auth);
         return new DhanHistoricalSession(auth, auth.current().orElseThrow(DhanHistoricalSession::unavailable));
     }
 
@@ -14,7 +15,12 @@ record DhanHistoricalSession(DhanAuthService auth, DhanAuthService.Session sessi
         return new HistoricalClientException("Dhan historical session unavailable or changed", null, true);
     }
 
+    private static void requireEntitlement(DhanAuthService auth) {
+        if (auth.dataDenied()) throw new HistoricalClientException("Dhan Data API entitlement denied");
+    }
+
     void requireCurrent() {
+        requireEntitlement(auth);
         if (!auth.active(session)) throw unavailable();
     }
 

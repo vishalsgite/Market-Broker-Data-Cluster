@@ -108,7 +108,7 @@ final class DhanSpecialists {
         private final Map<DhanInstrumentKey,Map<String,DhanStore.Sample>> latest = new HashMap<>();
 
         synchronized Optional<DhanGateway.Book> book(DhanInstrumentKey key, Instant asOf) {
-            if (ended || !auth.active(session) || !latest.containsKey(key)) return Optional.empty();
+            if (ended || !auth.permitsData(session) || !latest.containsKey(key)) return Optional.empty();
             var sides = latest.get(key);
             var bid = sides.get("BID");
             var ask = sides.get("ASK");
@@ -171,7 +171,7 @@ final class DhanSpecialists {
         }
 
         @Override public synchronized void onOpen(WebSocket ws) {
-            if (ended || !owner.acceptsLiveWork() || !master.permitted() || !auth.active(session)) {
+            if (ended || !owner.acceptsLiveWork() || !master.permitted() || !auth.permitsData(session)) {
                 retire(ws);
                 close();
                 return;
@@ -191,7 +191,7 @@ final class DhanSpecialists {
         @Override public void onError(WebSocket ws,Throwable failure) { close(); }
 
         @Override public synchronized CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
-            if (ended || socket!=ws || !auth.active(session) || !owner.acceptsLiveWork() || !master.permitted() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
+            if (ended || socket!=ws || !auth.permitsData(session) || !owner.acceptsLiveWork() || !master.permitted() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
                 close();
                 if (session != null && session.managed() && !ws.isInputClosed()) ws.request(1);
                 return null;
@@ -214,6 +214,12 @@ final class DhanSpecialists {
                     store.save(master,List.of(new DhanStore.Sample(source+"/"+frame+"/error",source,now,
                             "QUARANTINE",null,Map.of("depth",channel.depth),raw,List.of())));
                     return null;
+                }
+                // Respect a subscription denial even when its evidence is awaiting SQL recovery.
+                for (var s : batch) if (s.product().equals("SPECIAL_DISCONNECT")
+                        && DhanFeedDisconnect.isEntitlementDenial((int)s.data())) {
+                    auth.denyData(session);
+                    channel.suspended = true;
                 }
                 try {
                     if (!store.save(master,batch)) { close(); return null; }

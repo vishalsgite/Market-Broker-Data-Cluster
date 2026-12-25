@@ -127,7 +127,17 @@ class DhanAcquisitionTest {
         exercise(Flow.MANAGED);
     }
 
-    private enum Flow { MARKET, REFRESH, CUSTODY, OPENING, CLOCK, MANAGED }
+    @Test void staticOrdinaryEntitlementDenial() throws Exception {
+        exercise(Flow.STATIC_DENIAL);
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="phase9.bss",matches=".+")
+    void managedDepthEntitlementDenial() throws Exception {
+        exercise(Flow.DEPTH_DENIAL);
+    }
+
+    private enum Flow { MARKET, REFRESH, CUSTODY, OPENING, CLOCK, MANAGED, STATIC_DENIAL, DEPTH_DENIAL }
 
     private void exercise(Flow flow) throws Exception {
         boolean recovery=flow==Flow.REFRESH;
@@ -135,7 +145,7 @@ class DhanAcquisitionTest {
         var broker = new EmbeddedKafkaKraftBroker(1,1,TOPIC);
         broker.afterPropertiesSet();
         try (var pg = EmbeddedPostgres.builder().start();
-             var sessions = flow==Flow.MANAGED ? new PackagedSessions(pg,receipts,false) : null;
+             var sessions = flow==Flow.MANAGED || flow==Flow.DEPTH_DENIAL ? new PackagedSessions(pg,receipts,false) : null;
              var ctx = new AnnotationConfigApplicationContext()) {
             var db = new JdbcTemplate(pg.getPostgresDatabase());
             for (String name : List.of("11__canonical_instrument_mapping","45__live_gateway_ownership",
@@ -237,9 +247,32 @@ class DhanAcquisitionTest {
             verify(clients.get(1)).sendText(contains("\"SecurityId\":\"21\""),eq(true));
             verify(clients.get(2)).sendText(contains("\"InstrumentCount\":1"),eq(true));
             verify(clients.get(3)).sendText(contains("\"InstrumentCount\":2"),eq(true));
-            if (sessions!=null) {
+            if (sessions!=null || flow==Flow.STATIC_DENIAL) {
                 try {
-                    rotate(sessions,auth,db,gateway,store,sockets,clients,broker.getBrokersAsString(),http,manager);
+                    if (flow==Flow.MANAGED) rotate(sessions,auth,db,gateway,store,sockets,clients,broker.getBrokersAsString(),http,manager);
+                    if (flow==Flow.DEPTH_DENIAL) {
+                        // A genuine expiry still stops consumption until BSS reauthorizes the client.
+                        sockets.getFirst().onBinary(clients.getFirst(),packet(50,10,0,0).putShort((short)807).flip(),true);
+                        assertEquals(807,auth.rejectionReasonCode());
+                        assertFalse(auth.hasUsableCredentials());
+                        assertFalse(auth.dataDenied());
+                        tick(gateway);
+                        for (int i=0;i<4;i++) sockets.get(i).onClose(clients.get(i),1000,"closed");
+                        assertTrue(auth.drained());
+                        sessions.issue(2);
+                        awaitGrant(auth,2);
+                        tick(gateway);
+                        assertEquals(8,sockets.size());
+                        sockets.get(2).onBinary(clients.get(2),depthDenial(),true);
+                        assertFalse(auth.dataDenied(),"retired specialist must not block the replacement");
+                    }
+                    checkDenial(ctx,db,sessions,auth,gateway,sockets,clients,
+                            flow==Flow.MANAGED ? 8 : flow==Flow.DEPTH_DENIAL ? 6 : 0);
+                    assertEquals("UNRESOLVED",owner.health().getDetails().get("marketCoverage"));
+                    assertTrue(manager.forceReconnect(manager.getPrimaryConnection().orElseThrow()
+                            .getConnectionId()).isCompletedExceptionally());
+                    store.publish();
+                    assertEquals(0,count(db,"dhan_acquisition where topic is not null and acknowledged_at is null"));
                 } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
                 return;
             }
@@ -452,7 +485,7 @@ class DhanAcquisitionTest {
             listener.onBinary(ws,prices(8,21),true);
             assertEquals(1,count(db,"dhan_acquisition where product='FULL'"));
             assertTrue(gateway.quote(future).isEmpty());
-            rest(db,store,roster,new DhanAuthServiceImpl(props),"fixture",true);
+            rest(db,store,roster,new DhanAuthServiceImpl(props),"fixture",true,null);
             var saved = store.history(call.canonical(),"CHAIN",0,100);
             assertEquals(1,saved.size());
             assertEquals("CE",saved.getFirst().at("/data/result/side").asText());
@@ -512,6 +545,8 @@ class DhanAcquisitionTest {
             } finally { ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy(); }
             sockets.getLast().onBinary(clients.getLast(),packet(50,10,0,0).putShort((short)807).flip(),true);
             assertFalse(ctx.getBean(DhanAuthServiceImpl.class).hasUsableCredentials());
+            assertEquals(807,auth.rejectionReasonCode());
+            assertFalse(auth.dataDenied());
             assertEquals("DISCONNECTED",health.health().getDetails().get("state"));
             assertEquals(1,count(db,"dhan_acquisition where product='DISCONNECT'"));
             store.publish();
@@ -550,7 +585,7 @@ class DhanAcquisitionTest {
     }
 
     private static void rest(JdbcTemplate db,DhanStore store,DhanRoster r,DhanAuthServiceImpl auth,
-                             String expectedToken,boolean reject) throws Exception {
+                             String expectedToken,boolean reject,DhanRotationInputs inputs) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         var response = new AtomicReference<String>();
         var requested = new AtomicReference<JsonNode>();
@@ -597,6 +632,7 @@ class DhanAcquisitionTest {
                 };
                 response.set("{\"status\":\"success\",\"data\":"+data+"}");
                 api.execute(r,job);
+                if (inputs!=null) inputs.response(r,job,response.get(),true,false);
                 assertEquals("/v2"+job.product().path,endpoint.get());
                 assertEquals(JSON.readTree(JSON.writeValueAsString(job.parameters())),requested.get());
             }
@@ -615,18 +651,22 @@ class DhanAcquisitionTest {
             for (String invalid : List.of("\"oi\":-1","\"greeks\":{\"delta\":\"bad\"}")) {
                 response.set("{\"data\":{\"oc\":{\"25000\":{\"ce\":{\"security_id\":31,\"last_price\":5,"+invalid+"}}}}}");
                 assertThrows(IllegalArgumentException.class,() -> api.execute(r,chain));
+                if (inputs!=null) inputs.response(r,chain,response.get(),false,false);
             }
             response.set("{\"data\":{\"oc\":{\"25000\":{\"ce\":{\"security_id\":32,\"last_price\":5}}}}}");
             assertThrows(IllegalArgumentException.class,() -> api.execute(r,chain));
+            if (inputs!=null) inputs.response(r,chain,response.get(),false,false);
             assertEquals(2,count(db,"dhan_acquisition where product='CHAIN'"));
             response.set("{\"data\":{\"IDX_I\":{\"11\":{\"last_price\":\"bad\"}}}}");
             assertThrows(IllegalArgumentException.class,() -> api.execute(r,
                     requests.stream().filter(j -> j.product()==LTP).findFirst().orElseThrow()));
+            if (inputs!=null) inputs.response(r,null,response.get(),false,false);
             response.set("""
                     {"data":{"last_price":25000,"oc":{"25050":{"ce":{"security_id":33,
                     "last_price":5.15,"oi":0,"previous_volume":null,"greeks":{"theta":null}}}}}}
                     """);
             api.execute(r,chain);
+            if (inputs!=null) inputs.response(r,chain,response.get(),true,true);
             assertEquals(3,count(db,"dhan_acquisition where product='CHAIN'"));
             assertEquals(1,count(db,"dhan_acquisition where product='CHAIN_COVERAGE' "
                     + "and jsonb_array_length(evidence#>'{data,missing}')=3"));
@@ -717,7 +757,7 @@ class DhanAcquisitionTest {
         assertEquals(67,count(db,"typed_market_observations"));
     }
 
-    private static void exact(JsonNode object,String path,String expected) {
+    static void exact(JsonNode object,String path,String expected) {
         var value=object.at(path);
         assertTrue(value.isNumber(),path);
         assertEquals(0,new java.math.BigDecimal(expected).compareTo(value.decimalValue()),path+" = "+value);
@@ -845,6 +885,62 @@ class DhanAcquisitionTest {
         });
     }
 
+    private static long demand(WebSocket socket) {
+        return mockingDetails(socket).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("request") && call.getArgument(0).equals(1L)).count();
+    }
+
+    private static ByteBuffer depthDenial() {
+        return ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
+                .putShort((short)10).put((byte)50).put((byte)0).putInt(0).putShort((short)806).flip();
+    }
+
+    private static void checkDenial(AnnotationConfigApplicationContext ctx,JdbcTemplate db,PackagedSessions sessions,
+                                    DhanAuthServiceImpl auth,DhanGateway gateway,List<WebSocket.Listener> listeners,
+                                    List<WebSocket> clients,int denied) throws Exception {
+        var grant=auth.current().orElseThrow();
+        var transport=mock(HttpClient.class);
+        var rest=new DhanRest(transport,auth,ctx.getBean(DhanStore.class),"http://127.0.0.1:1/v2");
+        var roster=gateway.installed();
+        rest.plan(roster,Set.of(roster.spot().key()));
+        var quote=rest.requests(roster,Instant.now()).stream().filter(job -> job.product()==LTP).findFirst().orElseThrow();
+        boolean depth=denied==6;
+        var reason=depth ? depthDenial() : packet(50,10,0,0).putShort((short)806).flip();
+        listeners.get(denied).onBinary(clients.get(denied),reason,true);
+        System.out.printf("E09R1 806 managed=%b depth=%b rejected=%d usable=%b%n",
+                grant.managed(),depth,auth.rejectionReasonCode(),auth.hasUsableCredentials());
+        assertEquals(0,auth.rejectionReasonCode());
+        assertTrue(auth.active(grant));
+        assertEquals(1,count(db,"dhan_acquisition where product='"+(depth?"SPECIAL_DISCONNECT":"DISCONNECT")+"'"));
+        int n=listeners.size();
+        int rows=count(db,"dhan_acquisition");
+        listeners.get(denied).onBinary(clients.get(denied),depth ? side(20,41,11,20) : prices(8,21),true);
+        assertFalse(gateway.canConnect());
+        assertTrue(auth.dataDenied());
+        assertFalse(auth.permitsData(grant));
+        assertThrows(IllegalStateException.class,() -> rest.execute(roster,quote));
+        verifyNoInteractions(transport);
+        assertThrows(IllegalStateException.class,() -> auth.reserve(grant));
+        gateway.requestMaster();
+        tick(gateway);
+        tick(gateway);
+        assertEquals(n,listeners.size());
+        assertEquals(rows,count(db,"dhan_acquisition"));
+        assertEquals("ENTITLEMENT_DENIED",gateway.health().getDetails().get("master"));
+        assertEquals("DENIED",ctx.getBean(DhanReadiness.class).health().getDetails().get("entitlement"));
+        if (sessions!=null) {
+            var status=sessions.owner("status",null);
+            assertEquals(grant.generation(),status.path("generation").longValue());
+            assertEquals("ACTIVE",status.path("state").asText());
+            assertTrue(auth.active(grant));
+            sessions.issue(3);
+            awaitGrant(auth,3);
+            tick(gateway);
+            assertTrue(auth.dataDenied(),"token rotation cannot repair missing entitlement");
+            assertEquals(n,listeners.size());
+        }
+    }
+
     private static void rotate(PackagedSessions sessions,DhanAuthServiceImpl auth,JdbcTemplate db,
                                DhanGateway gateway,DhanStore store,List<WebSocket.Listener> listeners,
                                List<WebSocket> clients,String bootstrap,HttpClient http,
@@ -852,10 +948,12 @@ class DhanAcquisitionTest {
         var old=auth.current().orElseThrow();
         var roster=(DhanRoster)ReflectionTestUtils.getField(gateway,"current");
         var future=roster.symbols.get("ROOT-FUT").key();
-        listeners.getFirst().onBinary(clients.getFirst(),prices(8,21),true);
+        var inputs=new DhanRotationInputs(store);
+        inputs.socket(listeners.getFirst(),clients.getFirst(),roster,prices(8,21),"FULL","ROOT-FUT");
         assertEquals(1,count(db,"dhan_acquisition where product='FULL' and acknowledged_at is null"));
-        listeners.get(1).onBinary(clients.get(1),side(200,41,21,200),true);
-        rest(db,store,roster,auth,PackagedSessions.PREFIX+"1",false);
+        inputs.socket(listeners.get(1),clients.get(1),roster,side(200,41,21,200),"DEPTH_200_BID","ROOT-FUT");
+        rest(db,store,roster,auth,PackagedSessions.PREFIX+"1",false,inputs);
+        assertEquals(25,count(db,"dhan_acquisition where topic is not null and acknowledged_at is null"));
 
         // Force two in-flight responses to finish after the new generation becomes visible.
         var api=new DhanRest(http,auth,store,"http://127.0.0.1:1/v2");
@@ -906,7 +1004,19 @@ class DhanAcquisitionTest {
         tick(gateway);
         assertFalse(auth.drained());
         assertEquals(4,listeners.size());
-        for (int i=0;i<4;i++) listeners.get(i).onClose(clients.get(i),1000,"closed");
+        assertEquals("TRANSPORT_CLOSURE_PENDING",gateway.health().getDetails().get("master"));
+        for (int i=0;i<4;i++) {
+            var transport=clients.get(i);
+            var retired=listeners.get(i);
+            long before=demand(transport);
+            retired.onPing(transport,ByteBuffer.allocate(0));
+            retired.onPong(transport,ByteBuffer.allocate(0));
+            retired.onText(transport,"discard",true);
+            assertEquals(before+3,demand(transport));
+            assertFalse(auth.drained());
+            retired.onClose(transport,1000,"closed");
+            retired.onClose(transport,1000,"duplicate");
+        }
         assertTrue(auth.drained());
         tick(gateway);
         assertEquals(8,listeners.size());
@@ -916,10 +1026,19 @@ class DhanAcquisitionTest {
         verify(clients.get(6)).sendText(contains("\"InstrumentCount\":1"),eq(true));
         verify(clients.get(7)).sendText(contains("\"InstrumentCount\":2"),eq(true));
         assertTrue(gateway.quote(future).isEmpty());
-        listeners.get(4).onBinary(clients.get(4),prices(8,21).putFloat(8,112.5f),true);
-        listeners.get(6).onBinary(clients.get(6),side(20,51,11,20),true);
+        var replacement=gateway.installed();
+        assertEquals("INSTALLED",gateway.health().getDetails().get("master"));
+        assertNotEquals(roster.master,replacement.master);
+        assertEquals(1,roster.session().generation());
+        assertEquals(old.identity(),roster.session());
+        assertEquals(2,replacement.session().generation());
+        assertEquals(auth.current().orElseThrow().identity(),replacement.session());
+        inputs.socket(listeners.get(4),clients.get(4),replacement,prices(8,21).putFloat(8,112.5f),"FULL","ROOT-FUT");
+        inputs.socket(listeners.get(6),clients.get(6),replacement,side(20,51,11,20),"DEPTH_20_ASK","STOCK");
         listeners.getFirst().onBinary(clients.getFirst(),prices(8,21).putFloat(8,999),true);
         listeners.getFirst().onBinary(clients.getFirst(),packet(50,10,0,0).putShort((short)807).flip(),true);
+        listeners.getFirst().onBinary(clients.getFirst(),packet(50,10,0,0).putShort((short)806).flip(),true);
+        assertFalse(auth.dataDenied());
         assertTrue(auth.hasUsableCredentials());
         assertEquals(112.5,gateway.quote(future).orElseThrow().at("/observations/0/fields/PRICE/number").asDouble());
         assertEquals(2,count(db,"dhan_acquisition where product='FULL'"));
@@ -930,10 +1049,22 @@ class DhanAcquisitionTest {
                 """,old.id().toString(),auth.current().orElseThrow().id().toString());
         assertEquals(2L,versions.get("n"));
         assertEquals(2L,versions.get("masters"));
-        var expected=new HashSet<>(db.queryForList("select delivery from dhan_acquisition where topic is not null",String.class));
+        for (var master:List.of(roster,replacement)) {
+            assertEquals(1,count(db,"dhan_acquisition where product='ROSTER' and master='"+master.master+
+                    "' and evidence#>>'{brokerSession,id}'='"+master.session().id()+
+                    "' and evidence#>>'{brokerSession,generation}'='"+master.session().generation()+"'"));
+        }
+        var expected=new HashSet<>(inputs.pendingIds());
         int total=expected.size();
+        inputs.checkSql(db,false);
+        var current=gateway.quote(future).orElseThrow();
+        inputs.checkDelivery(current.path("delivery").asText(),current);
+        assertEquals(replacement.master.toString(),current.path("master").asText());
+        assertEquals(expected,new HashSet<>(db.queryForList(
+                "select delivery from dhan_acquisition where topic is not null",String.class)));
         store.publish();
         store.publish();
+        inputs.checkSql(db,true);
         assertEquals(0,count(db,"dhan_acquisition where topic is not null and acknowledged_at is null"));
         try (var consumer=new KafkaConsumer<String,String>(Map.of("bootstrap.servers",bootstrap,
                 "isolation.level","read_committed","enable.auto.commit",false),new StringDeserializer(),new StringDeserializer())) {
@@ -947,6 +1078,7 @@ class DhanAcquisitionTest {
                 var doc=JSON.readTree(msg.value());
                 var id=doc.path("delivery").asText();
                 assertTrue(expected.remove(id));
+                inputs.checkDelivery(id,doc);
                 assertFalse(doc.path("analyticsEligible").asBoolean(true));
                 assertTrue(db.queryForObject("select evidence=?::jsonb from dhan_acquisition where delivery=?",
                         Boolean.class,msg.value(),id));
@@ -972,6 +1104,7 @@ class DhanAcquisitionTest {
         reconnect.get(5,java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(9,listeners.size());
         verify(clients.getLast()).sendText(contains("\"RequestCode\":21"),eq(true));
+        System.out.println("E09R1 input=24 rawRest=20 quarantined=4 oldPending=25 new=2 retiredBinary=5 staleHttp=2");
         System.out.printf("E09 rotations=1 restored=4 delayedHttp=2 committed=%d pending=0 unique=%d%n",total,total);
     }
 }
