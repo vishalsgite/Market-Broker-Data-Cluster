@@ -1,5 +1,6 @@
 package com.marketdata.dhan;
 
+import com.marketdata.auth.service.DhanAuthService;
 import com.marketdata.connectivity.dhan.*;
 import com.marketdata.instrument.canonical.*;
 import com.marketdata.instrument.dhan.DhanScripMasterParser.Entry;
@@ -19,6 +20,15 @@ final class DhanRoster {
 
     final UUID master = UUID.randomUUID();
     private RestrictedDhanGrant grant;
+    private DhanAuthService.Identity session;
+    void bind(DhanAuthService.Session credential) {
+        if (session != null) throw new IllegalStateException("Roster session already bound");
+        session = credential.identity();
+    }
+    DhanAuthService.Identity session() { return session; }
+    boolean accepts(DhanAuthService.Session credential) {
+        return session == null ? !credential.managed() : session.equals(credential.identity());
+    }
     void qualify(RestrictedDhanGrant authorization) {
         if (authorization==null || authorization.digest()==null) return;
         authorization.check(this,all.keySet());

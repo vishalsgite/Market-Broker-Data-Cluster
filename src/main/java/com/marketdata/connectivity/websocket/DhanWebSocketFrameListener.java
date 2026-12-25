@@ -44,6 +44,12 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     private long position;
 
     void gateway(com.marketdata.dhan.DhanGateway route) { gateway = route; }
+    private java.util.function.BooleanSupplier authorized = () -> true;
+    private Runnable peerClosed;
+    void managed(java.util.function.BooleanSupplier guard, Runnable release) {
+        authorized=guard;
+        peerClosed=release;
+    }
     private boolean opened;
     private boolean terminal;
     private boolean disconnected;
@@ -51,7 +57,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     long attempt() { return attempt; }
 
     private boolean owns(WebSocket socket) {
-        return !terminal && opened && connection.dhanAttempt() == attempt && connection.getSocket() == socket;
+        return !terminal && opened && authorized.getAsBoolean() && connection.dhanAttempt() == attempt && connection.getSocket() == socket;
     }
     private final HeartbeatMonitor heartbeatMonitor;
     private final Runnable onClosedCallback;
@@ -102,6 +108,11 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     @Override
     public void onOpen(WebSocket webSocket) {
         synchronized (connection) {
+            if (!authorized.getAsBoolean()) {
+                webSocket.sendClose(WebSocket.NORMAL_CLOSURE,"Retired").exceptionally(e -> null);
+                webSocket.request(1);
+                return;
+            }
             if (terminal || connection.dhanAttempt() != attempt || opened) {
                 if (!owns(webSocket)) webSocket.abort();
                 return;
@@ -115,7 +126,11 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     @Override
     public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
         synchronized (connection) {
-            if (!owns(webSocket)) return null;
+            if (!owns(webSocket)) {
+                // Keep draining retired transports so the close frame can confirm release.
+                if (peerClosed!=null && !terminal && !webSocket.isInputClosed()) webSocket.request(1);
+                return null;
+            }
             if (!disconnected) {
                 var pause=accumulate(data,last);
                 if (pause!=null) {
@@ -298,6 +313,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     }
 
     @Override public CompletionStage<?> onClose(WebSocket socket, int statusCode, String reason) {
+        if (peerClosed!=null) peerClosed.run();
         finish(socket,statusCode);
         return null;
     }

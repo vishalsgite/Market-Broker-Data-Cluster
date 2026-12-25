@@ -3,6 +3,7 @@ package com.marketdata;
 import com.marketdata.connectivity.dhan.DhanExchangeSegment;
 import com.marketdata.connectivity.dhan.DhanInstrumentKey;
 import com.marketdata.dhan.DhanGateway;
+import com.marketdata.dhan.PackagedSessions;
 import com.marketdata.connectivity.session.BrokerSessionClient;
 import com.marketdata.connectivity.connection.WebSocketConnection;
 import com.marketdata.connectivity.manager.WebSocketConnectionManagerImpl;
@@ -126,20 +127,61 @@ import org.springframework.test.web.servlet.MockMvc;
 @EnabledIfSystemProperty(named = "isolated.test.infrastructure", matches = "true")
 class HybridGatewayTest {
     private static final String FIXTURE=UUID.randomUUID().toString();
+    private static io.zonky.test.db.postgres.embedded.EmbeddedPostgres sessionDatabase;
+    private static PackagedSessions sessions,kiteSessions;
+
     @DynamicPropertySource
-    static void provision(DynamicPropertyRegistry registry) throws IOException {
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        if (System.getProperty("phase9.bss")!=null) {
+            sessionDatabase=io.zonky.test.db.postgres.embedded.EmbeddedPostgres.builder().start();
+            sessions=new PackagedSessions(sessionDatabase,java.nio.file.Files.createTempDirectory("hybrid-bss-"),false);
+            sessions.issue(1);
+            kiteSessions=PackagedSessions.kite(sessionDatabase,java.nio.file.Files.createTempDirectory("hybrid-kite-"));
+            String k="marketdata.broker-session.";
+            registry.add(k+"base-url",()->kiteSessions.base.toString());
+            registry.add(k+"account",()->"FIX123");
+            registry.add(k+"owner",()->"fixture");
+            registry.add(k+"application",()->"market");
+            registry.add(k+"consumer",()->"mbdc");
+            registry.add(k+"bearer-token",()->PackagedSessions.KITE_LIVE);
+            String d="marketdata.provider.dhan.";
+            registry.add(d+"client-id",()->"123");
+            registry.add(d+"access-token",()->"");
+            registry.add(d+"session-mode",()->"BSS");
+            registry.add(d+"expected-app-id",()->"MANUAL");
+            String b=d+"broker-session.";
+            registry.add(b+"account",()->"123");
+            registry.add(b+"base-url",()->sessions.base.toString());
+            registry.add(b+"allow-insecure-mock",()->true);
+            registry.add(b+"owner",()->"fixture");
+            registry.add(b+"application",()->"market");
+            registry.add(b+"consumer",()->"mbdc");
+            registry.add(b+"bearer-token",()->PackagedSessions.LIVE);
+        }
         var receipts=java.nio.file.Files.createTempDirectory("dhan-receipts-");
         registry.add("marketdata.provider.dhan.pro.receipt-directory",receipts::toString);
         MarketDataServiceApplicationTests.configureIsolatedDependencies(registry);
         registry.add("marketdata.security.service-api-token",()->FIXTURE);
     }
 
-    @AfterAll static void release() { MarketDataServiceApplicationTests.stopFixtures(); }
+    @AfterAll static void release() throws Exception {
+        try {
+            try {
+                if (sessions!=null) sessions.close();
+            } finally {
+                if (kiteSessions!=null) kiteSessions.close();
+            }
+        } finally {
+            if (sessionDatabase!=null) sessionDatabase.close();
+            MarketDataServiceApplicationTests.stopFixtures();
+        }
+    }
 
 
     @MockBean(name="wsHttpClient") HttpClient outbound;
     @MockBean KiteWebSocketClient transport;
-    @MockBean BrokerSessionClient bss;
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    com.marketdata.connectivity.session.HttpBrokerSessionClient bss;
     @Autowired JdbcTimescaleTickRepository ticks;
     static final LocalDate EXPIRY = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(6);
     static final int[] TOKENS = {257,513,769,1026,1282,1538};
@@ -239,9 +281,12 @@ class HybridGatewayTest {
         Instant start = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(60);
         await().atMost(Duration.ofSeconds(70)).pollInterval(Duration.ofMillis(200))
                 .until(() -> !Instant.now().isBefore(start));
-        when(bss.current()).thenReturn(Optional.of(new BrokerSessionClient.Credentials("offline","fixture",17,UUID.randomUUID())));
-        when(bss.isUsable(17)).thenReturn(true);
-        when(bss.claimSockets(anyInt())).thenReturn(true);
+        if (kiteSessions==null) {
+            doReturn(Optional.of(new BrokerSessionClient.Credentials("offline","fixture",17,UUID.randomUUID())))
+                    .when(bss).current();
+            doReturn(true).when(bss).isUsable(17);
+            doReturn(true).when(bss).claimSockets(anyInt());
+        }
         when(transport.disconnect(any(),anyInt(),anyString())).thenReturn(CompletableFuture.completedFuture(null));
         when(transport.connect(any(),any())).thenAnswer(call -> {
             WebSocketConnection c=call.getArgument(0);
@@ -250,6 +295,15 @@ class HybridGatewayTest {
             c.setState(ConnectionState.CONNECTED);
             return CompletableFuture.completedFuture(null);
         });
+        if (kiteSessions!=null) {
+            assertTrue(bss.current().isEmpty());
+            assertTrue(gateway.canConnect());
+            kiteSessions.kiteLogin();
+            await().atMost(Duration.ofSeconds(15)).until(() -> bss.isUsable(1));
+            var grant=bss.current().orElseThrow();
+            assertTrue("synthetic_market_kite".equals(grant.accessToken()));
+            assertNotEquals(grant.sessionId().toString(),sessions.owner("status",null).path("sessionId").textValue());
+        }
         manager.startPrimaryConnection().join();
         var id=manager.getPrimaryConnection().orElseThrow().getConnectionId().value();
         assertNotNull(manager.subscriptionSocket(id));
@@ -407,6 +461,17 @@ class HybridGatewayTest {
                     "AND tick_count=3 AND volume=0 AND open_interest=5000000",Integer.class));
         });
         assertEquals(0,db.queryForObject("SELECT count(*) FROM historical_archive_outbox WHERE provider='DHAN'",Integer.class));
+        if (sessions!=null) {
+            assertEquals(1,db.queryForObject("select count(*) from dhan_acquisition where product='ROSTER' "
+                    +"and evidence#>>'{brokerSession,generation}'='1'",Integer.class));
+            sessions.owner("revoke",Map.of("generation",1,"mode","LOCAL"));
+            await().atMost(Duration.ofSeconds(15)).until(() -> !gateway.canConnect());
+            assertTrue(gateway.quote(stock).isEmpty());
+            assertTrue(quotes.getLatestQuote(1026).isPresent());
+            assertEquals("KITE",authority.current(1026,key).at("/decision/selection/selected/PRICE/source").asText());
+            assertFalse(authority.current(1026,key).at("/decision/selection/selected/OI").isObject());
+            System.out.println("E09 hybrid local withdrawal fenced Dhan, Kite price retained");
+        }
         System.out.println("E07 EVENTS kite=8 dhanOrdinary=8 dhanDepth=6 pairs=6 price=6 changedOI=1 fallback=1 restoration=1 doubleCount=0");
     }
     static ByteBuffer side(int capacity,int code,int id,int n) {

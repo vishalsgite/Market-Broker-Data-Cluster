@@ -60,6 +60,8 @@ public class DhanWebSocketConnectionManager {
     private final DhanConnectionStateManager stateManager;
     private final ReconnectManager reconnectManager;
     private final DhanAuthService authService;
+    private final Map<ConnectionIdentifier,DhanAuthService.Session> sessions = new ConcurrentHashMap<>();
+    private DhanAuthService.Identity installed;
     private final ApplicationProperties.Dhan config;
     private final Map<ConnectionIdentifier, WebSocketConnection> connections = new LinkedHashMap<>();
     private final Map<ConnectionIdentifier, Set<DhanInstrumentKey>> allocations = new ConcurrentHashMap<>();
@@ -143,16 +145,20 @@ public class DhanWebSocketConnectionManager {
         if (!isLiveFeedEnabled()) {
             return CompletableFuture.completedFuture(null);
         }
-        Optional<String> token = authService.getAccessToken();
-        Optional<String> clientId = authService.getClientId();
-        if (token.isEmpty() || clientId.isEmpty()) {
-            log.error("CANNOT START DHAN WEBSOCKET CONNECTIONS: static access token / client id missing, malformed or rejected.");
+        var credential = authService.current().filter(s -> !s.clientId().isBlank());
+        if (credential.isEmpty()) {
+            log.error("CANNOT START DHAN WEBSOCKET CONNECTIONS: no validated Dhan session.");
             connections.values().forEach(conn ->
                     stateManager.transitionState(conn, ConnectionState.SUSPENDED, "No usable Dhan credentials"));
             return CompletableFuture.completedFuture(null);
         }
+        var session=credential.get();
+        if (session.managed() && !session.identity().equals(installed)) {
+            suspended.clear();
+            installed=session.identity();
+        }
         List<CompletableFuture<Void>> futures = connections.values().stream()
-                .map(conn -> connectConnection(conn, token.get(), clientId.get()))
+                .map(conn -> connectConnection(conn,session))
                 .toList();
         return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
     }
@@ -247,7 +253,8 @@ public class DhanWebSocketConnectionManager {
     }
 
     private boolean dispatchable(WebSocketConnection connection) {
-        return !shuttingDown && !operatorReconnects.contains(connection.getConnectionId())
+        return !shuttingDown && (!config.managed() || authService.active(sessions.get(connection.getConnectionId())))
+                && !operatorReconnects.contains(connection.getConnectionId())
                 && !suspended.contains(connection.getConnectionId()) && connection.getState() == ConnectionState.CONNECTED;
     }
 
@@ -289,9 +296,12 @@ public class DhanWebSocketConnectionManager {
         var connection = connections.get(event.connectionId());
         synchronized (connection) {
             if (shuttingDown || event.attempt() != connection.dhanAttempt()) return;
+            var session = sessions.get(event.connectionId());
+            if (config.managed() && !authService.active(session)) return;
             int reason = event.reasonCode();
             if (DhanFeedDisconnect.isAuthenticationFailure(reason)) {
-                authService.markCredentialsRejected(reason);
+                if (session!=null) authService.reject(session,reason);
+                else if (!config.managed()) authService.current().ifPresent(s -> authService.reject(s,reason));
             }
             if (DhanFeedDisconnect.isNonRetryable(reason)) {
                 suspended.add(event.connectionId());
@@ -302,31 +312,35 @@ public class DhanWebSocketConnectionManager {
     }
 
     private void executeReconnect(WebSocketConnection connection) {
-        Optional<String> token = authService.getAccessToken();
-        Optional<String> clientId = authService.getClientId();
+        var credential = authService.current().filter(s -> !s.clientId().isBlank());
         if (shuttingDown) {
             return;
         }
-        if (token.isEmpty() || clientId.isEmpty() || suspended.contains(connection.getConnectionId())) {
+        if (credential.isEmpty() || suspended.contains(connection.getConnectionId())) {
             log.error("Dhan reconnect aborted on [{}]: credentials unusable or connection suspended", connection.getConnectionId());
             stateManager.transitionState(connection, ConnectionState.SUSPENDED, "Dhan credentials unusable");
             return;
         }
-        connectConnection(connection, token.get(), clientId.get());
+        connectConnection(connection, credential.get());
     }
 
-    private CompletableFuture<Void> connectConnection(WebSocketConnection connection, String token, String clientId) {
+    private CompletableFuture<Void> connectConnection(WebSocketConnection connection, DhanAuthService.Session session) {
         // A handshake failure transitions the connection to FAILED inside the client, and
         // onConnectionStateChanged schedules the reconnect from that event - so this method
         // deliberately does not schedule a second one.
         synchronized (connection) {
             if (shuttingDown || gateway != null && !gateway.canConnect() || suspended.contains(connection.getConnectionId()))
                 return CompletableFuture.completedFuture(null);
-            var result = webSocketClient.connect(connection, token, clientId);
+            if (session.managed() && (gateway==null || !gateway.authorized(session)))
+                return CompletableFuture.failedFuture(new IllegalStateException("Dhan session changed"));
+            sessions.put(connection.getConnectionId(),session);
+            var result = session.managed() ? webSocketClient.connectManaged(connection,session,authService)
+                    : webSocketClient.connect(connection,session.token(),session.clientId());
             long attempt = connection.dhanAttempt();
             return result.thenRun(() -> {
                 synchronized (connection) {
-                    if (!shuttingDown && attempt == connection.dhanAttempt()) {
+                    if (!shuttingDown && attempt == connection.dhanAttempt()
+                            && (!session.managed() || gateway.authorized(session))) {
                         replaySubscriptions(connection.getConnectionId());
                         if (gateway != null) gateway.refreshSnapshots();
                     }
@@ -354,7 +368,8 @@ public class DhanWebSocketConnectionManager {
             return;
         }
         synchronized (connection) {
-            if (shuttingDown || operatorReconnects.contains(id) || suspended.contains(id)) return;
+            if (shuttingDown || operatorReconnects.contains(id) || suspended.contains(id)
+                    || config.managed() && !authService.active(sessions.get(id))) return;
             if (connection.getSocket() == null || connection.getState() != ConnectionState.CONNECTED) {
                 log.warn("Cannot replay Dhan subscriptions on [{}]: socket is not CONNECTED", id);
                 return;
@@ -366,23 +381,24 @@ public class DhanWebSocketConnectionManager {
 
     public CompletableFuture<Void> forceReconnect(ConnectionIdentifier id) {
         WebSocketConnection connection = getConnection(id).orElseThrow();
-        Optional<String> token = authService.getAccessToken();
-        Optional<String> clientId = authService.getClientId();
-        if (token.isEmpty() || clientId.isEmpty()) {
+        var credential = authService.current().filter(s -> !s.clientId().isBlank());
+        if (credential.isEmpty()) {
             return CompletableFuture.failedFuture(new IllegalStateException("No usable Dhan credentials for reconnect"));
         }
         synchronized (connection) {
             if (shuttingDown || !operatorReconnects.add(id))
                 return CompletableFuture.failedFuture(new IllegalStateException("Dhan reconnect unavailable"));
             suspended.remove(id);
+            if (gateway != null) gateway.interrupted();
             var closing = webSocketClient.disconnect(connection, 1000, "Operator forced reconnect");
+            if (config.managed()) closing = closing.thenCompose(ignored -> webSocketClient.awaitPeerClose(connection));
             long attempt = connection.dhanAttempt();
             return closing.handle((ignored,failure) -> {
                 synchronized (connection) {
                     operatorReconnects.remove(id);
                     if (failure != null || shuttingDown || attempt != connection.dhanAttempt())
                         return CompletableFuture.<Void>failedFuture(new IllegalStateException("Reconnect superseded"));
-                    return connectConnection(connection, token.get(), clientId.get());
+                    return connectConnection(connection, credential.get());
                 }
             }).thenCompose(result -> result);
         }
@@ -391,6 +407,7 @@ public class DhanWebSocketConnectionManager {
     /** Invalidate listener attempts before installing a new security master. */
     public synchronized void clearRoster() {
         allocations.values().forEach(Set::clear);
+        sessions.clear();
         for (var connection : connections.values()) {
             if (connection.getSocket() != null || connection.dhanAttempt() > 0)
                 webSocketClient.disconnect(connection, 1000, "Roster replacement").join();

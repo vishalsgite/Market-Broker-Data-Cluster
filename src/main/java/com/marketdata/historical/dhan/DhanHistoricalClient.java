@@ -1,5 +1,7 @@
 package com.marketdata.historical.dhan;
 
+import com.marketdata.auth.service.DhanAuthService;
+import com.marketdata.auth.service.DhanAuthServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.marketdata.config.application.ApplicationProperties;
 import com.marketdata.historical.client.HistoricalClientException;
@@ -38,6 +40,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
     private static final DateTimeFormatter DATE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final ApplicationProperties properties;
+    private final DhanAuthService auth;
     private final DhanHistoricalHttpTransport transport;
     private final DhanInstrumentMappingResolver mappingResolver;
     private final DhanRequestRateLimiter requestLimiter;
@@ -51,7 +54,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
      * Test/legacy convenience constructor: builds its own private rate limiter. Production
      * wiring uses the {@link #DhanHistoricalClient(ApplicationProperties,
      * DhanHistoricalHttpTransport, DhanInstrumentMappingResolver, DhanRequestRateLimiter,
-     * MeterRegistry)} overload below so this client shares the same Dhan request budget with
+     * MeterRegistry, DhanAuthService)} overload below so this client shares the same Dhan request budget with
      * {@link DhanRollingOptionClient} (Batch 4 / Task 2.5).
      */
     public DhanHistoricalClient(
@@ -63,7 +66,6 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
         this(properties, transport, mappingResolver, new DhanRequestRateLimiter(properties), meters);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public DhanHistoricalClient(
             ApplicationProperties properties,
             DhanHistoricalHttpTransport transport,
@@ -71,6 +73,19 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
             DhanRequestRateLimiter requestLimiter,
             MeterRegistry meters
     ) {
+        this(properties, transport, mappingResolver, requestLimiter, meters, new DhanAuthServiceImpl(properties));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DhanHistoricalClient(
+            ApplicationProperties properties,
+            DhanHistoricalHttpTransport transport,
+            DhanInstrumentMappingResolver mappingResolver,
+            DhanRequestRateLimiter requestLimiter,
+            MeterRegistry meters,
+            DhanAuthService auth
+    ) {
+        this.auth = auth;
         this.properties = properties;
         this.transport = transport;
         this.mappingResolver = mappingResolver;
@@ -120,9 +135,11 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
                 .atStartOfDay(requestZone).toInstant()))
             throw new HistoricalClientException("Dhan historical request exceeds contract validity");
         mappingResolver.requireWindow(mapping,from,to);
+        var session = DhanHistoricalSession.begin(auth);
         if (interval == HistoricalInterval.DAY) {
-            var records = fetchDaily(instrumentToken, mapping, from, to, fetchOpenInterest);
+            var records = fetchDaily(session, instrumentToken, mapping, from, to, fetchOpenInterest);
             mappingResolver.requireWindow(mapping,from,to);
+            session.requireCurrent();
             return records;
         }
         List<HistoricalCandleRecord> result = new ArrayList<>();
@@ -130,11 +147,12 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
         while (chunkStart.isBefore(to)) {
             Instant chunkEnd = chunkStart.plus(MAX_INTRADAY_REQUEST);
             if (chunkEnd.isAfter(to)) chunkEnd = to;
-            result.addAll(fetchIntradayChunk(instrumentToken, mapping, chunkStart, chunkEnd,
+            result.addAll(fetchIntradayChunk(session, instrumentToken, mapping, chunkStart, chunkEnd,
                     interval, dhanInterval, fetchOpenInterest));
             chunkStart = chunkEnd;
         }
         mappingResolver.requireWindow(mapping,from,to);
+        session.requireCurrent();
         return result;
     }
 
@@ -142,7 +160,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
     public boolean isEntitlementActive() {
         return properties.historical().enabled() && properties.provider().dhan().enabled()
                 && "dhan".equalsIgnoreCase(properties.provider().historicalSelection())
-                && properties.isDhanHistoricalConfigurationValid();
+                && properties.isDhanHistoricalConfigurationValid() && auth.current().isPresent();
     }
 
     @Override
@@ -151,7 +169,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
     }
 
     private List<HistoricalCandleRecord> fetchDaily(
-            long token, DhanInstrumentMapping mapping, Instant from, Instant to, boolean fetchOi
+            DhanHistoricalSession session, long token, DhanInstrumentMapping mapping, Instant from, Instant to, boolean fetchOi
     ) {
         LocalDateTime fromLocal = LocalDateTime.ofInstant(from, requestZone);
         LocalDateTime toLocal = LocalDateTime.ofInstant(to, requestZone);
@@ -160,11 +178,11 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
             throw new HistoricalClientException("Dhan daily requests require date-aligned half-open range boundaries");
         }
         Map<String, Object> body = requestBody(mapping, fromLocal.format(DATE_FORMAT), toLocal.format(DATE_FORMAT), fetchOi);
-        return requestAndMap(DAILY_ENDPOINT, body, token, HistoricalInterval.DAY, from, to, fetchOi);
+        return requestAndMap(session, DAILY_ENDPOINT, body, token, HistoricalInterval.DAY, from, to, fetchOi);
     }
 
     private List<HistoricalCandleRecord> fetchIntradayChunk(
-            long token, DhanInstrumentMapping mapping, Instant from, Instant to,
+            DhanHistoricalSession session, long token, DhanInstrumentMapping mapping, Instant from, Instant to,
             HistoricalInterval interval, int dhanInterval, boolean fetchOi
     ) {
         LocalDateTime fromLocal = LocalDateTime.ofInstant(from, requestZone);
@@ -178,7 +196,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
         Map<String, Object> body = requestBody(
                 mapping, fromLocal.format(DATE_TIME_FORMAT), toLocal.format(DATE_TIME_FORMAT), fetchOi);
         body.put("interval", dhanInterval);
-        return requestAndMap(INTRADAY_ENDPOINT, body, token, interval, from, to, fetchOi);
+        return requestAndMap(session, INTRADAY_ENDPOINT, body, token, interval, from, to, fetchOi);
     }
 
     private Map<String, Object> requestBody(
@@ -194,12 +212,12 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
         return body;
     }
 
-    private JsonNode postWithRetry(String endpoint, Map<String, Object> body) {
+    private JsonNode postWithRetry(DhanHistoricalSession session, String endpoint, Map<String, Object> body) {
         for (int attempt = 0; ; attempt++) {
             long started = System.nanoTime();
             requestLimiter.acquire();
             try {
-                return transport.post(endpoint, properties.provider().dhan().accessToken(), body);
+                return session.post(transport, endpoint, body);
             } catch (DhanHttpException failure) {
                 if (failure.retryable() && attempt < MAX_RETRIES) {
                     meters.counter("historical.provider.requests", "provider", "dhan", "outcome", "retry").increment();
@@ -220,12 +238,12 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
     }
 
     private List<HistoricalCandleRecord> requestAndMap(
-            String endpoint, Map<String, Object> body, long token, HistoricalInterval interval,
+            DhanHistoricalSession session, String endpoint, Map<String, Object> body, long token, HistoricalInterval interval,
             Instant from, Instant to, boolean fetchOi
     ) {
         long started = System.nanoTime();
         try {
-            JsonNode response = postWithRetry(endpoint, body);
+            JsonNode response = postWithRetry(session, endpoint, body);
             if (response == null) throw new HistoricalClientException("Dhan historical response was empty");
             List<HistoricalCandleRecord> candles = mapResponse(token, interval, from, to, fetchOi, response);
             meters.counter("historical.provider.requests", "provider", "dhan", "outcome", "success").increment();

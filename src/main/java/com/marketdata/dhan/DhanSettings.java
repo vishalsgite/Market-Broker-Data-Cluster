@@ -45,9 +45,11 @@ public record DhanSettings(
         return List.copyOf(values);
     }
 
+    int requiredSockets(int ordinary) {
+        return ordinary + (depth20.size()+49)/50 + depth200.size() + (auction.isEmpty() ? 0 : 1);
+    }
     void validate(int sockets) {
-        int dedicated = (depth20.size() + 49) / 50 + depth200.size() + (auction.isEmpty() ? 0 : 1);
-        if (sockets < 1 || socketBudget > 5 || depth20.size() > 50 || sockets + dedicated > socketBudget || !Collections.disjoint(depth20,depth200)
+        if (sockets < 1 || socketBudget > 5 || depth20.size() > 50 || requiredSockets(sockets) > socketBudget || !Collections.disjoint(depth20,depth200)
                 || auction.size() > 100 || sideValidity.isZero() || sideValidity.isNegative())
             throw new IllegalArgumentException("Check Dhan shared socket budget, auction or depth selection");
         if (spot == null || spot.isBlank() || underlying == null || underlying.isBlank()

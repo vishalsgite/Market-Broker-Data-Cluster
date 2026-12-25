@@ -75,8 +75,7 @@ class DhanWebSocketConnectionManagerTest {
 
     @Test
     void startSuspendsConnectionsWhenCredentialsAreUnusable() {
-        when(authService.getAccessToken()).thenReturn(Optional.empty());
-        when(authService.getClientId()).thenReturn(Optional.of("1000000001"));
+        when(authService.current()).thenReturn(Optional.empty());
         DhanWebSocketConnectionManager manager = manager(2, 10);
 
         manager.startConnections().join();
@@ -87,8 +86,8 @@ class DhanWebSocketConnectionManagerTest {
 
     @Test
     void startConnectsEveryConnectionWithStaticCredentials() {
-        when(authService.getAccessToken()).thenReturn(Optional.of("token"));
-        when(authService.getClientId()).thenReturn(Optional.of("1000000001"));
+        var session=new DhanAuthService.Session("1000000001",null,null,0,"token");
+        when(authService.current()).thenReturn(Optional.of(session));
         when(client.connect(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(null));
         DhanWebSocketConnectionManager manager = manager(2, 10);
 
@@ -168,17 +167,19 @@ class DhanWebSocketConnectionManagerTest {
 
         verify(reconnectManager, never()).scheduleReconnect(any(), any());
         verify(stateManager).transitionState(eq(connection), eq(ConnectionState.SUSPENDED), anyString());
-        verify(authService, never()).markCredentialsRejected(anyInt());
+        verify(authService, never()).reject(any(),anyInt());
     }
 
     @Test
     void authenticationFeedDisconnectMarksStaticTokenRejected() {
+        var session=new DhanAuthService.Session("fixture",null,null,0,"fixture");
+        when(authService.current()).thenReturn(Optional.of(session));
         DhanWebSocketConnectionManager manager = manager(1, 10);
 
         manager.onFeedDisconnected(new DhanFeedDisconnectedEvent(
                 manager.getConnections().getFirst().getConnectionId(), 807));
 
-        verify(authService).markCredentialsRejected(807);
+        verify(authService).reject(session,807);
     }
 
     @Test
@@ -223,8 +224,8 @@ class DhanWebSocketConnectionManagerTest {
             futures.add(pending);
             return pending;
         });
-        when(authService.getAccessToken()).thenReturn(Optional.of("fixture"));
-        when(authService.getClientId()).thenReturn(Optional.of("fixture"));
+        var session=new DhanAuthService.Session("fixture",null,null,0,"fixture");
+        when(authService.current()).thenReturn(Optional.of(session));
         var target=new java.util.concurrent.atomic.AtomicReference<DhanWebSocketConnectionManager>();
         org.springframework.context.ApplicationEventPublisher events=e->{
             if(e instanceof DhanFeedDisconnectedEvent disconnect)target.get().onFeedDisconnected(disconnect);
@@ -255,10 +256,10 @@ class DhanWebSocketConnectionManagerTest {
         byte[] invalid={50,0,0,2,0,0,0,0,39,3};
         var l=listeners.get(1);
         l.onBinary(current,java.nio.ByteBuffer.wrap(invalid),true);
-        verify(authService,never()).markCredentialsRejected(anyInt());
+        verify(authService,never()).reject(any(),anyInt());
         invalid[1]=10;
         l.onBinary(current,java.nio.ByteBuffer.wrap(invalid),true);
-        verify(authService).markCredentialsRejected(807);
+        verify(authService).reject(session,807);
         l.onClose(current,1000,"test");
         assertEquals(ConnectionState.SUSPENDED,conn.getState());
         verifyNoInteractions(reconnectManager);

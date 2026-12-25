@@ -19,9 +19,19 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-final class HttpBrokerSessionClient implements BrokerSessionClient {
+public final class HttpBrokerSessionClient implements BrokerSessionClient {
     private static final Logger log = LoggerFactory.getLogger(HttpBrokerSessionClient.class);
-    private static final String PATH = "/internal/v1/kite";
+    private final String provider;
+    private final String path;
+    private final int ceiling;
+
+    /** Returns a separate consumer with its own revisions, rejections and process claim. */
+    public static HttpBrokerSessionClient dhan(ApplicationProperties.Dhan config, ObjectMapper json, Clock clock) {
+        if (!config.managed()) throw new IllegalArgumentException("Dhan managed mode required");
+        var settings=config.brokerSession();
+        return new HttpBrokerSessionClient(settings, config.expectedAppId(), json, clock, HttpClient.newBuilder()
+                .connectTimeout(settings.requestTimeout()).followRedirects(HttpClient.Redirect.NEVER).build(), "DHAN");
+    }
 
     private final BrokerSessionProperties settings;
     private final String expectedApiKey;
@@ -67,6 +77,14 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
 
     HttpBrokerSessionClient(BrokerSessionProperties settings, String expectedApiKey, ObjectMapper json, Clock clock,
                             HttpClient http) {
+        this(settings, expectedApiKey, json, clock, http, "KITE");
+    }
+
+    private HttpBrokerSessionClient(BrokerSessionProperties settings, String expectedApiKey, ObjectMapper json,
+                                    Clock clock, HttpClient http, String provider) {
+        this.provider = provider;
+        this.path = "/internal/v1/" + provider.toLowerCase(java.util.Locale.ROOT);
+        this.ceiling = provider.equals("KITE") ? 3 : 5;
         this.settings = settings;
         this.expectedApiKey = expectedApiKey;
         this.json = json;
@@ -78,8 +96,8 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
     private String liveSelection = "KITE";
 
     @Scheduled(fixedDelayString = "${marketdata.broker-session.poll-interval:PT2S}")
-    void poll() {
-        if (liveSelection.equalsIgnoreCase("DHAN")) return;
+    public void poll() {
+        if (provider.equals("KITE") && liveSelection.equalsIgnoreCase("DHAN")) return;
         if (settings.baseUrl() == null) {
             return;
         }
@@ -102,7 +120,8 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
             if (cache.credentials() == null && eligible(cache, clock.instant())) {
                 var response = get("/credentials?generation=" + version.generation(), Received.class);
                 if (!expectedApiKey.equals(response.apiKey()) || response.accessToken() == null
-                        || !response.accessToken().matches("[\\x21-\\x7e]{1,2048}") || !valid(response.status())) {
+                        || !response.accessToken().matches("DHAN".equals(provider)
+                            ? "[\\x21-\\x7e]{8,8192}" : "[\\x21-\\x7e]{1,2048}") || !valid(response.status())) {
                     discard("BINDING_MISMATCH");
                     return;
                 }
@@ -150,12 +169,13 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
     }
 
     private boolean valid(ConsumerView view) {
-        if (view == null || !settings.consumer().equals(view.consumerId()) || view.socketSlots() < 0 || view.socketSlots() > 3
+        if (view == null || !settings.consumer().equals(view.consumerId()) || view.socketSlots() < 0 || view.socketSlots() > ceiling
+                || "DHAN".equals(provider) && "mbdc-history".equals(view.consumerId()) && view.socketSlots()!=0
                 || view.session() == null || view.session().generation() < 0 || view.session().revision() < 0
                 || view.session().state() == null) {
             return false;
         }
-        return new Scope(settings.owner(), "KITE", settings.account(), settings.application()).equals(view.session().scope());
+        return new Scope(settings.owner(), provider, settings.account(), settings.application()).equals(view.session().scope());
     }
 
     private void discard(String reason) {
@@ -167,7 +187,7 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
             return false;
         }
         var version = observed.view().session();
-        if (!version.usable() || version.sessionId() == null || version.validatedAt() == null
+        if (!version.usable() || version.generation() < 1 || version.sessionId() == null || version.validatedAt() == null
                 || version.usableUntil() == null || version.expiresAt() == null
                 || !("ACTIVE".equals(version.state()) || "DEGRADED".equals(version.state()))) {
             return false;
@@ -228,7 +248,8 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
     @Override
     public synchronized boolean claimSockets(int requested) {
         if (claimedSlots > 0) {
-            return requested <= claimedSlots;
+            return requested >= 1 && requested <= claimedSlots && current().isPresent()
+                    && cache.view().socketSlots() == claimedSlots;
         }
         if (settings.baseUrl() == null || requested < 1 || current().isEmpty()
                 || requested > cache.view().socketSlots() || clock.instant().isBefore(nextClaim)) {
@@ -238,7 +259,7 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
         try {
             var grant = read(send("POST", "/socket-owner", new SocketCommand(instanceId)), SlotGrant.class);
             if (settings.consumer().equals(grant.consumerId()) && instanceId.equals(grant.instanceId())
-                    && grant.slots() >= requested && grant.slots() <= 3) {
+                    && grant.slots() >= requested && grant.slots() == cache.view().socketSlots() && grant.slots() <= ceiling) {
                 claimedSlots = grant.slots();
             }
         } catch (Unavailable failure) {
@@ -279,7 +300,7 @@ final class HttpBrokerSessionClient implements BrokerSessionClient {
 
     private byte[] send(String method, String resource, Object body) {
         try {
-            var request = HttpRequest.newBuilder(settings.baseUrl().resolve(PATH + resource))
+            var request = HttpRequest.newBuilder(settings.baseUrl().resolve(path + resource))
                     .timeout(settings.requestTimeout()).header("Authorization", "Bearer " + settings.bearerToken())
                     .header("Accept", "application/json");
             if (body == null) {

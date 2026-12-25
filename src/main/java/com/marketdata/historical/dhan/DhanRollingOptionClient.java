@@ -1,5 +1,7 @@
 package com.marketdata.historical.dhan;
 
+import com.marketdata.auth.service.DhanAuthService;
+import com.marketdata.auth.service.DhanAuthServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.marketdata.config.application.ApplicationProperties;
 import com.marketdata.historical.client.HistoricalClientException;
@@ -55,6 +57,7 @@ public class DhanRollingOptionClient {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
     private final ApplicationProperties properties;
+    private final DhanAuthService auth;
     private final DhanHistoricalHttpTransport transport;
     private final DhanRequestRateLimiter requestLimiter;
     private final MeterRegistry meters;
@@ -66,7 +69,7 @@ public class DhanRollingOptionClient {
     /**
      * Test/legacy convenience constructor: builds its own private rate limiter. Production
      * wiring uses the {@link #DhanRollingOptionClient(ApplicationProperties,
-     * DhanHistoricalHttpTransport, DhanRequestRateLimiter, MeterRegistry)} overload below so
+     * DhanHistoricalHttpTransport, DhanRequestRateLimiter, MeterRegistry, DhanAuthService)} overload below so
      * this client shares the same Dhan request budget with {@link DhanHistoricalClient}
      * (Batch 4 / Task 2.5).
      */
@@ -78,13 +81,24 @@ public class DhanRollingOptionClient {
         this(properties, transport, new DhanRequestRateLimiter(properties), meters);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public DhanRollingOptionClient(
             ApplicationProperties properties,
             DhanHistoricalHttpTransport transport,
             DhanRequestRateLimiter requestLimiter,
             MeterRegistry meters
     ) {
+        this(properties, transport, requestLimiter, meters, new DhanAuthServiceImpl(properties));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DhanRollingOptionClient(
+            ApplicationProperties properties,
+            DhanHistoricalHttpTransport transport,
+            DhanRequestRateLimiter requestLimiter,
+            MeterRegistry meters,
+            DhanAuthService auth
+    ) {
+        this.auth = auth;
         this.properties = properties;
         this.transport = transport;
         this.meters = meters;
@@ -110,6 +124,7 @@ public class DhanRollingOptionClient {
         try {
             // The worker supplies the start of the following day as its exclusive upper bound.
             // Preserve the existing chunk identity while bounding each individual vendor call.
+            var session = DhanHistoricalSession.begin(auth);
             var from = request.fromDate();
             var until = from.equals(request.toDate()) ? from.plusDays(1) : request.toDate();
             var observations = new ArrayList<RollingOptionObservation>();
@@ -122,7 +137,7 @@ public class DhanRollingOptionClient {
                 var wireEnd = endBoundary == ApplicationProperties.IntradayEndBoundary.INCLUSIVE
                         ? end.minusDays(1) : end;
                 body.put("toDate",wireEnd.format(DATE_FORMAT));
-                var series = selectSeries(request.optionType(),postWithRetry(body));
+                var series = selectSeries(request.optionType(),postWithRetry(session,body));
                 for (var row : mapResponse(request,series)) {
                     var date = row.observationTime().atZone(zone).toLocalDate();
                     if (date.isBefore(from) || !date.isBefore(end))
@@ -134,6 +149,7 @@ public class DhanRollingOptionClient {
             meters.counter("historical.provider.requests", "provider", "dhan-rolling-option", "outcome", "success")
                     .increment();
             recordLatency("success", started);
+            session.requireCurrent();
             return observations;
         } catch (RuntimeException failure) {
             meters.counter("historical.provider.requests", "provider", "dhan-rolling-option", "outcome", "failure")
@@ -157,12 +173,12 @@ public class DhanRollingOptionClient {
         return body;
     }
 
-    private JsonNode postWithRetry(Map<String, Object> body) {
+    private JsonNode postWithRetry(DhanHistoricalSession session, Map<String, Object> body) {
         for (int attempt = 0; ; attempt++) {
             long started = System.nanoTime();
             requestLimiter.acquire();
             try {
-                return transport.post(ROLLING_OPTION_ENDPOINT, properties.provider().dhan().accessToken(), body);
+                return session.post(transport, ROLLING_OPTION_ENDPOINT, body);
             } catch (DhanHttpException failure) {
                 if (failure.retryable() && attempt < MAX_RETRIES) {
                     meters.counter("historical.provider.requests", "provider", "dhan-rolling-option", "outcome", "retry")

@@ -102,11 +102,13 @@ final class DhanSpecialists {
         private final ByteArrayOutputStream fragments = new ByteArrayOutputStream();
         private volatile boolean ended;
         private WebSocket socket;
+        private DhanAuthService.Session session;
+        private DhanAuthService.Permit permit;
         private long position;
         private final Map<DhanInstrumentKey,Map<String,DhanStore.Sample>> latest = new HashMap<>();
 
         synchronized Optional<DhanGateway.Book> book(DhanInstrumentKey key, Instant asOf) {
-            if (ended || !latest.containsKey(key)) return Optional.empty();
+            if (ended || !auth.active(session) || !latest.containsKey(key)) return Optional.empty();
             var sides = latest.get(key);
             var bid = sides.get("BID");
             var ask = sides.get("ASK");
@@ -131,24 +133,49 @@ final class DhanSpecialists {
             };
             try {
                 owner.requireLiveWork();
-                var uri = URI.create(url+"token="+URLEncoder.encode(auth.getAccessToken().orElseThrow(),StandardCharsets.UTF_8)
-                        +"&clientId="+URLEncoder.encode(auth.getClientId().orElseThrow(),StandardCharsets.UTF_8)+"&authType=2");
+                session=auth.current().filter(master::accepts).orElseThrow();
+                var uri = URI.create(url+"token="+URLEncoder.encode(session.token(),StandardCharsets.UTF_8)
+                        +"&clientId="+URLEncoder.encode(session.clientId(),StandardCharsets.UTF_8)+"&authType=2");
+                permit=auth.reserve(session);
                 http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10)).buildAsync(uri,this)
-                        .exceptionally(failure -> { close(); return null; });
-            } catch (RuntimeException failure) { close(); }
+                        .exceptionally(failure -> {
+                            auth.failedHandshake(session,permit,failure);
+                            close();
+                            return null;
+                        });
+            } catch (RuntimeException failure) {
+                if (permit!=null) permit.closed();
+                close();
+            }
         }
 
         synchronized void close() {
             if (ended) return;
-            if (fragments.size()>0) owner.coverageLost();
+            if (fragments.size()>0 || session!=null && session.managed()) owner.coverageLost();
             channel.retry = Instant.now().plusSeconds(10);
             ended = true;
-            if (socket != null) socket.abort();
+            if (socket!=null) {
+                if (session.managed()) retire(socket);
+                else socket.abort();
+            }
             LOG.warn("Dhan specialist channel ended (levels={}, suspended={})",channel.depth,channel.suspended);
         }
 
+        private void retire(WebSocket ws) {
+            if (!ws.isOutputClosed()) {
+                try {
+                    ws.sendClose(WebSocket.NORMAL_CLOSURE,"Retired").exceptionally(e -> null);
+                    ws.request(1);
+                } catch (RuntimeException ignored) { owner.coverageLost(); }
+            }
+        }
+
         @Override public synchronized void onOpen(WebSocket ws) {
-            if (ended || !owner.acceptsLiveWork() || !master.permitted()) { ws.abort(); return; }
+            if (ended || !owner.acceptsLiveWork() || !master.permitted() || !auth.active(session)) {
+                retire(ws);
+                close();
+                return;
+            }
             socket = ws;
             try {
                 ws.sendText(store.mapper().writeValueAsString(channel.request()),true)
@@ -156,12 +183,17 @@ final class DhanSpecialists {
             } catch (Exception e) { close(); }
         }
 
-        @Override public CompletionStage<?> onClose(WebSocket ws,int code,String reason) { close(); return null; }
+        @Override public CompletionStage<?> onClose(WebSocket ws,int code,String reason) {
+            permit.closed();
+            close();
+            return null;
+        }
         @Override public void onError(WebSocket ws,Throwable failure) { close(); }
 
         @Override public synchronized CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
-            if (ended || socket!=ws || !owner.acceptsLiveWork() || !master.permitted() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
+            if (ended || socket!=ws || !auth.active(session) || !owner.acceptsLiveWork() || !master.permitted() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
                 close();
+                if (session != null && session.managed() && !ws.isInputClosed()) ws.request(1);
                 return null;
             }
             if (data.remaining() > 1_048_576-fragments.size()) { owner.coverageLost(); close(); return null; }
@@ -189,7 +221,7 @@ final class DhanSpecialists {
                         latest.computeIfAbsent(s.binding().key(),k -> new HashMap<>()).put(side.side(),s);
                     for (var s : batch) if (s.product().equals("SPECIAL_DISCONNECT")) {
                         int reason = (int)s.data();
-                        if (DhanFeedDisconnect.isAuthenticationFailure(reason)) auth.markCredentialsRejected(reason);
+                        if (DhanFeedDisconnect.isAuthenticationFailure(reason)) auth.reject(session,reason);
                         channel.suspended = DhanFeedDisconnect.isNonRetryable(reason);
                         close();
                     }

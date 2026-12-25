@@ -1,5 +1,6 @@
 package com.marketdata.connectivity.websocket;
 
+import com.marketdata.auth.service.DhanAuthService;
 import com.marketdata.config.application.ApplicationProperties.DhanSubscriptionMode;
 import com.marketdata.connectivity.connection.WebSocketConnection;
 import com.marketdata.connectivity.dhan.DhanInstrumentKey;
@@ -26,7 +27,16 @@ public interface DhanWebSocketClient {
 
     CompletableFuture<Void> connect(WebSocketConnection connection, String accessToken, String clientId);
 
+    default CompletableFuture<Void> connectManaged(WebSocketConnection connection,
+            DhanAuthService.Session session, DhanAuthService auth) {
+        return CompletableFuture.failedFuture(new IllegalStateException("Dhan managed transport unsupported"));
+    }
+
     CompletableFuture<Void> disconnect(WebSocketConnection connection, int statusCode, String reason);
+
+    default CompletableFuture<Void> awaitPeerClose(WebSocketConnection connection) {
+        return CompletableFuture.failedFuture(new IllegalStateException("Dhan closure unconfirmed"));
+    }
 
     void sendSubscribe(WebSocketConnection connection, DhanSubscriptionMode mode, Collection<DhanInstrumentKey> instruments);
 

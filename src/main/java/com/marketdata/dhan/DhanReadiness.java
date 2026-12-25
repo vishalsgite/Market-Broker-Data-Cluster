@@ -27,7 +27,7 @@ public record DhanReadiness(ApplicationProperties properties, DhanSettings setti
                 .withDetail("activation",status)
                 .withDetail("roster",valid ? "CONFIGURED" : "MISSING_CONFIGURATION")
                 .withDetail("contract",supported ? "V2" : "CONTRACT_UNSUPPORTED")
-                .withDetail("session",session ? "CONFIGURED" : "MISSING_SESSION")
+                .withDetail("session",dhan.managed() ? auth.state() : session ? "CONFIGURED" : "MISSING_SESSION")
                 .withDetail("entitlement","UNVERIFIED")
                 .withDetail("products",settings.products()).build();
     }

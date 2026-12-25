@@ -29,8 +29,7 @@ public record ApplicationProperties(
             return true;
         }
         if (!selected || dhan == null || !dhan.enabled()
-                || dhan.accessToken() == null || dhan.accessToken().isBlank()
-                || dhan.accessToken().chars().anyMatch(Character::isWhitespace)
+                || !dhan.configured()
                 || dhan.timestampUnit() == null || dhan.timestampUnit().isBlank()
                 || dhan.timestampEpoch() == null || dhan.timestampEpoch().isBlank()
                 || dhan.intradayEndBoundary() == null || dhan.intradayEndBoundary().isBlank()
@@ -49,15 +48,14 @@ public record ApplicationProperties(
         }
     }
 
-    @AssertTrue(message = "Dhan live feed requires access-token, client-id, websocket-url, 1-5 connections, "
+    @AssertTrue(message = "Dhan live feed requires credentials, client-id, websocket-url, 1-5 connections, "
             + "1-5000 tokens per connection and a TICKER/QUOTE/FULL subscription-mode")
     public boolean isDhanLiveFeedConfigurationValid() {
         Dhan dhan = provider == null ? null : provider.dhan();
         if (dhan == null || !dhan.liveFeedEnabled()) {
             return true;
         }
-        if (dhan.accessToken() == null || dhan.accessToken().isBlank()
-                || dhan.accessToken().chars().anyMatch(Character::isWhitespace)
+        if (!dhan.configured()
                 || dhan.clientId() == null || dhan.clientId().isBlank()
                 || dhan.clientId().chars().anyMatch(Character::isWhitespace)
                 || dhan.websocketUrl() == null || dhan.websocketUrl().isBlank()
@@ -214,8 +212,43 @@ public record ApplicationProperties(
             // strike series, not an exact-contract). Independent off-by-default flag since this
             // integration cannot be credential-verified against live Dhan docs in this
             // environment; see DhanRollingOptionClient's class javadoc.
-            boolean rollingOptionEnabled
-    ) {}
+            boolean rollingOptionEnabled,
+            @org.springframework.boot.context.properties.bind.DefaultValue("STATIC") DhanSessionMode sessionMode,
+            String expectedAppId, com.marketdata.connectivity.session.BrokerSessionProperties brokerSession
+    ) {
+        @org.springframework.boot.context.properties.bind.ConstructorBinding
+        public Dhan {
+            if (sessionMode == null) sessionMode = DhanSessionMode.STATIC;
+            if (sessionMode == DhanSessionMode.BSS) {
+                if (accessToken != null && !accessToken.isBlank() || brokerSession == null || brokerSession.baseUrl()==null
+                        || !brokerSession.account().equals(clientId) || !clientId.matches("[0-9]{1,32}")
+                        || expectedAppId == null || !expectedAppId.matches("[A-Za-z0-9_-]{1,100}")
+                        || !java.util.Set.of("mbdc","mbdc-history").contains(brokerSession.consumer())
+                        || liveFeedEnabled && (!"mbdc".equals(brokerSession.consumer())
+                            || !"wss://api-feed.dhan.co".equals(websocketUrl)))
+                    throw new IllegalArgumentException("Dhan managed binding missing, conflicting or unauthorized");
+            } else if (brokerSession != null && (brokerSession.baseUrl()!=null
+                    || brokerSession.bearerToken()!=null && !brokerSession.bearerToken().isBlank())) {
+                throw new IllegalArgumentException("Dhan BSS settings require managed mode");
+            }
+        }
+
+        public Dhan(boolean enabled, String accessToken, String timestampUnit, String timestampEpoch,
+                    String intradayEndBoundary, String requestTimezone, int maxRequestsPerSecond,
+                    boolean liveFeedEnabled, String clientId, String websocketUrl, int maxWebsocketConnections,
+                    int maxTokensPerConnection, String subscriptionMode, String instrumentsUrl, boolean rollingOptionEnabled) {
+            this(enabled, accessToken, timestampUnit, timestampEpoch, intradayEndBoundary, requestTimezone,
+                    maxRequestsPerSecond, liveFeedEnabled, clientId, websocketUrl, maxWebsocketConnections,
+                    maxTokensPerConnection, subscriptionMode, instrumentsUrl, rollingOptionEnabled,
+                    DhanSessionMode.STATIC, null, null);
+        }
+
+        public boolean managed() { return sessionMode == DhanSessionMode.BSS; }
+        boolean configured() { return managed() || !isBlankOrHasWhitespace(accessToken); }
+        @Override public String toString() { return "Dhan[sessionMode=" + sessionMode + "]"; }
+    }
+
+    public enum DhanSessionMode { STATIC, BSS }
 
     /** Dhan live-feed subscription modes and their subscribe/unsubscribe request codes (annexure). */
     public enum DhanSubscriptionMode {

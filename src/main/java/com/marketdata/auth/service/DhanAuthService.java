@@ -1,34 +1,54 @@
 package com.marketdata.auth.service;
 
 import java.util.Optional;
+import java.util.UUID;
 
-/**
- * Dhan credential access for the DhanHQ v2 Live Market Feed.
- *
- * <p>The access token is generated manually in the Dhan web console and supplied, together with
- * the Dhan client id, as static configuration ({@code marketdata.provider.dhan.access-token}
- * / {@code client-id}). This is the same static token {@code DhanHistoricalClient} already
- * sends as its {@code access-token} header. This service therefore only validates and
- * exposes that configuration, and remembers when Dhan itself rejected it.</p>
- */
+/** A credential and its validation authority travel together. Never serialize a Session. */
 public interface DhanAuthService {
+    record Identity(String application, UUID id, long generation) {}
+    record Session(String clientId, String application, UUID id, long generation,
+                   @com.fasterxml.jackson.annotation.JsonIgnore String token) {
+        public Identity identity() { return new Identity(application,id,generation); }
+        public boolean managed() { return id != null; }
+        @Override public String toString() { return "DhanSession[generation=" + generation + "]"; }
+    }
 
-    /** The configured static access token, if present and well-formed and not rejected by Dhan. */
-    Optional<String> getAccessToken();
-
-    /** The configured Dhan client id, if present and well-formed. */
-    Optional<String> getClientId();
-
-    /** True when both credentials are configured, well-formed, and not rejected by Dhan. */
-    boolean hasUsableCredentials();
-
-    /**
-     * Records that Dhan disconnected the feed with an authentication-class reason
-     * (806-810). A static token cannot refresh itself, so it stays rejected until the
-     * process is restarted with corrected configuration.
-     */
-    void markCredentialsRejected(int reasonCode);
-
-    /** The Dhan Feed Disconnect reason code that rejected the credentials, or 0. */
+    Optional<Session> current();
+    default boolean active(Session session) { return session != null && current().filter(session::equals).isPresent(); }
+    default boolean hasUsableCredentials() { return current().filter(s -> !s.clientId().isBlank()).isPresent(); }
+    void reject(Session session, int reasonCode);
     int rejectionReasonCode();
+    String state();
+    boolean claim(int slots);
+    boolean drained();
+    Permit reserve(Session session);
+    default void failedHandshake(Session session, Permit permit, Throwable failure) {
+        if (failure instanceof java.util.concurrent.CompletionException) failure=failure.getCause();
+        if (failure instanceof java.net.http.WebSocketHandshakeException handshake) {
+            permit.closed();
+            if (handshake.getResponse().statusCode()==401) reject(session,401);
+        } else if (failure instanceof java.net.ConnectException || failure instanceof java.net.UnknownHostException) {
+            permit.closed();
+        }
+        // A timeout after an upgrade request leaves the slot charged pending external fencing.
+    }
+
+    /** A denied data entitlement alone does not invalidate an authenticated account. */
+    static int rejection(int status, byte[] body) {
+        if (status==401) return 401;
+        if (status>=400 && status<500 && body!=null && body.length<=65536) {
+            try {
+                var data = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+                if (data!=null && "DH-901".equals(data.path("errorCode").asText())) return 901;
+            } catch (java.io.IOException ignored) {
+                // Unclassified response. Never echo a broker error body.
+            }
+        }
+        return 0;
+    }
+
+    interface Permit {
+        /** Release only on a peer close or definitive handshake refusal. */
+        void closed();
+    }
 }

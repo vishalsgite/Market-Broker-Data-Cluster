@@ -117,9 +117,22 @@ marketdata:
       intraday-end-boundary: ${DHAN_INTRADAY_END_BOUNDARY:}
       request-timezone: ${DHAN_REQUEST_TIMEZONE:}
       max-requests-per-second: ${DHAN_HISTORICAL_MAX_REQUESTS_PER_SECOND:0}
-      # Live Market Feed (https://dhanhq.co/docs/v2/live-market-feed/). Dhan auth is a static,
-      # manually generated access token (access-token above) + client-id; there is no OAuth flow.
-      # Limits are Dhan's documented caps: 5 WebSocket connections/user, 5000 instruments/connection.
+      session-mode: ${DHAN_SESSION_MODE:STATIC}
+      expected-app-id: ${DHAN_EXPECTED_APP_ID:}
+      broker-session:
+        base-url: ${DHAN_BSS_URL:}
+        consumer: ${DHAN_BSS_CONSUMER:mbdc}
+        bearer-token: ${DHAN_BSS_CONSUMER_TOKEN:}
+        owner: ${DHAN_BSS_PLATFORM_OWNER:}
+        account: ${DHAN_CLIENT_ID:}
+        application: ${DHAN_BSS_APPLICATION:}
+        allow-insecure-mock: ${DHAN_BSS_ALLOW_INSECURE_MOCK:false}
+        request-timeout: ${DHAN_BSS_REQUEST_TIMEOUT:PT2S}
+        poll-interval: ${DHAN_BSS_POLL_INTERVAL:PT2S}
+        max-validation-age: ${DHAN_BSS_MAX_VALIDATION_AGE:PT3M}
+        max-outage: ${DHAN_BSS_MAX_OUTAGE:PT30S}
+        expiry-margin: ${DHAN_BSS_EXPIRY_MARGIN:PT15S}
+        socket-close-timeout: ${DHAN_BSS_SOCKET_CLOSE_TIMEOUT:PT3S}
       live-feed-enabled: ${DHAN_LIVE_FEED_ENABLED:false}
       client-id: ${DHAN_CLIENT_ID:}
       websocket-url: ${DHAN_WEBSOCKET_URL:wss://api-feed.dhan.co}

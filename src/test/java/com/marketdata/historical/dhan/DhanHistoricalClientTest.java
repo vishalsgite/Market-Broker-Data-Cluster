@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.marketdata.connectivity.session.BrokerSessionClient;
 import com.marketdata.config.application.ApplicationProperties;
+import com.marketdata.dhan.PackagedSessions;
+import com.marketdata.auth.service.DhanAuthServiceImpl;
+import com.marketdata.historical.dhan.rollingoption.*;
 import com.marketdata.historical.HistoricalTestProperties;
 import com.marketdata.historical.client.HistoricalClientException;
 import com.marketdata.historical.client.HistoricalApiClientFactory;
@@ -511,7 +514,8 @@ class DhanHistoricalClientTest {
     }
 
     @Configuration
-    @Import({KiteHistoricalClientImpl.class, DhanHistoricalClient.class, DhanRequestRateLimiter.class})
+    @Import({KiteHistoricalClientImpl.class, DhanHistoricalClient.class, DhanRequestRateLimiter.class,
+            DhanAuthServiceImpl.class})
     static class ProviderConditions {
         @Bean com.marketdata.instrument.canonical.HistoricalContracts vintages() {
             return mock(com.marketdata.instrument.canonical.HistoricalContracts.class);
@@ -571,5 +575,84 @@ class DhanHistoricalClientTest {
         assertThrows(IllegalArgumentException.class, () ->
                 new com.marketdata.historical.model.HistoricalCandleRecord(TOKEN, FROM, FROM.plusSeconds(60),
                         HistoricalInterval.MINUTE, price, price, price, price, 0, 0L, "DHAN"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="phase9.bss",matches=".+")
+    void managedHistoryPinsOneGenerationAcrossFixedAndRollingRequests(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        try (var pg=io.zonky.test.db.postgres.embedded.EmbeddedPostgres.builder().start();
+             var sessions=new PackagedSessions(pg,dir,false);
+             var app=new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            var config=new ApplicationProperties(new ApplicationProperties.Provider("dhan",
+                    properties.provider().kite(),sessions.configuration(true)),properties.ingestion(),
+                    properties.buffer(),properties.health(),properties.historical());
+            assertTrue(config.isDhanHistoricalConfigurationValid());
+            org.springframework.test.context.support.TestPropertySourceUtils.addInlinedPropertiesToEnvironment(
+                    app,"marketdata.live.role=HISTORICAL");
+            app.getBeanFactory().registerSingleton("config",config);
+            app.getBeanFactory().registerSingleton("mapper",new ObjectMapper().findAndRegisterModules());
+            app.register(DhanAuthServiceImpl.class,DhanHistoricalProviderHealthIndicator.class);
+            app.refresh();
+            var auth=app.getBean(DhanAuthServiceImpl.class);
+            var health=app.getBean(DhanHistoricalProviderHealthIndicator.class);
+            assertEquals("missing-session",health.health().getDetails().get("state"));
+            sessions.issue(1);
+            waitGeneration(auth,1);
+            assertFalse(auth.claim(1));
+            assertEquals("configured",health.health().getDetails().get("state"));
+            var hits=new java.util.concurrent.atomic.AtomicInteger();
+            var errors=new java.util.concurrent.atomic.AtomicInteger();
+            var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+            server.createContext("/v2/charts/",ex -> {
+                int n=hits.incrementAndGet();
+                String header=ex.getRequestHeaders().getFirst("access-token");
+                if (!("synthetic_market_"+(n<=4 ? 1 : 2)).equals(header)) errors.incrementAndGet();
+                String route=ex.getRequestURI().getPath();
+                byte[] data=(route.endsWith("/rollingoption") ? """
+                        {"data":{"ce":{"timestamp":[1704153600],"close":[132.125],"oi":[0],
+                          "iv":[12.34],"strike":[21500],"spot":[21501.2]}}}
+                        """ : response("1704167100").toString()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (n==4) {
+                    try { sessions.issue(2); waitGeneration(auth,2); }
+                    catch (Throwable e) { errors.incrementAndGet(); }
+                }
+                ex.getResponseHeaders().add("Content-Type","application/json");
+                ex.sendResponseHeaders(200,data.length);
+                try (ex) { ex.getResponseBody().write(data); }
+            });
+            server.start();
+            try {
+                var http=new RestClientDhanHistoricalHttpTransport(RestClient.builder()
+                        .baseUrl("http://127.0.0.1:"+server.getAddress().getPort()).build());
+                var limiter=new DhanRequestRateLimiter(config);
+                var fixed=new DhanHistoricalClient(config,http,resolver,limiter,meters,auth);
+                var rolling=new DhanRollingOptionClient(config,http,limiter,meters,auth);
+                var minute=fixed.fetchCandles(TOKEN,FROM,TO,HistoricalInterval.MINUTE,false,true).getFirst();
+                assertEquals(123L,minute.openInterest());
+                var daily=fixed.fetchCandles(TOKEN,Instant.parse("2024-01-01T18:30:00Z"),
+                        Instant.parse("2024-01-02T18:30:00Z"),HistoricalInterval.DAY,false,false).getFirst();
+                assertEquals(0,daily.close().compareTo(new BigDecimal("11")));
+                var req=new RollingOptionSeriesRequest("13","NSE_FNO","OPTIDX",RollingOptionExpiryFlag.WEEK,
+                        0,"ATM",OptionType.CE,List.of(RollingOptionDataField.CLOSE,RollingOptionDataField.OI,
+                        RollingOptionDataField.IV,RollingOptionDataField.STRIKE,RollingOptionDataField.SPOT),
+                        LocalDate.parse("2024-01-02"),LocalDate.parse("2024-01-03"),5);
+                assertEquals(0L,rolling.fetchSeries(req).getFirst().openInterest());
+                var stale=assertThrows(HistoricalClientException.class,() ->
+                        fixed.fetchCandles(TOKEN,FROM,TO,HistoricalInterval.MINUTE,false,true));
+                assertTrue(stale.retryable());
+                assertEquals(minute,fixed.fetchCandles(TOKEN,FROM,TO,HistoricalInterval.MINUTE,false,true).getFirst());
+                assertEquals(0,rolling.fetchSeries(req).getFirst().impliedVolatility().compareTo(new BigDecimal("12.34")));
+                assertEquals(6,hits.get());
+                assertEquals(0,errors.get());
+            } finally { server.stop(0); }
+        }
+    }
+
+    private static void waitGeneration(DhanAuthServiceImpl service,int expected) {
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(8)).until(() -> {
+            service.poll();
+            return service.current().filter(s -> s.generation()==expected).isPresent();
+        });
     }
 }

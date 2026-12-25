@@ -93,7 +93,7 @@ public class DhanStore {
         owner.lockCurrentOwner();
         var roster = candidate.get();
         write(jdbc,capture(roster,List.of(new Sample(roster.master+"/roster",roster.master,Instant.now(),
-                "ROSTER",null,roster.all.values(),null,List.of()))),false);
+                "ROSTER",null,roster.all.values(),null,List.of()))),false,roster.session());
         owner.lockCurrentOwner();
         return roster;
     }
@@ -122,6 +122,8 @@ public class DhanStore {
         return new DhanCustody.Batch(1,owner.generation(),roster.master,roster.day,roster.config.constituentVersion(),
                 settings.topic(),wideDepthTopic,samples);
     }
+
+    void interruption() { owner.coverageLost(); }
 
     boolean save(DhanRoster roster, List<Sample> batch) {
         try {
@@ -155,10 +157,11 @@ public class DhanStore {
                         """,Boolean.class,batch.gateway(),batch.master(),batch.tradingDate().toString())))
                     throw new IllegalStateException("Receipt has no matching original roster or route");
             }
-            return write(db,batch,replay);
+            return write(db,batch,replay,null);
         });
     }
-    private boolean write(JdbcTemplate db, DhanCustody.Batch batch,boolean replay) {
+    private boolean write(JdbcTemplate db, DhanCustody.Batch batch,boolean replay,
+                          com.marketdata.auth.service.DhanAuthService.Identity session) {
         boolean accepted=true;
         for (Sample s : batch.entries()) {
             var b = s.binding();
@@ -170,6 +173,9 @@ public class DhanStore {
                     .put("master",batch.master().toString()).put("tradingDate",batch.tradingDate().toString())
                     .put("constituents",batch.constituents()).put("product",s.product())
                     .put("delivery",s.id()).put("receipt",s.receipt().toString()).put("analyticsEligible",false);
+            // A master UUID joins every forced receipt and replay to the original grant.
+            // Only the private roster carries this link. No credential enters the ledger.
+            if (session!=null && session.id()!=null) doc.set("brokerSession",json.valueToTree(session));
             doc.set("binding",json.valueToTree(b));
             doc.set("data",json.valueToTree(s.data()));
             doc.set("observations",json.valueToTree(s.observations()));

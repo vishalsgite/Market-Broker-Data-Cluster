@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.marketdata.config.application.ApplicationProperties;
+import com.marketdata.auth.service.DhanAuthService;
 import com.marketdata.config.application.ApplicationProperties.DhanSubscriptionMode;
 import com.marketdata.connectivity.connection.WebSocketConnection;
 import com.marketdata.connectivity.dhan.DhanConnectionStateManager;
@@ -51,6 +52,10 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
     private final ApplicationEventPublisher eventPublisher;
     private final MarketDataMetricsFacade metrics;
     private final String wsBaseUrl;
+    private final boolean managed;
+    private final long closeTimeoutMillis;
+    private final java.util.concurrent.ConcurrentMap<WebSocketConnection,CompletableFuture<Void>> peerClosures =
+            new java.util.concurrent.ConcurrentHashMap<>();
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.marketdata.dhan.DhanGateway gateway;
     private final AtomicLong unforwardedFrames = new AtomicLong();
@@ -70,6 +75,9 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
         this.rustForwardingBridge = rustForwardingBridge;
         this.eventPublisher = eventPublisher;
         this.metrics = metrics;
+        managed = properties.provider().dhan().managed();
+        closeTimeoutMillis = managed ?
+                properties.provider().dhan().brokerSession().socketCloseTimeout().toMillis() : 10_000;
         String configured = properties.provider().dhan().websocketUrl();
         this.wsBaseUrl = configured == null || configured.isBlank() ? "wss://api-feed.dhan.co" : configured.trim();
     }
@@ -84,12 +92,46 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
 
     @Override
     public CompletableFuture<Void> connect(WebSocketConnection connection, String accessToken, String clientId) {
+        if (managed) return CompletableFuture.failedFuture(new ConnectionFailedException("Session grant required"));
+        return open(connection,accessToken,clientId,null,null);
+    }
+
+    @Override public CompletableFuture<Void> connectManaged(WebSocketConnection connection,
+            DhanAuthService.Session session, DhanAuthService auth) {
+        if (!managed || gateway==null || !gateway.authorized(session))
+            return CompletableFuture.failedFuture(new ConnectionFailedException("Session grant unavailable"));
+        return open(connection,session.token(),session.clientId(),session,auth);
+    }
+
+    // The JDK sendClose future only reports that the close frame was sent.
+    private DhanAuthService.Permit reserve(WebSocketConnection connection, DhanAuthService.Session session,
+                                           DhanAuthService auth) {
+        var closed = new CompletableFuture<Void>();
+        if (peerClosures.containsKey(connection)) throw new IllegalStateException("Prior transport not closed");
+        var charge = auth.reserve(session);
+        peerClosures.put(connection,closed);
+        return () -> {
+            charge.closed();
+            peerClosures.remove(connection,closed);
+            closed.complete(null);
+        };
+    }
+
+    @Override public CompletableFuture<Void> awaitPeerClose(WebSocketConnection connection) {
+        var pending = peerClosures.get(connection);
+        return pending == null ? CompletableFuture.completedFuture(null)
+                : pending.copy().orTimeout(closeTimeoutMillis,java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private CompletableFuture<Void> open(WebSocketConnection connection, String accessToken, String clientId,
+                                         DhanAuthService.Session session, DhanAuthService auth) {
         if (accessToken == null || accessToken.isBlank() || clientId == null || clientId.isBlank()) {
             return CompletableFuture.failedFuture(
                     new ConnectionFailedException("Cannot connect to Dhan: access token or client id is empty"));
         }
 
         synchronized (connection) {
+            DhanAuthService.Permit permit = managed ? reserve(connection,session,auth) : null;
             WebSocket old = connection.getSocket();
             var listener = new DhanWebSocketFrameListener(connection, heartbeatMonitor,
                     () -> stateManager.transitionState(connection, ConnectionState.DISCONNECTED, "Transport ended"),
@@ -98,20 +140,24 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
                             connection.getConnectionId(), reason, connection.dhanAttempt())),
                     unforwardedFrames, metrics);
             if (gateway != null) listener.gateway(gateway);
+            if (permit != null) listener.managed(() -> gateway.authorized(session),permit::closed);
             long attempt = listener.attempt();
             connection.setSocket(null);
-            if (old != null) old.abort();
+            if (old != null && !old.isOutputClosed()) old.abort();
             stateManager.transitionState(connection, ConnectionState.CONNECTING, "Dhan handshake");
             CompletableFuture<WebSocket> pending;
             try {
                 pending = httpClient.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
                         .buildAsync(buildConnectUri(wsBaseUrl, accessToken, clientId), listener);
             } catch (RuntimeException failure) {
+                if (permit!=null) permit.closed();
                 pending = CompletableFuture.failedFuture(new ConnectionFailedException("Dhan connection setup failed"));
             }
             return pending.handle((socket, failure) -> {
                 synchronized (connection) {
-                    if (attempt != connection.dhanAttempt() || connection.getState() != ConnectionState.CONNECTING) {
+                    if (permit!=null && failure!=null) auth.failedHandshake(session,permit,failure);
+                    if (attempt != connection.dhanAttempt() || connection.getState() != ConnectionState.CONNECTING
+                            || managed && !gateway.authorized(session)) {
                         if (socket != null && connection.getSocket() != socket) socket.abort();
                         throw new ConnectionFailedException("Superseded Dhan attempt");
                     }
@@ -142,7 +188,7 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
             CompletableFuture<WebSocket> close;
             try { close = socket.sendClose(statusCode, "Closing"); }
             catch (RuntimeException failed) { close = CompletableFuture.failedFuture(new IllegalStateException()); }
-            return close.handle((ignored, failed) -> {
+            return close.orTimeout(closeTimeoutMillis,java.util.concurrent.TimeUnit.MILLISECONDS).handle((ignored, failed) -> {
                 synchronized (connection) {
                     if (failed != null) socket.abort();
                     if (connection.dhanAttempt() == attempt)

@@ -150,17 +150,34 @@ final class DhanRest {
     void execute(DhanRoster r, Request job) throws Exception {
         if (active != r) return;
         r.requireAuthorized(job.bindings().stream().map(DhanRoster.Binding::key).toList());
-        if (job.product()==EXPIRIES) available = Set.of();
+        var session=auth.current().filter(r::accepts)
+                .orElseThrow(() -> new IllegalStateException("Dhan request session unavailable"));
+        synchronized (this) {
+            if (active!=r) return;
+            if (job.product()==EXPIRIES) available = Set.of();
+        }
         if (job.product()==CHAIN && !available.contains(LocalDate.parse(job.parameters().get("Expiry").toString())))
             throw new IllegalArgumentException("Unconfirmed Dhan expiry");
         var request = HttpRequest.newBuilder(URI.create(url+job.product().path)).timeout(Duration.ofSeconds(15))
-                .header("access-token",auth.getAccessToken().orElseThrow()).header("client-id",auth.getClientId().orElseThrow())
+                .header("access-token",session.token()).header("client-id",session.clientId())
                 .header("Content-Type","application/json").header("Accept","application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(store.mapper().writeValueAsBytes(job.parameters()))).build();
         var response = client.send(request,HttpResponse.BodyHandlers.ofByteArray());
-        if (response.statusCode()==401) auth.markCredentialsRejected(401);
-        if (response.statusCode()!=200) throw new IllegalStateException("Dhan HTTP unavailable");
+        if (response.statusCode()!=200) {
+            int reason = DhanAuthService.rejection(response.statusCode(),response.body());
+            if (reason!=0) auth.reject(session,reason);
+            throw new IllegalStateException("Dhan HTTP unavailable");
+        }
         var receipt = Instant.now();
+        accept(r, job, session, response, receipt);
+    }
+
+    private synchronized void accept(DhanRoster r, Request job, DhanAuthService.Session session,
+                                     HttpResponse<byte[]> response, Instant receipt) throws Exception {
+        if (active!=r || !auth.active(session) || !r.permitted()) {
+            store.interruption();
+            throw new IllegalStateException("Response from retired Dhan request");
+        }
         UUID capture = UUID.randomUUID();
         com.fasterxml.jackson.databind.JsonNode tree;
         try {
@@ -171,7 +188,7 @@ final class DhanRest {
         }
         if (tree == null || !"success".equalsIgnoreCase(tree.path("status").asText("success"))
                 || !tree.hasNonNull("data")) {
-            if (tree != null && "DH-901".equals(tree.path("errorCode").asText())) auth.markCredentialsRejected(901);
+            if (tree != null && "DH-901".equals(tree.path("errorCode").asText())) auth.reject(session,901);
             throw new IllegalArgumentException("Dhan request refused");
         }
         var batch = new ArrayList<Sample>();
@@ -198,6 +215,10 @@ final class DhanRest {
             throw failure;
         }
         try {
+            if (!auth.active(session)) {
+                store.interruption();
+                throw new IllegalStateException("Session expired during Dhan response");
+            }
             store.save(r,batch);
         } catch (RuntimeException failure) {
             if (job.product()==EXPIRIES) available=Set.of();

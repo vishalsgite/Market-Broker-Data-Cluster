@@ -155,7 +155,10 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             store.recover();
             if (owner.companion()!=null && !owner.companion().valid(Instant.now()))
                 throw new IllegalArgumentException("Dhan authorization expired");
-            if (!auth.hasUsableCredentials()) throw new IllegalStateException("Dhan session unavailable");
+            var credential=auth.current().filter(s -> !s.clientId().isBlank()).orElseThrow(
+                    () -> new IllegalStateException("Dhan session unavailable"));
+            if (credential.managed() && !auth.claim(settings.requiredSockets(config.maxWebsocketConnections())))
+                throw new IllegalStateException("Dhan connection allocation unavailable");
             var day = today();
             if (hybrid && store.mappingActivationBusy()) {
                 refresh = "WAITING_FOR_MAPPINGS";
@@ -170,12 +173,13 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             var roster = store.install(() -> {
                 if (hybrid) store.requireRun(download.run(),day,rows.size());
                 var candidate = new DhanRoster(settings,day,rows,mappings::registerMapping);
+                candidate.bind(credential);
                 candidate.qualify(owner.companion());
                 long maxKeys = candidate.plan(null).size() + 2L*candidate.expiries.size()
                         *(1+settings.strikesBelow()+settings.strikesAbove());
                 if (maxKeys > (long)config.maxWebsocketConnections()*config.maxTokensPerConnection())
                     throw new IllegalArgumentException("Insufficient Dhan capacity for configured ATM window");
-                if (!day.equals(today()) || closed || !auth.hasUsableCredentials())
+                if (!day.equals(today()) || closed || !auth.active(credential))
                     throw new IllegalStateException("Dhan activation expired");
                 return candidate;
             });
@@ -183,8 +187,10 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             owner.requireLiveWork();
             if (current != null) interrupted();
             retire();
-            if (!day.equals(today()) || closed || !auth.hasUsableCredentials())
+            if (!day.equals(today()) || closed || !auth.active(credential))
                 throw new IllegalStateException("Dhan activation expired");
+            if (credential.managed() && !auth.drained())
+                throw new IllegalStateException("Waiting for Dhan transport closure");
             var plan=roster.plan(null);
             roster.requireAuthorized(plan);
             installPlan(plan);
@@ -192,6 +198,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             owner.requireLiveWork();
             snapshotRun = hybrid ? download.run() : null;
             current = roster;
+            if (!auth.active(credential)) throw new IllegalStateException("Dhan session replaced");
             sockets.startConnections();
             specialists.plan(roster);
             refresh = "INSTALLED";
@@ -207,7 +214,14 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
 
     private synchronized void cycle() {
         if (sockets == null || closed) return;
-        if (!owner.acceptsLiveWork() || !auth.hasUsableCredentials()) {
+        var session=auth.current();
+        if (current!=null && session.filter(current::accepts).isEmpty()) {
+            interrupted();
+            retire();
+            retryAt=null;
+            reload.set(true);
+        }
+        if (!owner.acceptsLiveWork() || session.isEmpty()) {
             if (current != null) {
                 interrupted();
                 retire();
@@ -215,6 +229,14 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             }
             refresh = "AUTHORITY_UNAVAILABLE";
             return;
+        }
+        if (current==null && config.managed() && !auth.drained()) {
+            refresh="TRANSPORT_CLOSURE_PENDING";
+            return;
+        }
+        if (current==null && "AUTHORITY_UNAVAILABLE".equals(refresh)) {
+            retryAt=null;
+            reload.set(true);
         }
         if (current!=null && !current.permitted()) {
             interrupted();
@@ -284,10 +306,15 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         if (!grant.approved() || !subscribed.containsAll(keys))
             throw new IllegalStateException("Dhan subscription outside approved roster");
     }
+    public boolean authorized(DhanAuthService.Session session) {
+        var roster=current;
+        return roster!=null && roster.accepts(session) && canConnect() && current==roster;
+    }
+
     public boolean canConnect() {
         var roster = current;
         return !closed && roster != null && roster.day.equals(today()) && store.ready() && roster.permitted()
-                && owner.acceptsLiveWork() && auth.hasUsableCredentials();
+                && owner.acceptsLiveWork() && auth.current().filter(roster::accepts).isPresent();
     }
 
     @Scheduled(fixedDelayString="${marketdata.provider.dhan.pro.selection-delay-ms:1000}")
@@ -413,7 +440,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         }
         // One forced receipt and one transaction for the whole frame. Infrastructure
         // failure must never be reclassified as a decoder rejection.
-        if (!store.save(roster,samples)) return;
+        if (!store.save(roster,samples) || current!=roster || !canConnect()) return;
         for (var sample:samples) {
             for (var observation:sample.observations()) {
                 if (observation.fields().get(MarketObservation.Field.PRICE) instanceof MarketObservation.Scalar value) {
@@ -438,7 +465,8 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                 var source = sources.get(id.value());
                 if (source == null || !source.equals(observedPrices.get(key))) return Optional.empty();
                 String attempt = NativeWire.digest((id.value()+"/"+socket.dhanAttempt()).getBytes(StandardCharsets.UTF_8));
-                return store.quote(roster,binding,source,attempt);
+                var result=store.quote(roster,binding,source,attempt);
+                return current==roster && canConnect() ? result : Optional.empty();
             }
         }
         return Optional.empty();
