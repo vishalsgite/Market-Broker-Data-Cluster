@@ -205,3 +205,41 @@ Native preparation uses the existing acknowledgement budget for its read-only SQ
 ## DHAN-02C-R5A
 
 The database claim never expires. Configure marketdata.live.authority-check-ms (default 5000), marketdata.live.authority-budget-ms (30000) and marketdata.live.coordination-timeout-seconds (3). Positive values are required for a gateway. The local budget must exceed the check interval plus the transaction timeout. Bound datasource connection acquisition separately. On expiry admission closes until a successful registration check. This cannot confer takeover rights. STANDBY requires alternate live inputs and the sidecar disabled and never promotes itself. Restart explicitly as GATEWAY only after fenced replacement.
+
+## VYT-E2E-09 managed sessions
+
+Deploy a separate [BSS binding for each provider](https://github.com/vishalsgite/broker-session-service/blob/main/docs/CONFIGURATION.md#dhan-deployment). Grant gateway slots to mbdc and zero slots to mbdc-history. Keep the two sets of service bearers distinct. The following values are placeholders for an approved environment. No live feed is enabled by this example.
+
+```properties
+MBDC_LIVE_ROLE=GATEWAY
+MBDC_LIVE_SELECTION=KITE
+MBDC_HYBRID_ENABLED=false
+KITE_API_KEY=<public-kite-app-id>
+KITE_WS_CONNECTIONS=<approved-count>
+BSS_URL=https://<kite-bss-host>
+BSS_CONSUMER=mbdc
+BSS_CONSUMER_TOKEN=<kite-consumer-bearer>
+BSS_PLATFORM_OWNER=<owner>
+BSS_KITE_ACCOUNT=<kite-account>
+BSS_APPLICATION=<kite-binding>
+
+DHAN_SESSION_MODE=BSS
+DHAN_BSS_URL=https://<dhan-bss-host>
+DHAN_BSS_CONSUMER=mbdc
+DHAN_BSS_CONSUMER_TOKEN=<dhan-consumer-bearer>
+DHAN_BSS_PLATFORM_OWNER=<owner>
+DHAN_BSS_APPLICATION=<dhan-binding>
+DHAN_CLIENT_ID=<numeric-client>
+DHAN_EXPECTED_APP_ID=MANUAL
+DHAN_LIVE_FEED_ENABLED=false
+DHAN_MAX_WEBSOCKET_CONNECTIONS=<ordinary-count>
+DHAN_MAX_TOKENS_PER_CONNECTION=<approved-count>
+DHAN_SUBSCRIPTION_MODE=FULL
+```
+
+* Keep both allow-insecure-mock flags false. Install service TLS trust. Leave `DHAN_ACCESS_TOKEN` unset. Use the public Dhan app ID in place of MANUAL for app consent. Keep all app secrets, owner bearers, broker exchange, persistent tokens, encryption keys and BSS database credentials at BSS. MBDC needs consumer authorization to receive the short-lived token in memory. Disable request/header/body, HTTP-client and WebSocket URL tracing.
+* For authorized dual acquisition select KITE, enable the Dhan live feed and hybrid mode together and supply the approved [hybrid rules](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md), `marketdata.provider.dhan.pro` roster, product, depth and receipt settings and any required restricted grant. Preserve the NIFTY deployment profile and its approved manifest. For Dhan-only operation select DHAN with its live feed enabled and hybrid disabled. For Kite-only operation leave Dhan off. This assignment grants no operational approvals.
+* Count every configured ordinary transport, one 20-level channel if requested, one per 200-level instrument and one CAS channel if requested against both `marketdata.provider.dhan.pro.socket-budget` and BSS slots. The combined ceiling is five or a lower approved allocation. Each ordinary channel supports at most 5,000 instruments. The configured 20-level list is bounded at 50. Confirm cross-product and account limits, product access and permitted instruments independently. [Ordinary](https://docs.dhanhq.co/api/v2/live-market-feed), [20-level](https://docs.dhanhq.co/api/v2/20-level-market-depth), [200-level](https://docs.dhanhq.co/api/v2/full-market-depth) and [CAS](https://docs.dhanhq.co/api/v2/cas-live-feed) references were checked 2026-12-25 IST.
+* A history-only worker uses `MBDC_LIVE_ROLE=HISTORICAL`, no sidecar or live feeds, hybrid off, and `DHAN_BSS_CONSUMER=mbdc-history` with its dedicated bearer. Set `HISTORICAL_PROVIDER=dhan`, `marketdata.historical.enabled=true`, `marketdata.provider.dhan.enabled=true`, `DHAN_HISTORICAL_MAX_REQUESTS_PER_SECOND` within 1?5, and verified `DHAN_TIMESTAMP_UNIT`, `DHAN_TIMESTAMP_EPOCH`, `DHAN_INTRADAY_END_BOUNDARY`, `DHAN_REQUEST_TIMEZONE`. The fixture uses SECOND, UNIX_1970, EXCLUSIVE and Asia/Kolkata. Enable `DHAN_ROLLING_OPTION_ENABLED` only for authorized relative series. Date-qualified chart approval remains mandatory for fixed candles. The default Kite selection still needs its public key. Leave Kite BSS URL and bearer unset when unused, or use its own history identity and bearer.
+* Changes to binding, modes, permissions and budgets require a controlled restart. Replace a token via BSS owner login with no MBDC restart. The consumer polls every two seconds by default and honors the earliest server deadline, validation age, expiry margin and outage cutoff. `DHAN_BSS_REQUEST_TIMEOUT`, `DHAN_BSS_POLL_INTERVAL`, `DHAN_BSS_MAX_VALIDATION_AGE`, `DHAN_BSS_MAX_OUTAGE`, `DHAN_BSS_EXPIRY_MARGIN` and `DHAN_BSS_SOCKET_CLOSE_TIMEOUT` configure these limits. Retired sockets consume budget until peer closure or definitive handshake failure. If closure remains ambiguous, fence the gateway and confirm remote closure before using the owner socket fence and replacing the process. Never clear an outstanding claim on connectivity evidence alone.
+* For rollback stop and fence managed Dhan consumers, withdraw the generation, verify transport closure and preserve receipt and SQL evidence. Restore Kite-only settings, or deliberately select STATIC, remove the managed endpoint and consumer bearer and supply a separately authorized static token and client ID. There is no automatic downgrade.

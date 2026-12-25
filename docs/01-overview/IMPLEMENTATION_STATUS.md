@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-09
+
+[Managed Kite and Dhan verification](../verification/VYT-E2E-09/README.md) covers separate BSS bindings, Dhan rotation, historical access and retained delivery evidence. [Managed mode](../09-operations/CONFIGURATION_REFERENCE.md#vyt-e2e-09-managed-sessions) is opt-in. Dhan stays outside the Kite analytical candle stream. Live access, entitlements and account connection limits require separate approval and qualification.
+
 ### VYT-E2E-08-R1
 
 [Dhan price eligibility and field verification](../verification/VYT-E2E-08-R1/01-IMPLEMENTATION-AND-VERDICT.md) covers impossible last-trade clocks, retained prices and targeted Kite and Dhan field readback. Dhan remains reference-only for hybrid decisions. Kite retains analytical candle authority. BSS integration and controlled live qualification remain separate.
