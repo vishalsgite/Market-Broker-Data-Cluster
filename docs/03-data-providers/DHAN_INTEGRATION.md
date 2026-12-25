@@ -13,30 +13,21 @@ Dhan is off by default. Follow the [DHAN-03 activation guide](../verification/VY
 | Historical rolling ATM-relative options (`/v2/charts/rollingoption`) | Supported (request/response client) + durable ingestion orchestration (Batch 4 / Task 2.1-2.4) | `DhanRollingOptionClient.java`, `historical.rollingoption` package |
 | Exact-contract (expired option) historical data | **Blocked by design** — explicit source guard rejects it | `DhanHistoricalClient.fetchCandles()` expired-contract check |
 | Instrument master (scrip master CSV) | Supported | `DhanInstrumentProvider`, `DhanScripMasterParser` |
-| Auth | Static access token + client ID (no OAuth) | `DhanAuthServiceImpl` |
+| Auth | STATIC or managed BSS session | `DhanAuthServiceImpl` |
 
 ## 2. Authentication
 
-MBDC consumes an externally authorized Dhan session. `DhanAuthService`
-(`../../src/main/java/com/marketdata/auth/service/DhanAuthService.java`) and its impl
-`DhanAuthServiceImpl` document and enforce a static-credential model:
-- `getAccessToken()` / `getClientId()` return the configured values only if non-blank and
-  whitespace-free; `hasUsableCredentials()` requires both.
-- `markCredentialsRejected()` records a rejection and logs that the static token must be
-  manually regenerated in Dhan's web console — **the application cannot refresh it itself**.
-- REST calls: the token is sent via `DhanHistoricalHttpTransport.post(endpoint, accessToken, body)`
-  (`../../src/main/java/com/marketdata/historical/dhan/DhanHistoricalHttpTransport.java`).
-- WebSocket calls: the token and client ID are placed directly in the connection URL query string
-  (`token`, `clientId`, `authType=2`) by `JavaNetDhanWebSocketClient.buildConnectUri()`
-  (`../../src/main/java/com/marketdata/connectivity/websocket/JavaNetDhanWebSocketClient.java`),
-  which deliberately avoids logging the full URI since it embeds the token.
+Use either a static client and token or a [managed BSS session](../09-operations/CONFIGURATION_REFERENCE.md#vyt-e2e-09-managed-sessions).
+Each request and connection uses a pinned session. In managed mode omit the static token.
+The session supplies the client ID and token for WebSocket connection setup. Keep the full URI out of diagnostics.
+A usable credential does not establish Data API entitlement.
 
 ### Configuration properties (`marketdata.provider.dhan.*`)
 
 | Property | Env var | Default | Purpose |
 |---|---|---|---|
 | `enabled` | — | `false` | Historical client switch. Live selection uses `live-selection` and `live-feed-enabled`. |
-| `access-token` | `DHAN_ACCESS_TOKEN` | — | Static access token (no refresh mechanism) |
+| `access-token` | `DHAN_ACCESS_TOKEN` | — | STATIC mode only |
 | `client-id` | `DHAN_CLIENT_ID` | — | Dhan client ID |
 | `timestamp-unit` | `DHAN_TIMESTAMP_UNIT` | — | `SECOND` or `MILLISECOND` — historical response epoch unit |
 | `timestamp-epoch` | `DHAN_TIMESTAMP_EPOCH` | — | `UNIX_1970` or `EPOCH_1980` |
@@ -72,24 +63,25 @@ DhanWebSocketFrameListener forwards reassembled packets to DhanGateway on the se
 ### Feed Disconnect (error) decoding
 
 `DhanFeedDisconnect` (`../../src/main/java/com/marketdata/connectivity/dhan/DhanFeedDisconnect.java`)
-models response code `50`: a 10-byte minimum packet; the disconnection reason is a little-endian
-`int16` at bytes 8–9. Documented reason codes include:
+expects an ordinary response code 50 with exactly 10 bytes and a little-endian reason at bytes 8 and 9.
+Specialist channels use their own headers in `DhanSpecialists.parse`.
 
 | Code | Meaning | Non-retryable? |
 |---|---|---|
 | 800 | Internal Server Error | No |
 | 804 | Instrument subscription limit exceeded | Yes |
 | 805 | Too many requests/connections | Yes |
-| 806 | Data APIs not subscribed | Yes (auth) |
+| 806 | Data APIs not subscribed | Yes (entitlement) |
 | 807 | Access token expired | Yes (auth) |
 | 808 | Client ID or access token invalid | Yes (auth) |
 | 809 | Access token invalid | Yes (auth) |
 | 810 | Client ID invalid | Yes (auth) |
 | 811–814 | Invalid expiry/date/security-id/request | No |
 
-Non-retryable reasons (804–810) suspend the connection for operator action instead of
-auto-reconnecting; reasons 806–810 additionally mark the static Dhan token as rejected via
-`DhanAuthServiceImpl.markCredentialsRejected()`.
+Reasons 804 through 810 suspend reconnect. Only 807 through 810 reject the current credential.
+An active 806 blocks Dhan data access for the account in this MBDC process and leaves the
+credential intact. See [operator recovery](../09-operations/CONFIGURATION_REFERENCE.md#dhan-entitlement-denial)
+and the [disconnect tests](../verification/VYT-E2E-09-R1/README.md).
 
 **Caveat:** `../DHAN_ENDPOINT_VALIDATION_REPORT.md` states Dhan's live WebSocket protocol has not
 been verified against a live production feed in this project to date (no credentials were

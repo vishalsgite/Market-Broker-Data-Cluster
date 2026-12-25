@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-09-R1
+
+[Managed retirement and entitlement tests](../verification/VYT-E2E-09-R1/README.md) exercise peer close after retired traffic, rotation with pending publications and separate handling of Dhan Data API denial. [Recovery after 806](../09-operations/CONFIGURATION_REFERENCE.md#dhan-entitlement-denial) requires operator action.
+
 ### VYT-E2E-09
 
 [Managed Kite and Dhan verification](../verification/VYT-E2E-09/README.md) covers separate BSS bindings, Dhan rotation, historical access and retained delivery evidence. [Managed mode](../09-operations/CONFIGURATION_REFERENCE.md#vyt-e2e-09-managed-sessions) is opt-in. Dhan stays outside the Kite analytical candle stream. Live access, entitlements and account connection limits require separate approval and qualification.
