@@ -1,0 +1,8 @@
+--- SupplementProbe.java
++++ SupplementProbe.java
+@@ -167,4 +167,5 @@
+                     require(i!=null && JSON.readTree(bodies.get(i)).path("data").equals(doc.at("/data/result"))
+                             && Instant.parse(doc.path("receipt").asText()).equals(receipts.get(i)),"consumer value");
++                    com.zerored.gmie.integration.ContractProbe.gmieCompany(event);
+                     read++;
+                 }

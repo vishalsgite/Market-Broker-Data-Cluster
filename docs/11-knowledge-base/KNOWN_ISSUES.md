@@ -258,3 +258,11 @@ KI-76 remains open. R4.2 could continue returning cached admission after a raw c
 ## VYT-E2E-08-R1
 
 * **KI-113**. A Dhan last trade later than its own receipt could hide valid prices until the trade clock caught up. [E08-R1-01](../verification/VYT-E2E-08-R1/01-IMPLEMENTATION-AND-VERDICT.md) fixes retained price ranking and reference selection. The original timestamp, independent snapshot fields and previously recorded decisions remain intact.
+
+## VYT-E2E-10A
+
+* **KI-114**. BUS-11 can retry the DLQ envelope but has no approved transaction linking a quarantined identity to one corrected admission. Keep invalid events quarantined.
+* **KI-115**. HIS-30 keeps a broker conflict and any explicit revision available for review. Approval and publication of a fixed-chart amendment still require trusted amendment identity and knowledge evidence.
+* **KI-116**. TIME-14 needs instrument-scoped authoritative halt and resume evidence. An opaque status cannot clear a market coverage gap.
+
+See the [remaining obligations](../verification/VYT-E2E-10A/14-REMAINING-IMPLEMENTATION-GAPS.md) for the tested boundaries.

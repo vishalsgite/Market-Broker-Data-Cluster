@@ -1,0 +1,73 @@
+diff --git a/src/test/java/com/marketdata/dhan/OpsRig.java b/src/test/java/com/marketdata/dhan/OpsRig.java
+--- a/src/test/java/com/marketdata/dhan/OpsRig.java
++++ b/src/test/java/com/marketdata/dhan/OpsRig.java
+@@ -38,7 +38,7 @@
+
+ /** A static synthetic grant and a real Dhan gateway. Only configuration, the
+  * CSV download, socket allocation and heartbeat monitor are fixture boundaries. */
+-final class DhanRig implements AutoCloseable {
++final class OpsRig implements AutoCloseable {
+     private final java.util.concurrent.ScheduledExecutorService authority =
+             java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+     final HikariDataSource pool = new HikariDataSource();
+@@ -51,7 +51,7 @@
+     final HttpClient client=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
+     final DhanWebSocketConnectionManager routes=mock(DhanWebSocketConnectionManager.class);
+
+-    DhanRig(EmbeddedPostgres pg, Path receipts, EmbeddedKafkaKraftBroker broker) throws Exception {
++    OpsRig(EmbeddedPostgres pg, Path receipts, EmbeddedKafkaKraftBroker broker) throws Exception {
+         pool.setDataSource(pg.getPostgresDatabase());
+         pool.setMaximumPoolSize(6);
+         db=new JdbcTemplate(pool);
+@@ -67,13 +67,13 @@
+         var props=DhanTestProperties.with(DhanTestProperties.liveDhan("local-fixture","123",2,16,"FULL"));
+         auth=new DhanAuthServiceImpl(props);
+         var entries=new ArrayList<DhanScripMasterParser.Entry>();
+-        DhanScripMasterParser.parse(new ByteArrayInputStream(CSV.getBytes(UTF_8)),entries::add);
++        DhanScripMasterParser.parse(new ByteArrayInputStream((CSV+"NSE,D,135,OPTIDX,ROOT-EXTRA35,65,%s,25100,CE,5,M\nNSE,D,36,OPTIDX,ROOT-EXTRA36,65,%s,25100,PE,5,M\nNSE,D,37,OPTIDX,ROOT-EXTRA37,65,%s,25150,CE,5,M\nNSE,D,38,OPTIDX,ROOT-EXTRA38,65,%s,25150,PE,5,M\nNSE,D,39,OPTIDX,ROOT-EXTRA39,65,%s,25200,CE,5,M\nNSE,D,40,OPTIDX,ROOT-EXTRA40,65,%s,25200,PE,5,M\n".formatted(EXPIRY,EXPIRY,EXPIRY,EXPIRY,EXPIRY,EXPIRY)).getBytes(UTF_8)),entries::add);
+         var kafka=new KafkaProperties();
+         if (broker!=null) kafka.setBootstrapServers(List.of(broker.getBrokersAsString()));
+         producer=broker==null ? null : new KafkaProducerConfig(JSON,kafka).durableKafkaTemplate();
+         var settings=new DhanSettings("SPOT","VIX","ROOT","v1",List.of("STOCK"),1,1,1,List.of(),0,0,
+                 List.of(),List.of(),List.of(),2,Duration.ofSeconds(4),true,false,
+-                EnumSet.allOf(DhanSettings.Product.class),List.of("RSI_14"),"5",10,Duration.ofMinutes(1),Duration.ofMinutes(5),TOPIC);
++                Set.of(),List.of("RSI_14"),"5",10,Duration.ofMinutes(1),Duration.ofMinutes(5),TOPIC);
+         store=new DhanStore(owner,new ObservationJournal(db,JSON),JSON,db,producer,settings);
+         ReflectionTestUtils.setField(store,"wideDepthTopic","offline.wide");
+         store.openCustody(new MockEnvironment().withProperty(
+diff --git a/src/test/java/com/marketdata/dhan/DepthTierProbe.java b/src/test/java/com/marketdata/dhan/DepthTierProbe.java
+--- a/src/test/java/com/marketdata/dhan/DepthTierProbe.java
++++ b/src/test/java/com/marketdata/dhan/DepthTierProbe.java
+@@ -24,7 +24,7 @@
+ import static org.junit.jupiter.api.Assertions.*;
+ import static org.mockito.Mockito.*;
+
+-class DhanWireTest {
++class DepthTierProbe {
+     @TempDir Path receipts;
+
+     @Test void operatorCoverageSeparatesAllocationsReceiptAgeAndQuarantine() throws Exception {
+@@ -153,6 +153,7 @@
+     @Test void specialistSidesReplaceIndependentlyOnRealTransport() throws Exception {
+         try (var pg=EmbeddedPostgres.builder().start();
+              var rig=new DhanRig(pg,receipts,null);
++             var ordinary=rig.new Feed(0,"STOCK");
+              var peer=new LoopbackWs()) {
+             var http=mock(HttpClient.class);
+             var builder=mock(WebSocket.Builder.class,RETURNS_SELF);
+@@ -196,6 +197,15 @@
+                     .orElseThrow().bid().isPresent());
+             var latest=listener.book(stock.key(),Instant.now()).orElseThrow();
+             Instant bidDeadline=Instant.parse(latest.bid().orElseThrow().at("/data/staleAt").asText());
++            ordinary.peer.binary(prices(8,11).put(3,(byte)1).array());
++            await().atMost(Duration.ofSeconds(10)).until(()->ordinary.connection.getTotalFramesReceived()==1);
++            await().atMost(Duration.ofSeconds(10)).until(()->rig.db.queryForObject(
++                "select count(*) from dhan_acquisition where product='FULL'",Integer.class)==1);
++            assertEquals(latest,listener.book(stock.key(),Instant.now()).orElseThrow());
++            assertEquals(20,latest.ask().orElseThrow().at("/data/levels").size());
++            assertEquals(20,latest.bid().orElseThrow().at("/data/levels").size());
++            System.out.println("E10DEP-14 EQUITY=11 20+20 unchanged after FULL 5+5 on same key");
++
+             peer.binary(side(20,51,11,2).array());
+             await().atMost(Duration.ofSeconds(10)).until(()->listener.book(stock.key(),Instant.now())
+                     .orElseThrow().ask().orElseThrow().at("/data/levels").size()==2);

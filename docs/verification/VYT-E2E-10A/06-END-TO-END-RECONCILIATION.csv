@@ -1,0 +1,34 @@
+fixture,unit,scheduled,transmitted,received,accepted,durable,SQL,committed_Kafka,consumer_during_window,late_correct,recovered,pending_after_drain,intentional_filter,quarantine,missing_required_after_boundary,wrong,duplicate_effect,unresolved,disposition_and_witness
+DhanLoopbackIT long,observations,329950,329950,329950,329950,329950,329950,329950,284991,44959,NA,0,0,0,0,0,0,0,5550 frames. Includes delayed sender completions. No analytical grant.
+DhanLoopbackIT confirmation,observations,168850,168850,168850,168850,168850,168850,168850,144487,24363,NA,0,0,0,0,0,0,0,2850 frames. Separate run on updated diagnostics. No cross-run sum.
+RateBridge,authorized inputs,15250,15250,15250,15250,15250,15250,15250,NA,NA,7750,0,0,0,0,0,0,0,4 pending sets crossed rotation. 900 + 2100 + 3000 + 1750 = 7750. Publication deliberately held. Additional stale attempts below.
+RateBridge retired,callbacks,4,NA,4,0,0,0,0,NA,NA,0,0,4,0,0,0,0,0,INTENTIONALLY_FILTERED. 999 from old generations G1 to G4.
+DhanCustodyTest,packet IDs,1003,NA,1003,1003,1003,1003,1003,NA,NA,3,0,0,0,0,0,0,0,"21 frames. SQL refusal of final frame, restart and repeated receipt. 1004 typed components. 0 through 999 OI, then FULL OI and REFERENCE. 100 of the first 1000 completed SQL during this short window, 1000 after drain. Kafka at cutoff unmeasured."
+OutboxRecoveryTest,SQL obligations,1,NA,NA,1,1,1,2,NA,NA,1,0,0,0,0,0,0,0,"DUPLICATE_DELIVERY day-a after ACK interruption. Two committed offsets, one witness effect."
+DhanWebSocketFrameListenerTest,frame,1,1,1,0,0,0,0,NA,NA,0,0,0,0,NA,NA,NA,1,MISSING_REQUIRED before force. External oracle detected one intercepted pre-custody frame at exit 85. Neither replayable nor accepted as complete.
+PairBridge Dhan,FULLs,3,3,3,2,2,2,NA,NA,NA,0,0,1,0,0,0,0,0,"112.50 and 113.75, retired 999 withheld. SQL readback."
+PairBridge Kite,frames,6,6,6,5,NA,NA,NA,NA,NA,0,0,1,0,0,0,0,0,Five at ingestion. This probe ends before SQL.
+HybridGatewayTest,deliveries,27,NA,27,27,27,27,27,NA,NA,0,0,0,0,0,0,0,0,Final checkpoint after 8 Kite and 19 Dhan including depth and future trade probe. 23 checkpoint is a subset. Quote-ineligible evidence still retained.
+MarketDayIT,deliveries,28,28,28,28,28,28,28,NA,NA,0,0,0,0,0,0,0,0,18 Kite packets in 3 frames. Dhan 8 G1 and 2 G2. Same-price legitimate updates. Separate continuity findings.
+Additional interruption rehearsal,deliveries,30,30,30,30,30,30,30,NA,NA,2,0,0,0,0,0,0,0,"8 publications delayed through policy change, another 2 through G1-G2 switch. 18 Kite, 10 Dhan G1 and 2 Dhan G2."
+ShadowFields,shadow packets,36,36,36,36,36,36,45,NA,NA,NA,0,0,0,0,0,0,0,"28 frames. 27 Kite, 9 Dhan. DUPLICATE_DELIVERY nine deliberate retries. Zero live authority."
+LedgerBridge,archive keys,2,NA,NA,2,2,2,2,NA,NA,0,0,0,0,0,0,0,0,"One fixed and one rolling. Two committed reads per key, no additional intent."
+BackfillReplay,bars,4,NA,4,4,4,4,NA,NA,NA,0,0,0,0,0,0,0,0,"First two durable before halt 37, two newly acquired on resume. No original receipt had to be recovered. Same job content retains four intents."
+BackfillReplay omission,expected coordinates,4,3,3,3,3,3,NA,NA,NA,0,0,0,0,1,0,0,1,"Provider deliberately omitted 09:16. Detected precisely, kept incomplete."
+InMemoryCandleAggregatorTest,contributions,3000,NA,3000,3000,NA,NA,NA,NA,NA,0,0,0,0,0,0,0,0,Two 375-minute sessions. 750 checked bars. Baseline and out-of-order cases verified at aggregator only.
+Shift Kite,frames,375,375,375,NA,NA,NA,NA,NA,NA,NA,NA,0,0,0,0,0,0,Index frames stop at controlled ingress. No SQL claim.
+Shift Dhan,deliveries,378,378,378,378,378,378,378,NA,NA,NA,0,0,0,0,0,0,0,"375 FULL plus pre-open spot, auction and replacement expiry. Source specific readback."
+BSS packaged recovery R8,offers,7,6,NA,5,5,5,5,NA,NA,0,0,1,0,0,0,0,2,One no-socket gap and one retired rejection preserved across restart. Five accepted. No new replay expected.
+DhanAcquisitionTest managed,outbox deliveries,27,NA,NA,27,27,27,27,NA,NA,25,0,0,0,0,0,0,0,"25 retained G1 and 2 G2. Separate accounting of 24 fixture inputs, 20 raw REST responses, 4 quarantines and 5 retired binary and 2 stale HTTP results. Count by product and delivery."
+DhanAcquisitionTest opening,packets,105,NA,105,105,105,105,105,NA,NA,NA,0,0,0,0,0,0,0,Spot seed then 104 packets across eight frames and 13 instruments.
+MarketDayIT extended slots,deliveries,780,780,780,780,780,780,780,NA,NA,2,0,0,0,0,0,0,0,393 Kite and 387 Dhan across two restarts and two rotations. The 30 earlier positions are part of this separate 780 run. Additional 375 paired FULL positions. Delayed dispatch of 8 plus 375 separate from 2 across session rotation.
+SupplementProbe,company revisions,2,2,2,2,2,2,2,NA,NA,0,0,0,0,0,0,0,0,"Sales 752.125 then 754.250. EPS 10.15 then 10.35. Holdings 41 then 42. Cursor and first admission cutoff retained, no analytical grant."
+SupplementProbe denials,rejections,2,2,2,0,0,0,0,NA,NA,0,0,2,0,0,0,0,0,REJECTED_INVALID. Company and history HTTP 401. No accepted grant or publication.
+NativeRotate,disk frames,8,NA,8,8,8,NA,NA,NA,NA,1,0,0,0,0,0,0,0,"Three sealed segments, cursor reopen for final frame, acknowledgement groups 3/4/1. One additional retry suppressed."
+CommittedCandleReconstructionPostgresTest,baseline plus four ticks,5,NA,5,5,5,5,NA,NA,NA,0,0,0,0,0,0,0,0,One candle job recovered at exit 89. Original four contributions plus earlier baseline. Duplicate replay generated no revision.
+ContractProbe,wire records,5,5,5,5,NA,NA,5,NA,NA,0,0,0,0,0,0,0,NA,Five upstream envelopes to QFAE component boundary. One fallback and one synthetic ineligible for the shadow consumer. Legacy metadata differences documented separately. No database or final QFAE effect claimed.
+GMIE route probe,company deliveries,2,2,2,0,NA,NA,2,NA,NA,0,0,2,0,0,0,0,2,Both MBDC records present and rejected at downstream origin and lane filter. Deployment unresolved. Not an additional market-day population.
+DAY-MAPPING,minute jobs,2,NA,2,2,2,2,NA,NA,NA,1,0,0,0,0,0,0,0,Two PostgreSQL minute jobs. Partial mapping blocked the first only. Two archive calls after authorization of the first minute. No Kafka claim.
+stopDay2 interrupted outbox,Dhan slot 1 to 225,225,225,225,225,225,225,NA,NA,NA,0,225,0,0,NA,NA,NA,225,UNVERIFIED. Last observed pending at outage. No completed drain. 225 producer timeouts after restarted fixture changed port. Do not sum with fresh endpoint-preserving run.
+releaseDay,provider deliveries,780,780,780,780,780,780,780,NA,NA,225,0,0,0,0,0,0,0,Final application run. Independent inputs and 766 field combinations. 393 Kite and 387 Dhan. 225 wide publications drained after Kafka restart. No delivery missing or extra.
+releaseDay candles,Kite contributions,393,393,393,393,393,393,NA,NA,NA,0,0,0,0,0,0,0,0,Subset of releaseDay. Exact token-minute counts 378+3+3+3+3+3 and OHLC. Six base intents and no Dhan analytical grant.

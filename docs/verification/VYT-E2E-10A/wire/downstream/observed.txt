@@ -1,0 +1,13 @@
+PROBE Sentinel independent cash=1 rejectedFutures=1 status=4
+PROBE shadow 0 ACCEPTED EXCHANGE_WIRE
+PROBE marketdata.ticks.normalized 0/0 QFAE publisher=null clock=EXCHANGE_WIRE GMIE-key=true
+PROBE shadow 1 CLOCK_UNVERIFIED LAST_TRADED_FALLBACK
+PROBE marketdata.ticks.normalized 0/1 QFAE publisher=null clock=MISSING GMIE-key=false
+PROBE shadow 2 ACCEPTED MISSING
+PROBE marketdata.candles.1m 0/0 QFAE publisher=null clock=n/a GMIE-key=true
+PROBE shadow 3 BAR_NOT_ELIGIBLE MISSING
+PROBE filtered synthetic candle 0/1
+PROBE shadow 4 ACCEPTED MISSING
+PROBE marketdata.candles.corrected 0/0 QFAE publisher=null clock=n/a GMIE-key=true
+PROBE committed QFAE inputs=5 complete=5
+REST-24 company=2 retained=2 SHP=41,42 firstVintage=41 consumer=2 duplicate=0 rawSqlChecked=true AUTH-15 rejection=2 requestLogs=3 meters=2 canaryControl=true rawHeadersChecked=true leaks=0
