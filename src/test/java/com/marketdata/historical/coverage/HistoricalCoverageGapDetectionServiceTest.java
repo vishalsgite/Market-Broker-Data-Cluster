@@ -215,4 +215,65 @@ class HistoricalCoverageGapDetectionServiceTest {
         assertEquals(com.marketdata.historical.coverage.CoverageSource.SCHEDULED, entry.source());
         assertNull(entry.sourceJobId());
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "complete", "interior", "concealed", "duplicate", "first", "last", "disjoint",
+            "empty", "holiday", "short", "special", "corrected"
+    })
+    void exactScheduledCoordinateSet(String variant) {
+        var segment = MarketSegment.NSE_EQUITY;
+        if (variant.equals("holiday")) {
+            when(tradingDayCalculator.isTradingDay(TRADING_DAY, segment)).thenReturn(false);
+            assertNull(service.reconcileDay(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, TRADING_DAY));
+            org.mockito.Mockito.verifyNoInteractions(ledgerRepository);
+            return;
+        }
+        when(tradingDayCalculator.isTradingDay(TRADING_DAY, segment)).thenReturn(true);
+        boolean special = variant.equals("special");
+        int expected = special ? 60 : variant.equals("short") ? 105 : 375;
+        var start = Instant.parse(special ? "2026-01-05T12:45:00Z" : "2026-01-05T03:45:00Z");
+        var opening = java.time.LocalTime.parse(special ? "18:15" : "09:15");
+        var closing = java.time.LocalTime.parse(special ? "19:15" : expected == 105 ? "11:00" : "15:30");
+        var window = new TradingSessionWindow(TRADING_DAY, segment, special ? MarketSessionState.SPECIAL_SESSION
+                : MarketSessionState.REGULAR_TRADING, opening.minusMinutes(15), opening, opening, closing, closing, true);
+        when(tradingCalendarService.getSessionWindow(TRADING_DAY, segment)).thenReturn(window);
+
+        var scheduled = java.util.stream.IntStream.range(0, expected)
+                .mapToObj(i -> start.plusSeconds(i * 60L)).toList();
+        var missing = switch (variant) {
+            case "interior", "concealed", "corrected" -> List.of(scheduled.get(175));
+            case "first" -> List.of(scheduled.getFirst());
+            case "last" -> List.of(scheduled.getLast());
+            case "disjoint" -> List.of(scheduled.get(3), scheduled.get(25), scheduled.get(367));
+            case "empty" -> scheduled;
+            default -> List.<Instant>of();
+        };
+        var repeated = variant.equals("duplicate") || variant.equals("concealed")
+                ? List.of(scheduled.getFirst()) : List.<Instant>of();
+        var rows = new java.util.ArrayList<>(scheduled);
+        rows.removeAll(missing);
+        rows.addAll(repeated);
+        java.util.Collections.reverse(rows);
+        var counts = CandleDayCount.observed(rows);
+        var grid = HistoricalCoverageGapDetectionService.compare(window, TimeFrame.ONE_MINUTE, counts);
+        assertEquals(missing, grid.missing());
+        assertEquals(repeated, grid.duplicates());
+        assertEquals(List.of(), grid.unexpected());
+        when(ledgerRepository.countCandlesForDay(TOKEN, TimeFrame.ONE_MINUTE, TRADING_DAY))
+                .thenReturn(counts, CandleDayCount.observed(scheduled));
+        var ledger = service.reconcileDay(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, TRADING_DAY);
+        assertEquals(expected, ledger.expectedCandleCount());
+        assertEquals(rows.size(), ledger.candleCount());
+        assertEquals(rows.isEmpty() ? CoverageStatus.MISSING : missing.isEmpty() && repeated.isEmpty()
+                ? CoverageStatus.COMPLETE : CoverageStatus.PARTIAL, ledger.status());
+        if (variant.equals("corrected")) {
+            var corrected = service.reconcileDay(TOKEN, SYMBOL, false, TimeFrame.ONE_MINUTE, TRADING_DAY);
+            assertEquals(CoverageStatus.COMPLETE, corrected.status());
+            assertEquals(375, corrected.candleCount());
+        }
+        System.out.printf("TEN grid=%s expected=%d observed=%d missing=%d duplicates=%d status=%s%n",
+                variant, expected, rows.size(), missing.size(), repeated.size(), ledger.status());
+    }
+
 }

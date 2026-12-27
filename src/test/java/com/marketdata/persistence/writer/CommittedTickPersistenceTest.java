@@ -73,6 +73,81 @@ public class CommittedTickPersistenceTest {
     java.nio.file.Path archive;
 
     @Test
+    void joiningDuringSqlCannotAdvanceOffsetsAndExpiredInputCannotBeSkipped() throws Exception {
+        var broker=new EmbeddedKafkaKraftBroker(1,1,TOPIC);
+        broker.brokerProperties(Map.of("offsets.topic.replication.factor","1"));
+        broker.afterPropertiesSet();
+        var bootstrap=broker.getBrokersAsString();
+        var partition=new TopicPartition(TOPIC,0);
+        var entered=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        var owner=mock(LiveGatewayOwnership.class);
+        when(owner.acceptsLiveWork()).thenReturn(true);
+        Mockito.doAnswer(call->{
+            entered.countDown();
+            if(!release.await(60,TimeUnit.SECONDS)) throw new IllegalStateException("test fence not released");
+            return null;
+        }).when(owner).lockCurrentOwner();
+        var json=new ObjectMapper().findAndRegisterModules();
+        var properties=new KafkaProperties();
+        properties.setBootstrapServers(List.of(bootstrap));
+        var topics=new KafkaTopicProperties(TOPIC,"candle","quality","system");
+        var mapper=new DefaultPersistenceEntityMapper();
+        var cfg=new CommittedTickPersistence();
+        try(var pg=EmbeddedPostgres.builder().start();
+            var admin=Admin.create(Map.of("bootstrap.servers",bootstrap));
+            var out=new KafkaProducer<String,String>(Map.of("bootstrap.servers",bootstrap),
+                    new StringSerializer(),new StringSerializer())) {
+            var id=admin.describeTopics(List.of(TOPIC)).allTopicNames().get(10,TimeUnit.SECONDS).get(TOPIC).topicId();
+            var source=pg.getPostgresDatabase();
+            var db=new JdbcTemplate(source);
+            installTicks(db);
+            var repo=new JdbcTimescaleTickRepository(db,new NamedParameterJdbcTemplate(source),json);
+            var tx=new DataSourceTransactionManager(source);
+            var first=cfg.committedTickPersistenceListener(properties,topics,admin,owner,new LiveMarketDataProvider(),
+                    json,mapper,repo,tx,id.toString());
+            var second=cfg.committedTickPersistenceListener(properties,topics,admin,owner,new LiveMarketDataProvider(),
+                    json,mapper,repo,tx,id.toString());
+            String group=first.getGroupId();
+            out.send(wire(json,tick(1),true)).get(15,TimeUnit.SECONDS);
+            first.start();
+            try {
+                assertThat(entered.await(30,TimeUnit.SECONDS)).isTrue();
+                second.start();
+                await(()->admin.describeConsumerGroups(List.of(group)).all().get(5,TimeUnit.SECONDS)
+                        .get(group).state()==org.apache.kafka.common.ConsumerGroupState.PREPARING_REBALANCE);
+                assertThat(groupOffset(admin,group)).isLessThanOrEqualTo(0);
+                assertThat(sqlIds(db)).isEmpty();
+                release.countDown();
+                first.stop();
+                out.send(wire(json,tick(2),true)).get(15,TimeUnit.SECONDS);
+                await(()->groupOffset(admin,group)==2);
+                assertThat(sqlIds(db)).containsExactlyInAnyOrder(mapper.toTickEntity(tick(1)).tickId(),
+                        mapper.toTickEntity(tick(2)).tickId());
+            } finally {
+                release.countDown();
+                first.stop();
+                second.stop();
+            }
+            // Simulate a different reader paused beyond retention. Use the actual assignment check.
+            var delete=org.apache.kafka.clients.admin.RecordsToDelete.beforeOffset(1);
+            admin.deleteRecords(Map.of(partition,delete)).all().get(20,TimeUnit.SECONDS);
+            try(var cold=new org.apache.kafka.clients.consumer.KafkaConsumer<String,String>(
+                    Map.of("bootstrap.servers",bootstrap,"group.id","stale-fixture","enable.auto.commit",false),
+                    new org.apache.kafka.common.serialization.StringDeserializer(),
+                    new org.apache.kafka.common.serialization.StringDeserializer())) {
+                cold.assign(List.of(partition));
+                assertThat(cold.beginningOffsets(List.of(partition)).get(partition)).isGreaterThan(0L);
+                var check=(org.springframework.kafka.listener.ConsumerAwareRebalanceListener)
+                        first.getContainerProperties().getConsumerRebalanceListener();
+                org.assertj.core.api.Assertions.assertThatThrownBy(()->check.onPartitionsAssigned(cold,List.of(partition)))
+                        .isInstanceOf(IllegalStateException.class).hasMessageContaining("outside retained offsets");
+                assertThat(groupOffset(admin,"stale-fixture")).isEqualTo(-1);
+            }
+        } finally { broker.destroy(); }
+    }
+
+    @Test
     void reconcilesCommittedIdentitiesInSqlAndResumesWithoutDuplicates() throws Exception {
         var broker = new EmbeddedKafkaKraftBroker(1, 1, TOPIC);
         broker.brokerProperties(Map.of("transaction.state.log.min.isr", "1",

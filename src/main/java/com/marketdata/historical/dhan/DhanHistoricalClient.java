@@ -160,7 +160,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
     public boolean isEntitlementActive() {
         return properties.historical().enabled() && properties.provider().dhan().enabled()
                 && "dhan".equalsIgnoreCase(properties.provider().historicalSelection())
-                && properties.isDhanHistoricalConfigurationValid() && auth.current().isPresent();
+                && properties.isDhanHistoricalConfigurationValid() && !auth.dataDenied() && auth.current().isPresent();
     }
 
     @Override

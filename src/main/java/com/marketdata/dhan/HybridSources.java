@@ -30,7 +30,11 @@ record HybridSources(DhanGateway gateway, DhanStore store, WebSocketConnectionMa
 
     KiteLink kiteLink(long token, UUID version) {
         var row = subscriptions.findByToken(token).orElse(null);
-        if (row==null || row.status()!=SubscriptionStatus.ACTIVE || row.subscribedAt()==null
+        // SubscriptionServiceImpl records DISPATCHED after sending. Only pinned, independently
+        // observed quote and SQL evidence after both socket and subscription can qualify in add().
+        if (row==null || row.subscribedAt()==null
+                || (row.status()!=SubscriptionStatus.ACTIVE && (row.status()!=SubscriptionStatus.DISPATCHED
+                    || row.currentMode()==null || row.instrumentMasterVersion()==null))
                 || row.instrumentMasterVersion()!=null && !row.instrumentMasterVersion().equals(version)) return null;
         var socket = sockets.subscriptionSocket(row.allocatedConnectionId());
         if (socket==null) return null;

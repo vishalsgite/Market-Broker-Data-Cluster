@@ -201,7 +201,7 @@ class DatasetManifestServiceTest {
                 256265L, "NIFTY", TimeFrame.ONE_MINUTE, LocalDate.of(2025, 1, 2), false,
                 100, 375, CoverageStatus.PARTIAL, null, null, Instant.now(), CoverageSource.JOB_COMPLETION, jobId
         );
-        when(coverageService.findGaps(eq(256265L), eq(TimeFrame.ONE_MINUTE), any(), any())).thenReturn(List.of(gap));
+        when(coverageService.findJobGaps(any())).thenReturn(List.of(gap));
 
         DatasetManifest manifest = wiredService.buildManifest(jobId);
 
@@ -231,7 +231,7 @@ class DatasetManifestServiceTest {
         when(repository.findFailedChunks(jobId)).thenReturn(List.<BackfillChunkFailure>of());
         when(canonicalMappingService.resolveMappingCoverage(eq(ProviderName.KITE), eq("256265"), any(Instant.class), any(Instant.class)))
                 .thenReturn(MappingCoverageResult.noMapping());
-        when(coverageService.findGaps(eq(256265L), eq(TimeFrame.ONE_MINUTE), any(), any())).thenReturn(List.of());
+        when(coverageService.findJobGaps(any())).thenReturn(List.of());
 
         DatasetManifest manifest = wiredService.buildManifest(jobId);
 
@@ -256,7 +256,7 @@ class DatasetManifestServiceTest {
         when(repository.findFailedChunks(jobId)).thenReturn(List.<BackfillChunkFailure>of());
         when(canonicalMappingService.resolveMappingCoverage(eq(ProviderName.KITE), eq("256265"), any(Instant.class), any(Instant.class)))
                 .thenReturn(MappingCoverageResult.noMapping());
-        when(coverageService.findGaps(org.mockito.ArgumentMatchers.anyLong(), any(), any(), any()))
+        when(coverageService.findJobGaps(any()))
                 .thenThrow(new RuntimeException("ledger db down"));
 
         DatasetManifest manifest = wiredService.buildManifest(jobId);
@@ -519,4 +519,28 @@ class DatasetManifestServiceTest {
 
         assertEquals(IcebergArchiveCommitStatus.UNKNOWN, manifest.icebergArchiveCommitStatus());
     }
+
+    @Test void successfulChunkWithConfirmedOmittedMinuteCannotCertifyTheRange() {
+        UUID jobId = UUID.randomUUID();
+        Instant from = Instant.parse("2025-01-02T03:45:00Z");
+        Instant end = Instant.parse("2025-01-02T18:30:00Z"); // Exclusive midnight
+        LocalDate day = LocalDate.of(2025, 1, 2);
+        var coverage = mock(HistoricalCoverageGapDetectionService.class);
+        var wired = new DatasetManifestService(repository, canonicalMappingService, properties, coverage);
+        when(repository.findJobById(jobId)).thenReturn(Optional.of(new BackfillJobProgress(
+                jobId, 256265L, "NIFTY", false, HistoricalInterval.MINUTE, from, end,
+                1, 1, 374L, BackfillJobState.COMPLETED, null, from, end, "KITE")));
+        when(canonicalMappingService.resolveMappingCoverage(ProviderName.KITE, "256265", from, end))
+                .thenReturn(MappingCoverageResult.fullyResolved(UUID.randomUUID()));
+        var gap = new CoverageLedgerEntry(256265L, "NIFTY", TimeFrame.ONE_MINUTE, day, false, 374, 375,
+                CoverageStatus.PARTIAL, from, from.plusSeconds(374 * 60), end, CoverageSource.JOB_COMPLETION, jobId);
+        when(coverage.findJobGaps(any())).thenReturn(List.of(gap));
+        var manifest = wired.buildManifest(jobId);
+        assertEquals(374L, manifest.recordCount());
+        assertEquals(1, manifest.missingDataSummary().size());
+        assertEquals(DatasetCompletenessStatus.PARTIAL, manifest.completenessStatus());
+        var submitted = repository.findJobById(jobId).orElseThrow();
+        org.mockito.Mockito.verify(coverage).findJobGaps(submitted);
+    }
+
 }

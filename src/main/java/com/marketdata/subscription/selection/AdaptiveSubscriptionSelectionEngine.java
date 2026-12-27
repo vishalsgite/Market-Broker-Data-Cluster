@@ -162,7 +162,7 @@ public class AdaptiveSubscriptionSelectionEngine {
                         context.expectedMoveFor(underlying),
                         context.regime()
                 );
-                Set<BigDecimal> selectedStrikes = new HashSet<>(range.strikes());
+                Set<BigDecimal> selectedStrikes = new TreeSet<>(range.strikes());
                 Set<String> required = coverageEvaluator.requiredCoverageIdentities(
                         chain, selectedStrikes, range.atmStrike());
                 requiredCoverage.addAll(required);
@@ -419,21 +419,17 @@ public class AdaptiveSubscriptionSelectionEngine {
             Set<BigDecimal> selectedStrikes,
             Map<String, String> reasons
     ) {
-        List<BigDecimal> availableStrikes = chain.stream()
-                .map(DerivativeContract::strikePrice)
-                .filter(Objects::nonNull)
-                .distinct()
-                .sorted()
-                .toList();
-        int atmIndex = availableStrikes.indexOf(range.atmStrike());
+        List<BigDecimal> availableStrikes = DynamicStrikeRangeCalculator.listedStrikes(
+                chain.stream().map(DerivativeContract::strikePrice));
+        int atmIndex = Collections.binarySearch(availableStrikes, range.atmStrike());
         if (atmIndex < 0 || chain.isEmpty()) return;
         int wings = properties.getStrike().getCoverageWings();
         String exchange = chain.getFirst().exchange();
         for (BigDecimal strike : selectedStrikes) {
-            if (Math.abs(availableStrikes.indexOf(strike) - atmIndex) > wings) continue;
+            if (Math.abs(Collections.binarySearch(availableStrikes, strike) - atmIndex) > wings) continue;
             for (OptionType optionType : OptionType.values()) {
                 boolean exists = chain.stream().anyMatch(contract ->
-                        strike.equals(contract.strikePrice()) && contract.optionType() == optionType);
+                        strike.compareTo(contract.strikePrice()) == 0 && contract.optionType() == optionType);
                 if (!exists) {
                     String symbol = "MISSING_" + underlying + "_" + expiry + "_" + strike + "_" + optionType;
                     String identity = SubscriptionTarget.stableIdentity(exchange, symbol, underlying, expiry,

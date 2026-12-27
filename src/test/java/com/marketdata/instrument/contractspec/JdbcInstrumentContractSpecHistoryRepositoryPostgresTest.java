@@ -254,6 +254,10 @@ class JdbcInstrumentContractSpecHistoryRepositoryPostgresTest {
         assertThat(after.tickSize()).isEqualByComparingTo("0.10");
         assertThat(repository.resolveObservedBatch(java.util.List.of(canonicalInstrumentId),ProviderName.KITE,change))
                 .containsExactly(after);
+        var later = change.plusNanos(1);
+        assertThat(repository.resolveAsOf(canonicalInstrumentId, ProviderName.KITE, later)).contains(after);
+        assertThat(repository.resolveObservedBatch(java.util.List.of(canonicalInstrumentId), ProviderName.KITE, later))
+                .containsExactly(after);
     }
 
     @Test

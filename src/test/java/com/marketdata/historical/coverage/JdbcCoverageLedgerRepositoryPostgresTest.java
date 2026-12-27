@@ -235,4 +235,48 @@ class JdbcCoverageLedgerRepositoryPostgresTest {
         assertEquals(CoverageStatus.PARTIAL,repository.findGaps(501,TimeFrame.ONE_MINUTE,date,date).getFirst().status());
         assertEquals("COMPLETE",jdbc.queryForObject("SELECT status FROM historical_coverage_ledger",String.class));
     }
+
+    @Test void jobCoverageCannotBorrowRowsFromOtherJobsOrProviders() throws Exception {
+        var migrations = java.nio.file.Path.of("src/main/resources/db/migration");
+        for (var sql : List.of("V38__historical_archive_outbox.sql", "V58__archive_origin_and_conflict.sql"))
+            jdbc.execute(java.nio.file.Files.readString(migrations.resolve(sql)));
+
+        var days = mock(TradingDayCalculator.class);
+        var calendar = mock(TradingCalendarService.class);
+        var day = LocalDate.parse("2026-01-05");
+        var segment = MarketSegment.NSE_EQUITY;
+        when(days.isTradingDay(day, segment)).thenReturn(true);
+        when(calendar.getSessionWindow(day, segment))
+                .thenReturn(HistoricalCoverageGapDetectionServiceTest.standardWindow(segment));
+        var service = new HistoricalCoverageGapDetectionService(days, calendar, repository, 0.9);
+        var id = UUID.randomUUID();
+        var from = Instant.parse("2026-01-05T09:58:00Z");
+        var end = Instant.parse("2026-01-05T18:30:00Z");
+        var job = new com.marketdata.historical.model.BackfillJobProgress(id, 501, "SPOT", false,
+                com.marketdata.historical.model.HistoricalInterval.MINUTE, from, end, 1, 1, 2,
+                com.marketdata.historical.model.BackfillJobState.COMPLETED, null, from, end, "KITE");
+        var finalMinute = UUID.randomUUID();
+        var insert = """
+                INSERT INTO historical_archive_outbox(logical_event_id,canonical_instrument_id,provider,
+                    instrument_token,timeframe,bucket_start_time,source_system,source_job_id,payload)
+                VALUES (?,?,?,501,'MINUTE',?,'S1-HISTORICAL-BACKFILL',?,'{}')
+                """;
+        var contract = UUID.randomUUID();
+        jdbc.update(insert, UUID.randomUUID(), contract, "KITE", java.sql.Timestamp.from(from), id);
+        jdbc.update(insert, finalMinute, contract, "KITE", java.sql.Timestamp.from(from.plusSeconds(60)), UUID.randomUUID());
+        jdbc.update(insert, UUID.randomUUID(), contract, "DHAN", java.sql.Timestamp.from(from.plusSeconds(60)), id);
+        var incomplete = service.findJobGaps(job);
+        assertEquals(1, incomplete.size());
+        assertEquals(1, incomplete.getFirst().candleCount());
+        assertEquals(2, incomplete.getFirst().expectedCandleCount());
+        assertEquals(CoverageStatus.PARTIAL, incomplete.getFirst().status());
+
+        jdbc.update("""
+                INSERT INTO historical_archive_origin(logical_event_id,source_job_id,source_chunk_id,record_id)
+                VALUES(?,?,?,?)
+                """, finalMinute, id, UUID.randomUUID(), UUID.randomUUID());
+        assertTrue(service.findJobGaps(job).isEmpty());
+        verify(days, never()).isTradingDay(day.plusDays(1), segment);
+    }
+
 }

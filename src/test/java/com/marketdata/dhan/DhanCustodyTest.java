@@ -163,8 +163,13 @@ class DhanCustodyTest {
             assertThrows(IllegalStateException.class,outage::publish);
             assertEquals("ACK_UNCONFIRMED",outage.publicationHealth().getDetails().get("publication"));
             assertEquals(1003L,outage.publicationHealth().getDetails().get("pendingPublications"));
+            var backlog=outage.publicationHealth().getDetails();
+            assertEquals(db.queryForObject("select min(created_at) from dhan_acquisition where topic is not null and acknowledged_at is null",
+                    java.sql.Timestamp.class).toInstant().toString(),backlog.get("oldestPendingCreatedAt"));
+            assertTrue((long)backlog.get("oldestPendingMillis")>=0);
             for (int attempt=0;attempt<3;attempt++) replacement.publish();
             assertEquals("NO_PENDING",replacement.publicationHealth().getDetails().get("publication"));
+            assertFalse(replacement.publicationHealth().getDetails().containsKey("oldestPendingMillis"));
             assertEquals(1003,db.queryForObject("SELECT count(*) FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",Integer.class));
             var ids=new HashSet<String>();
             try(var consumer=new KafkaConsumer<String,String>(Map.of("bootstrap.servers",brokers,"enable.auto.commit",false,

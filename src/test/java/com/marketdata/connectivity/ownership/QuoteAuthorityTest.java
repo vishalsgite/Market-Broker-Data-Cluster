@@ -238,9 +238,19 @@ class QuoteAuthorityTest {
                     org.awaitility.Awaitility.await().atMost(15,java.util.concurrent.TimeUnit.SECONDS).ignoreExceptions()
                             .until(()->{try(var connection=fresh.getConnection()){return "PONG".equals(connection.ping());}});
                     successor.checkRegistration();
-                    var restart=cache(new com.marketdata.config.redis.RedisConfig().redisTemplate(
-                            fresh,new JacksonConfig().objectMapper()),Runnable::run,successor);
+                    var restored=new com.marketdata.config.redis.RedisConfig().redisTemplate(
+                            fresh,new JacksonConfig().objectMapper());
+                    var restart=cache(restored,Runnable::run,successor);
                     assertEquals(quote(token,14),restart.getLatestQuote(token).orElseThrow());
+                    restart.updateQuoteCache(quote(token,12));
+                    assertEquals(quote(token,14),cache(restored,Runnable::run,successor)
+                            .getLatestQuote(token).orElseThrow());
+                    // Restored aliases can both agree on a stale snapshot while SQL has a newer head.
+                    restored.opsForValue().set(key,quote(token,10));
+                    restored.opsForValue().set(alias,quote(token,10));
+                    assertTrue(cache(restored,Runnable::run,successor).getBoundQuote(scope(token)).isEmpty());
+                    restart.updateQuoteCache(quote(token,15));
+                    assertEquals(quote(token,15),restart.getLatestQuote(token).orElseThrow());
                     sql.update("UPDATE gateway_quote_head SET valid_until=clock_timestamp()");
                     assertTrue(restart.getLatestQuote(token).isEmpty());
                 } finally {fresh.destroy();}

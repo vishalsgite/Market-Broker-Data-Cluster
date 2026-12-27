@@ -39,4 +39,8 @@ public interface IndexConstituentRepository {
     List<IndexConstituentMembership> findMembershipAsOf(String indexCode, LocalDate asOfDate);
 
     Optional<IndexConstituentWeight> findLatestWeightAsOf(String indexCode, UUID constituentCanonicalInstrumentId, LocalDate asOfDate);
+
+    /** The membership facts available by knownAt, including only then-observed departures. */
+    List<IndexConstituentMembership> findMembershipAsOf(String indexCode, LocalDate asOfDate, Instant knownAt);
+
 }

@@ -5,6 +5,9 @@ import com.marketdata.calendar.model.TradingSessionWindow;
 import com.marketdata.calendar.resolver.TradingDayCalculator;
 import com.marketdata.calendar.service.TradingCalendarService;
 import com.marketdata.candle.model.TimeFrame;
+import com.marketdata.candle.reconstruction.SessionBuckets;
+import com.marketdata.historical.model.HistoricalCandleRecord;
+import com.marketdata.historical.model.BackfillJobProgress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -167,6 +170,11 @@ public class HistoricalCoverageGapDetectionService {
     // The grid describes bucket starts only. It cannot prove trade coverage,
     // original availability, provider authority or a truncated bar's duration.
     static Grid compare(TradingSessionWindow session, TimeFrame timeframe, CandleDayCount observed) {
+        return compare(session, timeframe, observed, Instant.MIN, Instant.MAX);
+    }
+
+    private static Grid compare(TradingSessionWindow session, TimeFrame timeframe, CandleDayCount observed,
+                                Instant from, Instant to) {
         var day = session.date();
         var open = day.atTime(session.tradingStart()).atZone(IST_ZONE_ID).toInstant();
         var close = day.atTime(session.tradingEnd()).atZone(IST_ZONE_ID).toInstant();
@@ -177,6 +185,7 @@ public class HistoricalCoverageGapDetectionService {
         } else {
             for (var t = open; t.isBefore(close); t = t.plus(timeframe.getDuration())) missing.add(t);
         }
+        missing.removeIf(t -> t.isBefore(from) || !t.isBefore(to));
         int expected = missing.size();
         var seen = new HashSet<Instant>();
         var duplicates = new ArrayList<Instant>();
@@ -188,4 +197,53 @@ public class HistoricalCoverageGapDetectionService {
         return new Grid(expected, List.copyOf(missing), List.copyOf(duplicates), List.copyOf(unexpected),
                 observed.coordinates().size() == observed.candleCount());
     }
+
+    /**
+     * A transport can supply the correct width at the wrong origin. Check each ordered
+     * chunk against the dated open before writing any row. Off-session evidence and
+     * daily provider conventions still require separate coverage qualification.
+     */
+    public void validateIntradayOrigins(BackfillJobProgress job, List<HistoricalCandleRecord> candles) {
+        var frame = TimeFrame.fromCode(job.interval().getTimeFrameCode());
+        if (frame == TimeFrame.ONE_DAY) return;
+        var segment = job.derivative() ? MarketSegment.NSE_FNO : MarketSegment.NSE_EQUITY;
+        TradingSessionWindow session = null;
+        for (var candle : candles) {
+            var start = candle.bucketStartTime();
+            var date = start.atZone(IST_ZONE_ID).toLocalDate();
+            if (session == null || !session.date().equals(date)) {
+                session = tradingCalendarService.getSessionWindow(date, segment);
+            }
+            if (SessionBuckets.check(session, frame, start) == SessionBuckets.Alignment.MISALIGNED) {
+                throw new IllegalArgumentException("MISALIGNED historical candle at " + start + " for " + frame);
+            }
+        }
+    }
+
+    /** Reconcile only this job's own archived inputs, independent of later live fills or other jobs. */
+    public List<CoverageLedgerEntry> findJobGaps(BackfillJobProgress job) {
+        var segment = job.derivative() ? MarketSegment.NSE_FNO : MarketSegment.NSE_EQUITY;
+        var timeframe = TimeFrame.fromCode(job.interval().getTimeFrameCode());
+        var first = job.startTime().atZone(IST_ZONE_ID).toLocalDate();
+        var last = job.endTime().minusNanos(1).atZone(IST_ZONE_ID).toLocalDate();
+        var byDay = ledgerRepository.jobCoordinates(job).stream().collect(
+                java.util.stream.Collectors.groupingBy(t -> t.atZone(IST_ZONE_ID).toLocalDate()));
+        List<CoverageLedgerEntry> gaps = new ArrayList<>();
+        for (var day = first; !day.isAfter(last); day = day.plusDays(1)) {
+            if (!tradingDayCalculator.isTradingDay(day, segment)) continue;
+            var session = tradingCalendarService.getSessionWindow(day, segment);
+            if (!session.isTradingDay()) continue;
+            var coordinates = byDay.remove(day);
+            var rows = coordinates == null ? CandleDayCount.EMPTY : CandleDayCount.observed(coordinates);
+            var grid = compare(session, timeframe, rows, job.startTime(), job.endTime());
+            if (grid.complete() || (grid.expected() == 0 && rows.candleCount() == 0)) continue;
+            gaps.add(new CoverageLedgerEntry(job.instrumentToken(), job.tradingSymbol(), timeframe, day,
+                    job.derivative(), rows.candleCount(), grid.expected(),
+                    rows.candleCount() == 0 ? CoverageStatus.MISSING : CoverageStatus.PARTIAL,
+                    rows.firstCandle(), rows.lastCandle(), Instant.now(), CoverageSource.JOB_COMPLETION, job.jobId()));
+        }
+        if (!byDay.isEmpty()) throw new IllegalStateException("Chart rows outside the job's trading dates");
+        return gaps;
+    }
+
 }

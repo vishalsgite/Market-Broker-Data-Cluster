@@ -23,6 +23,37 @@ import static org.mockito.Mockito.when;
  */
 class SlackAlertNotificationChannelTest {
 
+    @Test
+    void concurrentSameCodeDebouncesAndRecoveryIsIndependent() throws Exception {
+        var time=java.time.Clock.fixed(java.time.Instant.parse("2026-01-05T05:00:00Z"),java.time.ZoneOffset.UTC);
+        var throttle=new AlertThrottleManager(time);
+        var barrier=new java.util.concurrent.CyclicBarrier(8);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var tasks=new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i=0;i<8;i++) tasks.add(pool.submit(()->{
+                int hits=0;
+                for(int n=0;n<100;n++) {
+                    barrier.await(10,java.util.concurrent.TimeUnit.SECONDS);
+                    if(throttle.shouldDispatch("feed.offline."+n)) hits++;
+                }
+                return hits;
+            }));
+            int dispatched=0;
+            for(var future:tasks) dispatched+=future.get();
+            org.junit.jupiter.api.Assertions.assertEquals(100,dispatched);
+        }
+        var sink=mock(AlertNotificationChannel.class);
+        var dispatcher=new MarketDataAlertDispatcher(throttle,java.util.List.of(sink));
+        var restored=OperationalAlert.create("restored",AlertSeverity.WARNING,"up","ok","feed",Map.of());
+        dispatcher.dispatchAlert(ALERT);
+        dispatcher.dispatchAlert(ALERT);
+        dispatcher.dispatchAlert(restored);
+        var sequence=org.mockito.Mockito.inOrder(sink);
+        sequence.verify(sink).dispatch(ALERT);
+        sequence.verify(sink).dispatch(restored);
+        verify(sink,org.mockito.Mockito.times(2)).dispatch(any());
+    }
+
     private static final OperationalAlert ALERT = OperationalAlert.create(
             "ALERT_CODE", AlertSeverity.CRITICAL, "title", "description", "subsystem", Map.of()
     );

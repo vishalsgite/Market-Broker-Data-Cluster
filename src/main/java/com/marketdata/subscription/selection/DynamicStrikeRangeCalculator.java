@@ -14,17 +14,19 @@ public class DynamicStrikeRangeCalculator {
         this.properties = properties;
     }
 
+    // Compare strike values numerically while keeping the first native representation.
+    public static List<BigDecimal> listedStrikes(java.util.stream.Stream<BigDecimal> source) {
+        return List.copyOf(source.filter(Objects::nonNull)
+                .collect(java.util.stream.Collectors.toCollection(TreeSet::new)));
+    }
+
     public StrikeSelection select(
             Collection<BigDecimal> availableStrikes,
             BigDecimal spot,
             BigDecimal expectedMove,
             MarketRegime regime
     ) {
-        List<BigDecimal> strikes = availableStrikes.stream()
-                .filter(Objects::nonNull)
-                .distinct()
-                .sorted()
-                .toList();
+        List<BigDecimal> strikes = listedStrikes(availableStrikes.stream());
         if (strikes.isEmpty() || spot == null || spot.signum() <= 0) {
             return new StrikeSelection(List.of(), null, -1, "SPOT_OR_CONTRACTS_UNAVAILABLE");
         }
@@ -84,7 +86,8 @@ public class DynamicStrikeRangeCalculator {
     }
 
     public int strikeDistance(List<BigDecimal> strikes, BigDecimal strike, BigDecimal atm) {
-        return Math.abs(strikes.indexOf(strike) - strikes.indexOf(atm));
+        var listed = listedStrikes(strikes.stream());
+        return Math.abs(Collections.binarySearch(listed, strike) - Collections.binarySearch(listed, atm));
     }
 
     private int nearestIndex(List<BigDecimal> strikes, BigDecimal spot) {

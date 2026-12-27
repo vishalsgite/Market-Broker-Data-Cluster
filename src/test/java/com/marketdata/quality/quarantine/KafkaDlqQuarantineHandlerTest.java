@@ -89,6 +89,38 @@ class KafkaDlqQuarantineHandlerTest {
     }
 
     @Test
+    @SuppressWarnings({"unchecked","rawtypes"})
+    void synchronousProducerRefusalAlsoRetainsTheQuarantinedDelivery() {
+        KafkaTemplate<String,Object> kafka=mock(KafkaTemplate.class);
+        when(kafka.send(any(ProducerRecord.class))).thenThrow(
+                new org.apache.kafka.common.errors.TimeoutException("metadata unavailable"));
+        var spool=mock(FallbackDiskSpooler.class);
+        var metrics=mock(PublishingMetricsRecorder.class);
+        var handler=new KafkaDlqQuarantineHandler(kafka,new KafkaTopicProperties("ticks","bars","dlq","events"),
+                mock(CanonicalInstrumentIdResolver.class),new com.marketdata.instrument.canonical.LiveMarketDataProvider(),
+                metrics,spool);
+        var at=Instant.parse("2026-11-12T04:00:00Z");
+        var tick=NormalizedTick.withoutDepth(501,at,BigDecimal.TEN,null,90L,null,null,null,null,at,TimestampSource.EXCHANGE_WIRE);
+        var violations=List.of(new QualityViolationRecord(QualityViolationType.NEGATIVE_VOLUME_DELTA,
+                ValidationSeverity.CRITICAL,"VOLUME","decreased","90",">= 100"));
+        handler.handleQuarantine(tick,violations,"offline");
+        var delivery=org.mockito.ArgumentCaptor.forClass(ProducerRecord.class);
+        var persisted=org.mockito.ArgumentCaptor.forClass(MarketEventEnvelope.class);
+        verify(kafka).send(delivery.capture());
+        verify(spool).spoolToFile(persisted.capture());
+        var refused=(QuarantineEnvelope)delivery.getValue().value();
+        var retained=(QuarantineEnvelope)persisted.getValue().payload();
+        org.junit.jupiter.api.Assertions.assertEquals(refused.quarantineId(),retained.quarantineId());
+        org.junit.jupiter.api.Assertions.assertEquals(tick,retained.rejectedTick());
+        org.junit.jupiter.api.Assertions.assertEquals(violations,retained.violations());
+        org.junit.jupiter.api.Assertions.assertEquals(1,retained.retryCount());
+        var full=new com.marketdata.publishing.dlq.SpoolWriteException("capacity",null);
+        org.mockito.Mockito.doThrow(full).when(spool).spoolToFile(any(MarketEventEnvelope.class));
+        org.junit.jupiter.api.Assertions.assertThrows(full.getClass(),()->handler.handleQuarantine(tick,violations,"offline"));
+        verify(metrics).recordSpoolWriteFailure();
+    }
+
+    @Test
     void reportsAsynchronousDlqDeliveryFailure() {
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);

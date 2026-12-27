@@ -10,6 +10,12 @@ import com.marketdata.candle.repository.JdbcCandleRepository;
 import com.marketdata.candle.validator.DefaultCandleIntegrityValidator;
 import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.historical.archive.HistoricalArchiveEventPublisher;
+import com.marketdata.instrument.canonical.CanonicalInstrument;
+import com.marketdata.instrument.canonical.CanonicalInstrumentMappingService;
+import com.marketdata.instrument.canonical.CanonicalInstrumentRepository;
+import com.marketdata.instrument.canonical.MappingCoverageResult;
+import com.marketdata.instrument.canonical.ProviderName;
+import com.marketdata.historical.archive.HistoricalArchiveOutboxRepository;
 import com.marketdata.persistence.entity.TickEntity;
 import com.marketdata.persistence.repository.JdbcTimescaleTickRepository;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
@@ -40,6 +46,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.argThat;
 
 class CommittedCandleReconstructionPostgresTest {
     private static final Instant START = Instant.parse("2026-12-15T04:30:00Z");
@@ -93,9 +103,12 @@ class CommittedCandleReconstructionPostgresTest {
 
     @BeforeEach
     void resetDisposableFixture() {
-        var source = postgres.getPostgresDatabase();
-        jdbc = new JdbcTemplate(source);
+        connect(postgres.getPostgresDatabase());
         jdbc.execute("TRUNCATE market_ticks, market_candles_1m, candle_corrections, candle_correction_outbox, live_candle_rebuild");
+    }
+
+    private void connect(javax.sql.DataSource source) {
+        jdbc = new JdbcTemplate(source);
         named = new NamedParameterJdbcTemplate(source);
         manager = new DataSourceTransactionManager(source);
         store = new CommittedCandleStore(named);
@@ -225,6 +238,53 @@ class CommittedCandleReconstructionPostgresTest {
         System.out.println("PROBE committed first=40 close=140 second=10 otherOwnerSeed=absent");
     }
 
+    @Test
+    void partialMasterMinuteCannotBlockTheNextQualifiedCandle() {
+        persist(List.of(tick(0,5,START.plusSeconds(6),100,100,500),
+                tick(2,5,START.plusSeconds(126),105,145,503)));
+        var mappings = mock(CanonicalInstrumentMappingService.class);
+        var catalog = mock(CanonicalInstrumentRepository.class);
+        var contract = mock(CanonicalInstrument.class);
+        when(contract.canonicalInstrumentId()).thenReturn(CANONICAL);
+        when(contract.exchange()).thenReturn("NSE");
+        when(contract.segment()).thenReturn("NSE_EQ");
+        when(contract.tradingSymbol()).thenReturn("FIXTURE");
+        when(catalog.findById(CANONICAL)).thenReturn(java.util.Optional.of(contract));
+        var partial = MappingCoverageResult.noContinuousMapping(List.of(CANONICAL));
+        var full = MappingCoverageResult.fullyResolved(CANONICAL);
+        when(mappings.historicalCoverage(ProviderName.KITE,501L,START,START.plusSeconds(60))).thenReturn(partial);
+        var later = START.plusSeconds(120);
+        when(mappings.historicalCoverage(ProviderName.KITE,501L,later,later.plusSeconds(60))).thenReturn(full);
+        var intents = mock(HistoricalArchiveOutboxRepository.class);
+        var publisher = new HistoricalArchiveEventPublisher(mappings,catalog,null,intents,null);
+        var owner = mock(LiveGatewayOwnership.class);
+        when(owner.acceptsLiveWork()).thenReturn(true);
+        java.util.function.Supplier<CommittedCandleReconstruction> restart = () ->
+                new CommittedCandleReconstruction(store, new JdbcCandleRepository(named,null,null,null),
+                        outbox, publisher, new DefaultCandleIntegrityValidator(), new TimeFrameBucketResolver(),
+                        owner, Clock.fixed(KNOWN_AT,ZoneOffset.UTC),manager,"5m",64);
+        restart.get().sweep();
+        assertThat(count("live_candle_rebuild")).isOne();
+        assertThat(jdbc.queryForObject("SELECT last_error FROM live_candle_rebuild",String.class))
+                .contains("NO_CONTINUOUS_MAPPING");
+        assertThat(count("market_candles_1m")).isOne();
+        assertThat(jdbc.queryForObject("SELECT close_price FROM market_candles_1m",BigDecimal.class))
+                .isEqualByComparingTo("105");
+        assertThat(volume("04:32:00","1m")).isEqualTo(45);
+        restart.get().sweep();
+        verify(intents).insertPending(argThat(record -> record.bucketStartTime().equals(later)));
+
+        // Only a full historical interval for the original contract permits the deferred bucket.
+        when(mappings.historicalCoverage(ProviderName.KITE,501L,START,START.plusSeconds(60))).thenReturn(full);
+        assertThat(jdbc.update("UPDATE live_candle_rebuild SET ready_at=bucket")).isOne();
+        restart.get().sweep();
+        assertThat(count("live_candle_rebuild")).isZero();
+        assertThat(count("market_candles_1m")).isEqualTo(2);
+        assertThat(count("candle_corrections")).isZero();
+        verify(intents).insertPending(argThat(record -> record.bucketStartTime().equals(START)));
+        verify(intents,times(2)).insertPending(any());
+    }
+
     private void seed(CommittedCandleReconstruction worker) {
         var initial = IntStream.range(0, 15).mapToObj(m ->
                 tick(m, 5, START.plusSeconds(m * 60L + 6), 100 + m, 100 + m * 10L, m)).toList();
@@ -258,6 +318,63 @@ class CommittedCandleReconstructionPostgresTest {
 
     private long count(String relation) {
         return jdbc.queryForObject("SELECT count(*) FROM " + relation, Long.class);
+    }
+
+    /** Exit inside the finalizing transaction. The parent owns this disposable Postgres. */
+    public static void main(String[] args) {
+        var db = new org.postgresql.ds.PGSimpleDataSource();
+        db.setServerNames(new String[]{"127.0.0.1"});
+        db.setPortNumbers(new int[]{Integer.parseInt(args[0])});
+        db.setDatabaseName("postgres");
+        db.setUser("postgres");
+        var child = new CommittedCandleReconstructionPostgresTest();
+        child.connect(db);
+        assertThat(child.jdbc.queryForObject("SELECT count(*) FROM market_ticks WHERE canonical_instrument_id=?",
+                Integer.class, UUID.fromString(args[1]))).isEqualTo(5);
+        var worker = child.worker(child.outbox);
+        var transaction = new TransactionTemplate(child.manager);
+        transaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        transaction.executeWithoutResult(tx -> {
+            assertThat(worker.rebuildNext()).isTrue();
+            assertThat(child.count("market_candles_1m")).isEqualTo(2);
+            Runtime.getRuntime().halt(89);
+        });
+    }
+
+    @Test
+    void workerDeathBeforeFinalizeCommitRebuildsTheSameFourInputsOnce() throws Exception {
+        persist(List.of(tick(0,59,START.plusSeconds(60),99,100,499)));
+        assertThat(worker(outbox).rebuildNext()).isTrue();
+        var prices = List.of(100,105,98,102);
+        var volumes = List.of(100L,115L,115L,145L);
+        var inputs = IntStream.range(0,4).mapToObj(i -> tick(1,i,START.plusSeconds(61+i),
+                prices.get(i),volumes.get(i),500+i)).toList();
+        persist(inputs);
+        var child = new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                "-Xmx176m", "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
+                getClass().getName(), String.valueOf(postgres.getPort()), CANONICAL.toString()).inheritIO().start();
+        try {
+            assertThat(child.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(child.exitValue()).isEqualTo(89);
+        } finally {
+            if (child.isAlive()) child.destroyForcibly();
+        }
+        assertThat(count("market_candles_1m")).isEqualTo(1);
+        assertThat(count("live_candle_rebuild")).isEqualTo(1);
+        assertThat(worker(outbox).rebuildNext()).isTrue();
+        persist(inputs);
+        assertThat(worker(outbox).rebuildNext()).isFalse();
+        var row = jdbc.queryForMap("SELECT * FROM market_candles_1m WHERE timeframe='1m' AND bucket='2026-12-15 04:31Z'");
+        for (var value : java.util.Map.of("open_price","100","high_price","105","low_price","98","close_price","102").entrySet())
+            assertThat((BigDecimal)row.get(value.getKey())).isEqualByComparingTo(value.getValue());
+        assertThat(row.get("canonical_instrument_id")).isEqualTo(CANONICAL);
+        assertThat(row.get("volume")).isEqualTo(45L);
+        assertThat(row.get("open_interest")).isEqualTo(503L);
+        assertThat(row.get("tick_count")).isEqualTo(4);
+        assertThat(row.get("correction_sequence")).isEqualTo(0);
+        assertThat(count("market_ticks")).isEqualTo(5);
+        assertThat(count("candle_corrections")).isZero();
+        assertThat(count("live_candle_rebuild")).isZero();
     }
 
     @Test

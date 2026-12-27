@@ -65,6 +65,13 @@ class DhanWebSocketConnectionManagerTest {
     }
 
     @Test
+    void unauthorizedSecondProviderFailsBeforeTransportOrAuthentication() {
+        var unassigned=manager(1,10);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,unassigned::requireAuthoritativeRoute);
+        org.mockito.Mockito.verifyNoInteractions(client,authService,reconnectManager);
+    }
+
+    @Test
     void createsConfiguredNumberOfDhanScopedConnections() {
         DhanWebSocketConnectionManager manager = manager(3, 10);
 
@@ -278,5 +285,45 @@ class DhanWebSocketConnectionManagerTest {
         var result=wire.connect(new WebSocketConnection(ConnectionIdentifier.of("test")),secret,secret);
         Throwable ex=assertThrows(java.util.concurrent.CompletionException.class,result::join);
         while(ex!=null){assertFalse(ex.toString().contains(secret));ex=ex.getCause();}
+    }
+
+    @Test
+    void shutdownRetiresSecondPeerWhenFirstTransportFailedBeforeClose() throws Exception {
+        try (var peer = new com.marketdata.fixture.LoopbackWs();
+             var http = java.net.http.HttpClient.newBuilder().proxy(java.net.http.HttpClient.Builder.NO_PROXY).build();
+             var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            var props = DhanTestProperties.with(DhanTestProperties.liveDhan("fixture", "1000000001", 2, 5, "FULL"));
+            var changes = new DhanConnectionStateManager(context);
+            var transport = new com.marketdata.connectivity.websocket.JavaNetDhanWebSocketClient(
+                    http, null, changes, null, context, null, props);
+            context.getBeanFactory().registerSingleton("dhanGateway", mock(com.marketdata.dhan.DhanGateway.class));
+            context.registerBean(DhanWebSocketConnectionManager.class,
+                    () -> new DhanWebSocketConnectionManager(transport, changes, reconnectManager, authService, props));
+            context.refresh();
+            var sockets = context.getBean(DhanWebSocketConnectionManager.class).getConnections();
+            var early = sockets.getFirst();
+            early.setState(ConnectionState.FAILED);
+            var last = sockets.getLast();
+            var socket = http.newWebSocketBuilder().buildAsync(peer.uri(), new WebSocket.Listener() {})
+                    .get(10, java.util.concurrent.TimeUnit.SECONDS);
+            try {
+                last.setSocket(socket);
+                last.setState(ConnectionState.CONNECTED);
+                try (var child = new org.springframework.context.support.GenericApplicationContext(context)) {
+                    child.refresh();
+                }
+                assertFalse(socket.isOutputClosed(), "Child reader shutdown must leave gateway sockets alone");
+                context.close();
+                assertTrue(socket.isOutputClosed(), "The second connection must receive a close attempt");
+                peer.awaitClosed();
+                assertEquals(List.of("{\"RequestCode\":12}"), peer.messages());
+                assertEquals(ConnectionState.DISCONNECTED, last.getState());
+                assertEquals(1, early.dhanAttempt());
+                assertEquals(1, last.dhanAttempt());
+                verifyNoInteractions(reconnectManager);
+            } finally {
+                socket.abort();
+            }
+        }
     }
 }

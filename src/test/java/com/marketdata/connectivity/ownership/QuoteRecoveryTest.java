@@ -514,17 +514,27 @@ class QuoteRecoveryTest {
             var ds=new org.springframework.jdbc.datasource.DriverManagerDataSource(
                     "jdbc:postgresql://127.0.0.1:"+Integer.parseInt(args[0])+"/postgres","postgres","");
             var m=new MasterOverlapTest.Run(ds);
-            var owner=GatewayGenerationTest.gateway(m.db);
-            owner.initialize();
             var factory=new LettuceConnectionFactory("127.0.0.1",Integer.parseInt(args[1]));
             factory.afterPropertiesSet();
+            // Establish the disposable peer before starting this unscheduled owner's
+            // registration window. Only the second observation is a crash injection.
+            try (var connection=factory.getConnection()) {
+                assertEquals("PONG",connection.ping());
+            }
+            var owner=GatewayGenerationTest.gateway(m.db);
+            owner.initialize();
             var template=new QuoteAuthorityTest.Intercept(new com.marketdata.config.redis.RedisConfig().redisTemplate(factory,new JacksonConfig().objectMapper()));
             var jobs=new ArrayDeque<Runnable>();
             var writer=QuoteAuthorityTest.cache(template,jobs::add,owner);
             ReflectionTestUtils.setField(writer,"mapping",m.authority);
+            assertTrue(owner.acceptsLiveWork());
             writer.updateQuoteCache(currentSource(1));
+            assertEquals(1,jobs.size());
             jobs.remove().run();
-            assertEquals(500L,writer.getLatestQuote(TOKEN).orElseThrow().openInterest());
+            var initial=writer.getLatestQuote(TOKEN);
+            assertTrue(initial.isPresent(), () -> "Initial quote missing before " + args[2]
+                    + ", active=" + owner.acceptsLiveWork() + ", outcomes=" + owner.quoteOrder().outcomes());
+            assertEquals(500L,initial.orElseThrow().openInterest());
             writer.updateQuoteCache(currentSource(2));
             assertEquals(1,jobs.size());
             if ("mutated".equals(args[2])) {
@@ -556,7 +566,9 @@ class QuoteRecoveryTest {
             try {
                 assertTrue(child.waitFor(75,TimeUnit.SECONDS));
                 if (child.exitValue()!=87) System.err.println(java.nio.file.Files.readString(out).lines()
-                        .filter(l->l.startsWith("Exception") || l.startsWith("Caused by:")).toList());
+                        .filter(l->l.startsWith("Exception") || l.startsWith("Caused by:")
+                                || l.contains("QuoteRecoveryTest.java:") || l.contains("Quote transaction failed")
+                                || l.contains("Quote cache authority unavailable")).toList());
                 assertEquals(87,child.exitValue());
             } finally { if (child.isAlive()) child.destroyForcibly(); }
             if ("mapping".equals(point)) f.db.execute("ALTER TABLE hidden_binding RENAME TO kite_activation_binding");

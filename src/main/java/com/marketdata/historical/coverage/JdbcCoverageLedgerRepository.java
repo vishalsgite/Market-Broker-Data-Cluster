@@ -1,6 +1,7 @@
 package com.marketdata.historical.coverage;
 
 import com.marketdata.candle.model.TimeFrame;
+import com.marketdata.historical.model.BackfillJobProgress;
 import com.marketdata.historical.model.HistoricalInterval;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -158,4 +159,23 @@ public class JdbcCoverageLedgerRepository implements CoverageLedgerRepository {
             throw new IllegalStateException("Unknown persisted timeframe code: " + code, e);
         }
     }
+
+    @Override
+    public List<Instant> jobCoordinates(BackfillJobProgress job) {
+        // An equivalent retry can have an origin link instead of its own primary intent.
+        return jdbcTemplate.query("""
+                SELECT o.bucket_start_time
+                FROM historical_archive_outbox o
+                WHERE o.instrument_token = :token AND o.provider = :provider
+                  AND o.timeframe = :timeframe AND o.source_system = :system
+                  AND (o.source_job_id = :job OR EXISTS (
+                      SELECT 1 FROM historical_archive_origin a
+                      WHERE a.logical_event_id = o.logical_event_id AND a.source_job_id = :job))
+                """, new MapSqlParameterSource()
+                .addValue("job", job.jobId()).addValue("token", job.instrumentToken())
+                .addValue("provider", job.provider()).addValue("timeframe", job.interval().name())
+                .addValue("system", com.marketdata.historical.archive.HistoricalArchiveRecord.SOURCE_SYSTEM_HISTORICAL_BACKFILL),
+                (rs, n) -> rs.getTimestamp(1).toInstant());
+    }
+
 }

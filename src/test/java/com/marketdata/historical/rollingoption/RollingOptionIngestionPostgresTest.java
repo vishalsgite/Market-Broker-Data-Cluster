@@ -588,5 +588,16 @@ class RollingOptionIngestionPostgresTest {
                   AND actual_strike IS NULL AND observation_time=to_timestamp(1704081600)
                 """,Integer.class));
         assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM rolling_option_publication_outbox",Integer.class));
+        var archived = outboxRepository.claimBatch(1).getFirst().payload();
+        assertEquals(job.jobId(), archived.sourceJobId());
+        assertEquals("ATM_RELATIVE_ROLLING_OPTION", archived.datasetCategory());
+        assertEquals(1, archived.observations().size());
+        var observation = archived.observations().getFirst();
+        assertEquals("ATM", observation.strike());
+        assertEquals(OptionType.CE, observation.optionType());
+        assertEquals(Instant.ofEpochSecond(1704081600), observation.observationTime());
+        assertEquals(0, new java.math.BigDecimal("126.25").compareTo(observation.close()));
+        assertEquals(0, new java.math.BigDecimal("18.1234").compareTo(observation.impliedVolatility()));
+        assertNull(observation.actualStrike());
     }
 }

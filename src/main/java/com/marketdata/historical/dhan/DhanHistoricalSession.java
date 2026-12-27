@@ -29,6 +29,10 @@ record DhanHistoricalSession(DhanAuthService auth, DhanAuthService.Session sessi
         try {
             var result = transport.post(path, session.token(), request);
             requireCurrent();
+            if (result!=null && "DH-902".equals(result.path("errorCode").asText())) {
+                auth.denyData(session,902);
+                throw new HistoricalClientException("Dhan Data API entitlement denied");
+            }
             if (result!=null && "DH-901".equals(result.path("errorCode").asText())) {
                 auth.reject(session,901);
                 throw new HistoricalClientException("Dhan rejected historical credentials");
@@ -36,6 +40,10 @@ record DhanHistoricalSession(DhanAuthService auth, DhanAuthService.Session sessi
             return result;
         } catch (DhanHttpException failure) {
             requireCurrent();
+            if (failure.dataDenied()) {
+                auth.denyData(session,902);
+                throw new HistoricalClientException("Dhan Data API entitlement denied");
+            }
             if (failure.rejection()!=0) auth.reject(session,failure.rejection());
             throw failure;
         }

@@ -74,6 +74,7 @@ public class JdbcIndexConstituentRepository implements IndexConstituentRepositor
             LocalDate effectiveFrom, Instant announcementTimestamp, Instant membershipObservedAt,
             String sourceOrganization, String sourceReference
     ) {
+        IndexConstituentMembershipImportRequest.requireExactClocks(announcementTimestamp, membershipObservedAt);
         List<IndexConstituentMembership> existingOpen = jdbcTemplate.query("""
             SELECT * FROM index_constituent_membership
             WHERE index_code = :indexCode AND constituent_canonical_instrument_id = :constituentId
@@ -117,7 +118,7 @@ public class JdbcIndexConstituentRepository implements IndexConstituentRepositor
     @Transactional
     public void closeMembership(String indexCode, UUID constituentCanonicalInstrumentId, LocalDate effectiveTo) {
         jdbcTemplate.update("""
-            UPDATE index_constituent_membership SET effective_to = :effTo
+            UPDATE index_constituent_membership SET effective_to = :effTo, close_observed_at = clock_timestamp()
             WHERE index_code = :indexCode AND constituent_canonical_instrument_id = :constituentId
               AND effective_to IS NULL
         """, new MapSqlParameterSource()
@@ -201,4 +202,28 @@ public class JdbcIndexConstituentRepository implements IndexConstituentRepositor
                 .addValue("asOf", asOfDate), WEIGHT_ROW_MAPPER);
         return result.isEmpty() ? Optional.empty() : Optional.of(result.getFirst());
     }
+
+    @Override
+    public List<IndexConstituentMembership> findMembershipAsOf(String indexCode, LocalDate asOfDate, Instant knownAt) {
+        // A later closure must neither remove the member from an earlier roster nor reveal
+        // that future exit date. Legacy closed facts with no recorded exit clock are withheld.
+        return jdbcTemplate.query("""
+                SELECT id, index_code, constituent_canonical_instrument_id, constituent_symbol, effective_from,
+                       CASE WHEN close_observed_at <= :cutoff THEN effective_to END AS effective_to,
+                       announcement_timestamp, membership_observed_at, source_organization, source_reference,
+                       revision, validation_status, availability_status
+                FROM index_constituent_membership
+                WHERE index_code = :indexCode AND validation_status != 'INVALID'
+                  AND availability_status = 'AVAILABLE'
+                  AND effective_from <= :asOf
+                  AND GREATEST(membership_observed_at, announcement_timestamp, ingestion_timestamp) <= :cutoff
+                  AND (effective_to IS NULL OR
+                       (close_observed_at IS NOT NULL AND (close_observed_at > :cutoff OR effective_to > :asOf)))
+                ORDER BY constituent_symbol
+                """, new MapSqlParameterSource()
+                .addValue("indexCode", indexCode).addValue("asOf", asOfDate)
+                .addValue("cutoff", Timestamp.from(knownAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS))),
+                MEMBERSHIP_ROW_MAPPER);
+    }
+
 }

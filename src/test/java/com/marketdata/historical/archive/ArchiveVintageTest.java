@@ -412,4 +412,72 @@ class ArchiveVintageTest {
             assertEquals(2,f.db.queryForObject("SELECT count(*) FROM historical_archive_outbox",Integer.class));
         }
     }
+
+    @Test void fixedRevisionAndRejectedAmendmentRemainDiagnosticOnly() throws Exception {
+        try (var f = new Lab()) {
+            var history = upgrade(f);
+            var codec = new com.marketdata.config.application.JacksonConfig().objectMapper();
+            var charts = new com.marketdata.dhan.HybridHistory(f.db, history, codec, com.marketdata.historical.HistoricalTestProperties.create());
+            var ref = MasterOverlapTest.expected(1);
+            var interval = HistoricalInterval.MINUTE;
+            var initial = new HistoricalCandleRecord(TOKEN,START,START.plusSeconds(60),interval,
+                BigDecimal.valueOf(100),BigDecimal.valueOf(110),BigDecimal.valueOf(90),BigDecimal.valueOf(102),5000,0L,"KITE");
+            f.publisher.publishCandleOrThrow(initial, JOB, CHUNK);
+            var old = charts.fixed(TOKEN,ref,interval,START,false,null).kite();
+            assertEquals("AVAILABLE",old.status());
+            var bar = old.original();
+            assertEquals(102,bar.close().intValueExact());
+            assertNull(bar.knownAt());
+            var later = Instant.now();
+            var amended = new HistoricalArchiveRecord(bar.schemaVersion(),UUID.randomUUID(),ref.toString(),"KITE",
+                TOKEN,bar.exchange(),bar.segment(),bar.tradingSymbol(),interval.name(),START,START.plusSeconds(60),
+                bar.open(),bar.high(),bar.low(),BigDecimal.valueOf(105),5000,0L,
+                UUID.randomUUID(),UUID.randomUUID(),later.plusMillis(50),bar.sourceSystem(),1,later);
+            var id = HistoricalArchiveRecord.computeLogicalEventId(ref.toString(),"KITE",interval.name(),START,bar.sourceSystem(),1);
+            f.outbox.insertPending(amended);
+            f.outbox.insertPending(amended);
+            var rows = f.db.queryForList("SELECT payload::text FROM historical_archive_outbox ORDER BY revision",String.class);
+            assertEquals(2,rows.size());
+            var original = codec.readValue(rows.getFirst(),HistoricalArchiveRecord.class);
+            var revision = codec.readValue(rows.getLast(),HistoricalArchiveRecord.class);
+            assertEquals(102,original.close().intValueExact());
+            assertEquals(105,revision.close().intValueExact());
+            assertEquals(later,revision.knownAt());
+            assertEquals(1,revision.archiveSequence());
+            assertEquals(102,charts.fixed(TOKEN,ref,interval,START,false,old.event()).kite().original().close().intValueExact());
+            assertEquals("UNRELATED_REVISION",charts.fixed(TOKEN,ref,interval,START,false,id).status());
+            assertEquals(old.event(),charts.fixed(TOKEN,ref,interval,START,false,null).selectedEvent());
+            var changed = new HistoricalCandleRecord(TOKEN,START,START.plusSeconds(60),interval,
+                bar.open(),bar.high(),bar.low(),BigDecimal.valueOf(105),5000,0L,"KITE");
+            var failure = assertThrows(IllegalStateException.class,()->f.publisher.publishCandleOrThrow(changed,JOB,CHUNK));
+            assertTrue(failure.getMessage().contains("Archive financial or identity conflict"));
+            assertEquals("CONFLICT",charts.fixed(TOKEN,ref,interval,START,false,old.event()).status());
+            assertEquals(1, f.db.queryForObject("SELECT count(*) FROM historical_archive_conflict",Integer.class));
+            var revisionEvidence = charts.evidence(TOKEN,ProviderName.KITE,ref,interval,START,1,null);
+            assertEquals("RETAINED_REVISION",revisionEvidence.status());
+            assertEquals(id,revisionEvidence.candidateEvent());
+            assertNull(revisionEvidence.detectedAt());
+            assertFalse(revisionEvidence.analyticsEligible());
+            assertEquals(later,revisionEvidence.candidate().knownAt());
+            assertEquals(105,revisionEvidence.candidate().close().intValueExact());
+
+            var quarantine = charts.evidence(TOKEN,ProviderName.KITE,ref,interval,START,0,null);
+            assertEquals("QUARANTINED_CONFLICT",quarantine.status());
+            assertEquals(old.event(),quarantine.originalEvent());
+            assertNotNull(quarantine.conflictId());
+            assertEquals(f.db.queryForObject("SELECT detected_at FROM historical_archive_conflict",
+                    Timestamp.class).toInstant(),quarantine.detectedAt());
+            assertEquals(102,quarantine.original().close().intValueExact());
+            assertEquals(105,quarantine.candidate().close().intValueExact());
+            assertNull(quarantine.candidate().knownAt());
+            assertFalse(quarantine.analyticsEligible());
+            assertEquals(quarantine,charts.evidence(TOKEN,ProviderName.KITE,ref,interval,START,0,quarantine.conflictId()));
+            assertNull(charts.evidence(TOKEN,ProviderName.DHAN,ref,interval,START,0,quarantine.conflictId()).candidate());
+            assertNull(charts.evidence(TOKEN+1,ProviderName.KITE,ref,interval,START,0,quarantine.conflictId()).original());
+            assertNull(charts.evidence(TOKEN,ProviderName.KITE,ref,interval,START,0,quarantine.conflictId()+1).candidate());
+            assertEquals("CONFLICT",charts.fixed(TOKEN,ref,interval,START,false,null).status());
+            assertEquals(2,f.db.queryForObject("SELECT count(*) FROM historical_archive_outbox",Integer.class));
+        }
+    }
+
 }

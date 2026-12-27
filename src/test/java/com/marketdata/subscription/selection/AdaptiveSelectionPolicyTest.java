@@ -42,6 +42,18 @@ class AdaptiveSelectionPolicyTest {
                 List.of(next, nearest, nearest, asOf.minusDays(1)), asOf, false));
     }
 
+    @Test
+    void equivalentStrikesDoNotConsumeMultipleWingSlots() {
+        SelectionProperties properties = new SelectionProperties();
+        properties.getStrike().setPolicy(StrikePolicy.FIXED_WINGS);
+        properties.getStrike().setBaselineWings(1);
+        var calc = new DynamicStrikeRangeCalculator(properties);
+        var quotes=List.of(decimal("24900"),decimal("25000"),decimal("25000.00"),decimal("25200"));
+        var selected=calc.select(quotes,decimal("25100"),null);
+        assertEquals(List.of(decimal("24900"),decimal("25000"),decimal("25200")),selected.strikes());
+        assertEquals(1,calc.strikeDistance(quotes, decimal("25200.0"), decimal("25000")));
+    }
+
     private static BigDecimal decimal(String value) {
         return new BigDecimal(value);
     }

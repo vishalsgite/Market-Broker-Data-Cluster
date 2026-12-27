@@ -197,6 +197,13 @@ class CandleCoverageTest {
         var evidence = new UUID(token, 2000L + minute * 10L + revision);
         new TransactionTemplate(manager).executeWithoutResult(s ->
                 ledger.attest(evidence, scope(token, minute), inventory));
+        // A PostgreSQL clock_timestamp() can be ahead of the subsequent JVM read.
+        // Synchronize the fixture before any assertions that use the JVM wall clock.
+        Instant recorded = db.queryForObject(
+                "select recorded_at from candle_coverage_evidence where evidence_id=?",
+                java.sql.Timestamp.class, evidence).toInstant();
+        org.awaitility.Awaitility.await().pollInterval(java.time.Duration.ofMillis(5))
+                .atMost(java.time.Duration.ofSeconds(5)).until(() -> !Instant.now().isBefore(recorded));
     }
 
     QualifiedCandleReader.Decision query(int token, TimeFrame frame, Instant cut) {
@@ -384,7 +391,12 @@ class CandleCoverageTest {
         prove(1,2,1,Set.of(GAP));
         assertFalse(query(1,frame,Instant.now()).eligible());
         prove(1,3,1,Set.of());
+        var lastProof = db.queryForObject(
+                "select max(recorded_at) from candle_coverage_evidence where inventory is not null",
+                java.sql.Timestamp.class).toInstant();
+        assertFalse(query(1,frame,lastProof.minusNanos(1)).eligible());
         var result = query(1,frame,Instant.now());
+        assertEquals(result,query(1,frame,lastProof));
         assertTrue(result.eligible(),result.toString());
         var bar = result.eligibleCandle();
         assertEquals(30,bar.tickCount());

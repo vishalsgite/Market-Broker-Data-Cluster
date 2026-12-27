@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * Task 2.11 real-Postgres evidence for {@link JdbcCorporateActionRepository}: idempotent
@@ -113,6 +115,45 @@ class JdbcCorporateActionRepositoryPostgresTest {
                 Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-02T00:00:00Z"),
                 exDate, exDate.plusDays(2), exDate.plusDays(10), null,
                 amount, "INR", null, null, "NSE", "https://nse.in/ca/sample", "MANUAL_IMPORT_V1");
+    }
+
+    @Test
+    void splitRemainsUnknownUntilThePublicationMicrosecond() {
+        Instant published = Instant.parse("2026-01-02T04:00:00.123456Z");
+        LocalDate effective = LocalDate.of(2026, 1, 5);
+        CorporateActionImportRequest split = new CorporateActionImportRequest(
+                canonicalInstrumentId, CorporateActionType.STOCK_SPLIT, published.minusSeconds(60),
+                published, effective, effective.plusDays(1), null, effective,
+                null, null, 2, 1, "SYNTHETIC", "fixture:split", "MANUAL_IMPORT_V1");
+
+        CorporateAction first = repository.upsertRevision(split);
+        assertThat(repository.upsertRevision(split)).isEqualTo(first);
+        assertThat(repository.findActiveAsOf(canonicalInstrumentId, published.minusNanos(1))).isEmpty();
+        assertThat(repository.findActiveAsOf(canonicalInstrumentId, published)).containsExactly(first);
+        assertThat(repository.findActiveAsOf(canonicalInstrumentId, published.plusNanos(1))).containsExactly(first);
+        assertThat(first.effectiveDate()).isEqualTo(effective);
+        assertThat(first.revision()).isOne();
+    }
+
+    @Test
+    void unrepresentablePublicationCannotReplaceAnActiveAction() throws Exception {
+        LocalDate exDate = LocalDate.of(2026, 2, 1);
+        CorporateAction first = repository.upsertRevision(dividendRequest(exDate, BigDecimal.ONE));
+        var mvc = MockMvcBuilders.standaloneSetup(new CorporateActionController(repository)).build();
+        for (String suffix : List.of("001", "999")) {
+            var response = mvc.perform(post("/api/v1/reference-data/corporate-actions")
+                    .contentType("application/json").content("""
+                            {"canonicalInstrumentId":"%s","actionType":"CASH_DIVIDEND","exDate":"2026-02-01",
+                            "sourcePublicationTimestamp":"2026-01-02T04:00:00.123456%sZ","dividendAmount":2,
+                            "dividendCurrency":"INR","sourceOrganization":"SYNTHETIC","sourceLineage":"MANUAL_IMPORT_V1"}
+                            """.formatted(canonicalInstrumentId, suffix))).andReturn().getResponse();
+            List<CorporateAction> active = repository.findActiveAsOf(canonicalInstrumentId,
+                    Instant.parse("2026-01-02T04:00:00.123456Z"));
+            assertThat(response.getStatus()).as("actions at last whole microsecond %s", active).isEqualTo(400);
+            assertThat(active).extracting(CorporateAction::id).containsExactly(first.id());
+            assertThat(repository.findHistory(canonicalInstrumentId, CorporateActionType.CASH_DIVIDEND, exDate))
+                    .extracting(CorporateAction::id).containsExactly(first.id());
+        }
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.marketdata.connectivity.manager.DhanWebSocketConnectionManager;
 import com.marketdata.connectivity.rust.RustFrameForwardingBridge;
 import com.marketdata.connectivity.websocket.JavaNetDhanWebSocketClient;
 import com.marketdata.connectivity.ownership.GatewayGenerationTest;
+import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
 import com.marketdata.instrument.canonical.*;
 import com.marketdata.instrument.dhan.*;
 import com.marketdata.observation.ObservationJournal;
@@ -291,7 +292,7 @@ class DhanAcquisitionTest {
                     if (flow==Flow.CLOCK) {
                         new ResourceDatabasePopulator(new ClassPathResource(
                                 "db/migration/V16__provider_instrument_master_snapshots.sql")).execute(db.getDataSource());
-                        priceClocks(gateway,store,roster,connection,db,owner.generation());
+                        priceClocks(gateway,store,roster,connection,db,owner);
                         return;
                     }
                     DhanCustodyTest.exercise(receipts,db,owner,store,gateway,roster,connection,producer,
@@ -677,6 +678,41 @@ class DhanAcquisitionTest {
         } finally { server.stop(0); }
     }
 
+    @Test void fiveDownloadFailuresRequireCooldownEvenWithQueuedCron() throws Exception {
+        var props=DhanTestProperties.with(DhanTestProperties.liveDhan("fixture","123",1,12,"FULL"));
+        var owner=mock(com.marketdata.connectivity.ownership.LiveGatewayOwnership.class);
+        when(owner.acceptsLiveWork()).thenReturn(true);
+        var loader=mock(DhanInstrumentMappingSyncService.class);
+        when(loader.downloadRoster()).thenThrow(new java.io.UncheckedIOException(new IOException("offline")));
+        var manager=mock(DhanWebSocketConnectionManager.class);
+        var health=mock(com.marketdata.observability.health.WebSocketLivenessHealthIndicator.class);
+        var gateway=new DhanGateway(props,settings(),owner,loader,null,new DhanAuthServiceImpl(props),
+                mock(DhanStore.class),health,mock(HttpClient.class),false);
+        gateway.retryPolicy(Duration.ofSeconds(5),Duration.ofMinutes(2),5,Duration.ofMinutes(10));
+        var start=Instant.ofEpochSecond(TRADE);
+        java.util.function.LongConsumer at=offset -> ReflectionTestUtils.setField(gateway,"clock",
+                Clock.fixed(start.plusSeconds(offset),ZoneOffset.UTC));
+        at.accept(0);
+        gateway.start(manager);
+        int downloads=1;
+        for(long due:new long[]{5,15,35,75,675}) {
+            assertEquals(start.plusSeconds(due).toString(),gateway.health().getDetails().get("nextAttempt"));
+            at.accept(due-1);
+            gateway.requestMaster();
+            tick(gateway);
+            verify(loader,times(downloads)).downloadRoster();
+            at.accept(due);
+            tick(gateway);
+            verify(loader,times(++downloads)).downloadRoster();
+        }
+        verify(manager,never()).startConnections();
+        assertFalse(gateway.canConnect());
+        assertThrows(IllegalArgumentException.class,()->gateway.retryPolicy(Duration.ofSeconds(-1),
+                Duration.ofMinutes(2),5,Duration.ofMinutes(10)));
+        assertThrows(IllegalStateException.class,()->new DhanGateway(props,settings(),owner,loader,null,
+                new DhanAuthServiceImpl(props),mock(DhanStore.class),health,mock(HttpClient.class),true));
+    }
+
     @Test void invalidBudgetCannotActivate() {
         assertThrows(IllegalArgumentException.class,() -> settings().validate(2));
         assertEquals(ProviderName.KITE,new LiveMarketDataProvider().current());
@@ -687,7 +723,8 @@ class DhanAcquisitionTest {
     }
 
     private static void priceClocks(DhanGateway gateway,DhanStore store,DhanRoster roster,String connection,
-                                    JdbcTemplate db,long owner) {
+                                    JdbcTemplate db,LiveGatewayOwnership registration) {
+        long owner=registration.generation();
         var run=UUID.randomUUID();
         var source=UUID.randomUUID();
         var binding=roster.symbols.get("ROOT-FUT");
@@ -717,6 +754,13 @@ class DhanAcquisitionTest {
         var state=HybridSelection.State.EMPTY;
         var missed=new LinkedHashMap<Integer,String>();
         for (int n=1;n<=65;n++) {
+            // This isolated context has no scheduler. Reconfirm the same execution in PostgreSQL
+            // as the service would while the retained reader is being reconstructed.
+            if ((n-1)%5==0) {
+                registration.checkRegistration();
+                assertTrue(registration.acceptsLiveWork());
+                assertEquals(owner,registration.generation());
+            }
             // A at 1..3. B at 4..64. A final delayed FULL must leave the strongest valid price intact.
             int trade=n==1 ? 3 : n==4 ? 64 : n==65 ? 62 : n;
             int px=n==1 || n==4 ? 100 : 100+n;

@@ -28,12 +28,15 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 @ConditionalOnProperty(prefix = "marketdata.candle", name = "committed-reconstruction", havingValue = "true")
 public class CommittedCandleReconstruction {
     static final String REASON = "COMMITTED_TICK_RECONSTRUCTION";
+    private static final Optional<String> INSUFFICIENT =
+            Optional.of("Insufficient committed evidence or incompatible candle identity");
     private final CommittedCandleStore store;
     private final CandleRepository candles;
     private final CandleCorrectionOutboxRepository outbox;
@@ -87,8 +90,9 @@ public class CommittedCandleReconstruction {
             // The repeatable-read snapshot exists after the queue claim. Stamp new
             // revisions at the ensuing knowledge boundary, never at the original cut.
             Instant knownAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
-            if (!rebuild(key, knownAt)) {
-                store.defer(key, knownAt.plusSeconds(15), "Insufficient committed evidence or incompatible candle identity");
+            var gap = rebuild(key, knownAt);
+            if (gap.isPresent()) {
+                store.defer(key, knownAt.plusSeconds(15), gap.get());
             } else {
                 store.complete(key);
             }
@@ -96,7 +100,7 @@ public class CommittedCandleReconstruction {
         }));
     }
 
-    private boolean rebuild(CommittedCandleStore.Key key, Instant now) {
+    private Optional<String> rebuild(CommittedCandleStore.Key key, Instant now) {
         var date = key.bucket().atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
         Instant sessionStart = date.atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
         Instant sessionEnd = date.plusDays(1).atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
@@ -108,14 +112,22 @@ public class CommittedCandleReconstruction {
         var changes = new ArrayList<Change>();
         for (Instant start : starts) {
             var observations = store.observations(key, start, start.plusSeconds(60));
-            if (observations.isEmpty()) return false;
+            if (observations.isEmpty()) return INSUFFICIENT;
             String authority = observations.getFirst().authority();
-            if (observations.stream().anyMatch(row -> !java.util.Objects.equals(authority, row.authority()))) return false;
+            if (observations.stream().anyMatch(row -> !java.util.Objects.equals(authority, row.authority()))) return INSUFFICIENT;
             var previous = store.priorVolume(key, sessionStart, start, authority);
-            if (!validCounters(observations, previous)) return false;
+            if (!validCounters(observations, previous)) return INSUFFICIENT;
             CandleBar candidate = computeMinute(key.token(), start, observations, previous, now);
             var change = prepare(key, candidate);
-            if (change == null) return false;
+            if (change == null) return INSUFFICIENT;
+            // A first tick can follow an intraminute master activation. The tick is
+            // resolved, but the archive still requires the entire bucket. Defer this
+            // key before writing so the next eligible claim can make progress.
+            if (change.previous() == null || change.previous().isSynthetic()
+                    || !sameValues(change.previous(), candidate)) {
+                var gap = archive.liveIdentityGap(candidate, key.canonicalId(), key.provider());
+                if (gap.isPresent()) return gap;
+            }
             changes.add(change);
         }
 
@@ -136,19 +148,19 @@ public class CommittedCandleReconstruction {
                 }
                 var previous = candles.findForCorrection(key.token(), start, frame).orElse(null);
                 if (!completeWindow(constituents, start, frame)) {
-                    if (previous != null && !previous.isSynthetic()) return false;
+                    if (previous != null && !previous.isSynthetic()) return INSUFFICIENT;
                     continue;
                 }
                 var rolledUp = rollUp(key.token(), frame, List.copyOf(constituents.values()), now);
                 var change = prepare(key, rolledUp, previous);
-                if (change == null) return false;
+                if (change == null) return INSUFFICIENT;
                 changes.add(change);
             }
         }
         // Preflight every affected predecessor before writing anything. The changes
         // and their recoverable publication intents commit with the work acknowledgement.
         for (var change : changes) apply(key, change, now);
-        return true;
+        return Optional.empty();
     }
 
     private record Change(CandleBar previous, CandleBar replacement) {}

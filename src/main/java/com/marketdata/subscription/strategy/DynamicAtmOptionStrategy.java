@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import com.marketdata.subscription.selection.DynamicStrikeRangeCalculator;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -85,25 +86,21 @@ public class DynamicAtmOptionStrategy implements SubscriptionStrategy {
                         .thenComparing(contract -> contract.optionType().name())
                         .thenComparing(DerivativeContract::tradingSymbol))
                 .toList();
-        List<BigDecimal> strikes = chain.stream()
-                .map(DerivativeContract::strikePrice)
-                .filter(Objects::nonNull)
-                .distinct()
-                .sorted()
-                .toList();
+        List<BigDecimal> strikes = DynamicStrikeRangeCalculator.listedStrikes(
+                chain.stream().map(DerivativeContract::strikePrice));
         if (strikes.isEmpty()) return;
         int atmIndex = nearestIndex(strikes, spot);
         int wingCount = atmWingCount;
         int start = Math.max(0, atmIndex - wingCount);
         int end = Math.min(strikes.size() - 1, atmIndex + wingCount);
-        Set<BigDecimal> selectedStrikes = new HashSet<>(strikes.subList(start, end + 1));
+        Set<BigDecimal> selectedStrikes = new TreeSet<>(strikes.subList(start, end + 1));
 
         for (DerivativeContract contract : chain) {
             if (!selectedStrikes.contains(contract.strikePrice())
                     || (contract.optionType() != OptionType.CE && contract.optionType() != OptionType.PE)) {
                 continue;
             }
-            int distance = Math.abs(strikes.indexOf(contract.strikePrice()) - atmIndex);
+            int distance = Math.abs(Collections.binarySearch(strikes, contract.strikePrice()) - atmIndex);
             SubscriptionPriority priority = distance <= 2
                     ? SubscriptionPriority.ATM_OPTIONS
                     : SubscriptionPriority.NEAR_OTM_OPTIONS;

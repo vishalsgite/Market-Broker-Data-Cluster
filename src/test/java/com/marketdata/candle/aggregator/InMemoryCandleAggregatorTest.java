@@ -19,6 +19,8 @@ import java.time.ZoneOffset;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 class InMemoryCandleAggregatorTest {
@@ -233,6 +235,41 @@ class InMemoryCandleAggregatorTest {
     }
 
     @Test
+    void independentSessionGridsAndNextSessionCounterReset() {
+        var start=Instant.parse("2026-01-05T03:45:00Z");
+        var clock=mock(Clock.class);
+        var aggregator=new InMemoryCandleAggregator(new TimeFrameBucketResolver(),new RollingCandleBuffer(),
+                mock(CandleIntegrityValidator.class),mock(LateTickHandler.class),mock(ApplicationEventPublisher.class),clock);
+        for(int day=0;day<2;day++) {
+            var opening=start.plusSeconds(86400L*day);
+            for(int minute=0;minute<375;minute++) {
+                var t=opening.plusSeconds(60L*minute);
+                when(clock.instant()).thenReturn(t.plusSeconds(59));
+                long volume=100+45L*minute;
+                int base=100+day*10+minute;
+                for (int tick=0;tick<4;tick++) {
+                    var at=t.plusSeconds(5L+10L*tick);
+                    aggregator.processTick(orderedTick(at,at,String.valueOf(base+new int[]{0,5,-2,2}[tick]),
+                            volume+new int[]{0,15,15,45}[tick],tick==3 ? 0 : 5000));
+                }
+                var bars=aggregator.finalizeClosedBuckets(t.plusSeconds(60),TimeFrame.ONE_MINUTE);
+                assertEquals(1,bars.size());
+                var bar=bars.getFirst();
+                assertEquals(t,bar.bucketStartTime());
+                assertEquals(t.plusSeconds(60),bar.bucketEndTime());
+                assertEquals(BigDecimal.valueOf(base),bar.open());
+                assertEquals(BigDecimal.valueOf(base+5),bar.high());
+                assertEquals(BigDecimal.valueOf(base-2),bar.low());
+                assertEquals(BigDecimal.valueOf(base+2),bar.close());
+                assertEquals(45L,bar.volume());
+                assertEquals(4,bar.tickCount());
+                assertEquals(0L,bar.openInterest());
+            }
+            assertTrue(aggregator.finalizeClosedBuckets(opening.plusSeconds(22500),TimeFrame.ONE_MINUTE).isEmpty());
+        }
+    }
+
+    @Test
     void fourIndependentPricesOneCounterBaselineAndZeroEndingOi() {
         var start=Instant.parse("2026-11-11T07:09:00Z");
         var buffer=new RollingCandleBuffer();
@@ -254,4 +291,33 @@ class InMemoryCandleAggregatorTest {
         assertEquals(4,bar.tickCount());
         assertEquals(0L,bar.openInterest());
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"0123", "2301"})
+    void marketDayFinancialControlUsesEconomicOrderAndCounterDeltas(String arrival) {
+        var start = Instant.parse("2026-01-05T03:45:00Z");
+        var aggregator = new InMemoryCandleAggregator(new TimeFrameBucketResolver(), new RollingCandleBuffer(),
+                mock(CandleIntegrityValidator.class), mock(LateTickHandler.class), mock(ApplicationEventPublisher.class),
+                Clock.fixed(start.plusSeconds(59), ZoneOffset.UTC));
+        String[] price = {"100", "105", "98", "102"};
+        long[] volume = {100, 115, 115, 145};
+        long[] oi = {500, 510, 510, 490};
+        for (int p = 0; p < arrival.length(); p++) {
+            int i = arrival.charAt(p) - '0';
+            aggregator.processTick(orderedTick(start.plusSeconds(i), start.plusSeconds(40+p), price[i], volume[i], oi[i]));
+        }
+        assertEquals(0, aggregator.finalizeClosedBuckets(start.plusSeconds(60).minusNanos(1), TimeFrame.ONE_MINUTE).size());
+        var result = aggregator.finalizeClosedBuckets(start.plusSeconds(60), TimeFrame.ONE_MINUTE);
+        assertEquals(1, result.size());
+        var bar = result.getFirst();
+        assertEquals(new BigDecimal("100"), bar.open());
+        assertEquals(new BigDecimal("105"), bar.high());
+        assertEquals(new BigDecimal("98"), bar.low());
+        assertEquals(new BigDecimal("102"), bar.close());
+        assertEquals(45L, bar.volume());
+        assertEquals(490L, bar.openInterest());
+        assertEquals(4, bar.tickCount());
+        assertEquals(0, aggregator.finalizeClosedBuckets(start.plusSeconds(120), TimeFrame.ONE_MINUTE).size());
+    }
+
 }

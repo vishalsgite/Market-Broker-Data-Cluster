@@ -48,7 +48,8 @@ public class HistoricalDateChunker {
             );
             chunks.add(window);
 
-            currentStart = currentEnd.plusSeconds(1);
+            // Internal ranges are half-open. Each adapter handles the broker's wire end convention.
+            currentStart = currentEnd;
         }
 
         log.debug("Partitioned range [{} to {}] into {} chunks for interval {}", from, to, chunks.size(), interval.name());

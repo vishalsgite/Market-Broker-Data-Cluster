@@ -16,7 +16,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
@@ -86,13 +85,19 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
         if (continuous) {
             throw new HistoricalClientException("Continuous futures cannot be attached to one fixed contract");
         }
+        if (from == null || to == null || interval == null || !from.isBefore(to)
+                || from.getNano() != 0 || to.getNano() != 0)
+            throw new HistoricalClientException("Invalid Kite historical window");
+        if (interval == HistoricalInterval.DAY && (!from.atZone(MARKET_ZONE).toLocalTime().equals(java.time.LocalTime.MIDNIGHT)
+                || !to.atZone(MARKET_ZONE).toLocalTime().equals(java.time.LocalTime.MIDNIGHT)))
+            throw new HistoricalClientException("Daily Kite history requires IST date boundaries");
         var pinned = fixedContract(instrumentToken, from, to);
         rateLimiter.acquirePermit();
         var credentials = sessions.current()
                 .orElseThrow(() -> new HistoricalClientException("Cannot query Historical API: No valid active session token"));
 
-        Date fromDate = toKiteDate(from);
-        Date toDate = toKiteDate(to);
+        Date fromDate = Date.from(from);
+        Date toDate = Date.from(to);
         String tokenStr = String.valueOf(instrumentToken);
 
         try {
@@ -111,7 +116,10 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
 
             if (!java.util.Objects.equals(pinned, fixedContract(instrumentToken, from, to)))
                 throw new HistoricalClientException("Kite chart identity changed during request");
-            return mapToHistoricalCandles(instrumentToken, interval, rawData, fetchOpenInterest);
+            var candles = mapToHistoricalCandles(instrumentToken, interval, rawData, fetchOpenInterest, from, to);
+            if (sessions.current().filter(credentials::equals).isEmpty())
+                throw new HistoricalClientException("Kite historical session retired during request");
+            return candles;
         } catch (KiteException ke) {
             if (ke instanceof TokenException && ke.code == 403) {
                 sessions.reportTokenRejection(credentials.generation());
@@ -141,7 +149,7 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
             long instrumentToken,
             HistoricalInterval interval,
             HistoricalData data,
-            boolean fetchOpenInterest
+            boolean fetchOpenInterest, Instant from, Instant to
     ) {
         if (data == null || data.dataArrayList == null || data.dataArrayList.isEmpty()) {
             return Collections.emptyList();
@@ -170,6 +178,9 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
                         item.volume,
                         fetchOpenInterest ? item.oi : null
                 );
+                if (bucketStart.isBefore(from) || !bucketStart.isBefore(to)) continue;
+                if (!records.isEmpty() && !records.getLast().bucketStartTime().isBefore(bucketStart))
+                    throw new IllegalArgumentException("Duplicate or out-of-order Kite chart timestamp");
                 records.add(record);
             } catch (Exception e) {
                 // STRICT INTEGRITY: Throw exception on malformed payload to prevent silent partial data ingestion
@@ -180,11 +191,5 @@ public class KiteHistoricalClientImpl implements HistoricalMarketDataProvider {
         }
 
         return records;
-    }
-
-    private Date toKiteDate(Instant timestamp) {
-        // Kite's SDK formats Date in the JVM zone, but the API expects exchange-local wall time.
-        LocalDateTime exchangeLocalTime = timestamp.atZone(MARKET_ZONE).toLocalDateTime();
-        return Date.from(exchangeLocalTime.atZone(ZoneId.systemDefault()).toInstant());
     }
 }

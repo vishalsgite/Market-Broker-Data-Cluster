@@ -93,6 +93,10 @@ public class JdbcSubscriptionRepository implements SubscriptionRepository {
                 :segment, :lotSize, :tickSize, :tier, :lastDataObservedAt, :lastExchangeTimestamp
             )
             ON CONFLICT (instrument_token) DO UPDATE SET
+                id = EXCLUDED.id,
+                subscribed_at = EXCLUDED.subscribed_at,
+                last_data_observed_at = EXCLUDED.last_data_observed_at,
+                last_exchange_timestamp = EXCLUDED.last_exchange_timestamp,
                 trading_symbol = EXCLUDED.trading_symbol,
                 exchange = EXCLUDED.exchange,
                 current_mode = EXCLUDED.current_mode,
@@ -113,6 +117,9 @@ public class JdbcSubscriptionRepository implements SubscriptionRepository {
                 lot_size = EXCLUDED.lot_size,
                 tick_size = EXCLUDED.tick_size,
                 tier = EXCLUDED.tier
+            -- Initial allocations have a fresh ID. Retrying the same allocation must not
+            -- rewind its mode, status or the observation clocks advanced since dispatch.
+            WHERE active_subscriptions.id <> EXCLUDED.id
         """;
 
         List<MapSqlParameterSource> batchParams = new ArrayList<>(records.size());

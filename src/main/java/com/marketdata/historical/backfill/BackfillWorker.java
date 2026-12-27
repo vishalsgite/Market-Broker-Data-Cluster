@@ -264,7 +264,7 @@ public class BackfillWorker implements Runnable {
         try {
             TimeFrame timeframe = TimeFrame.fromCode(job.interval().getTimeFrameCode());
             LocalDate from = job.startTime().atZone(MARKET_ZONE).toLocalDate();
-            LocalDate to = job.endTime().atZone(MARKET_ZONE).toLocalDate();
+            LocalDate to = job.endTime().minusNanos(1).atZone(MARKET_ZONE).toLocalDate();
             coverageService.reconcileJobCompletion(
                     job.instrumentToken(), job.tradingSymbol(), job.derivative(), timeframe, from, to, job.jobId()
             );
@@ -307,7 +307,7 @@ public class BackfillWorker implements Runnable {
                     || !candle.sourceProvider().equalsIgnoreCase(job.provider())
                     || candle.interval() != job.interval()
                     || candle.bucketStartTime().isBefore(chunk.fromTimestamp())
-                    || candle.bucketStartTime().isAfter(chunk.toTimestamp())) {
+                    || !candle.bucketStartTime().isBefore(chunk.toTimestamp())) {
                 throw new IllegalArgumentException("Historical API returned a candle outside the requested instrument, interval, or time window");
             }
             if (previous != null && !candle.bucketStartTime().isAfter(previous)) {
@@ -322,6 +322,9 @@ public class BackfillWorker implements Runnable {
                         job.instrumentToken(), previous, candle.bucketStartTime());
             }
             previous = candle.bucketStartTime();
+        }
+        if (coverageService != null) {
+            coverageService.validateIntradayOrigins(job, candles);
         }
     }
 

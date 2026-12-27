@@ -41,18 +41,33 @@ public class HistoricalArchiveEventPublisher {
         this.dispatcher = dispatcher;
     }
 
+    private static final class IdentityGap extends IllegalStateException {
+        IdentityGap(String reason) { super(reason); }
+    }
+
+    /** Preflight in the reconstruction transaction before any candle or intent is written. */
+    public java.util.Optional<String> liveIdentityGap(CandleBar bar, UUID canonicalId, String provider) {
+        try {
+            requireIdentity(ProviderName.valueOf(provider), bar.instrumentToken(),
+                    bar.bucketStartTime(), bar.bucketEndTime(), canonicalId);
+            return java.util.Optional.empty();
+        } catch (IdentityGap missing) {
+            return java.util.Optional.of(missing.getMessage());
+        }
+    }
+
     private CanonicalInstrument requireIdentity(ProviderName provider, long token, Instant start, Instant end,
                                                 UUID pinned) {
         var range = mappingService.historicalCoverage(provider, token, start, end);
         if (range == null || !range.isFullyResolved() || range.canonicalInstrumentId() == null)
-            throw new IllegalStateException("Archive interval identity unavailable: " +
+            throw new IdentityGap("Archive interval identity unavailable: " +
                     (range == null ? "unavailable" : range.status()));
         UUID id = range.canonicalInstrumentId();
         if (pinned != null && !id.equals(pinned))
-            throw new IllegalStateException("Archive identity differs from captured identity");
+            throw new IdentityGap("Archive identity differs from captured identity");
         return range.instrument(canonicalInstrumentRepository)
                 .filter(instrument -> id.equals(instrument.canonicalInstrumentId()))
-                .orElseThrow(() -> new IllegalStateException("Missing canonical instrument for archive"));
+                .orElseThrow(() -> new IdentityGap("Missing canonical instrument for archive"));
     }
 
     /** Legacy best-effort entry. Transactional ingestion calls the throwing variant. */

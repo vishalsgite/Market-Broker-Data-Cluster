@@ -43,6 +43,17 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
     private final java.util.concurrent.ConcurrentMap<String,UUID> sources = new java.util.concurrent.ConcurrentHashMap<>();
     // A move away from a strike and back can reuse the very same socket incarnation.
     private final Map<DhanInstrumentKey,UUID> observedPrices = new java.util.concurrent.ConcurrentHashMap<>();
+    // Diagnostic receipt clocks are not exchange clocks or broker acknowledgements.
+    // Keep these bounded to active keys and socket IDs, independently of quote selection.
+    private record Seen(UUID source, String attempt, String delivery, Instant receipt, long frame, int member) {}
+    private record Barrier(UUID source, long frame, int member) {
+        boolean covers(Seen price) {
+            return source.equals(price.source()) && (frame > price.frame()
+                    || (frame == price.frame() && member > price.member()));
+        }
+    }
+    private final Map<DhanInstrumentKey,Seen> priceReceipts = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,Barrier> barriers = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile DhanRoster current;
     private volatile Set<DhanInstrumentKey> subscribed = Set.of();
     private DhanWebSocketConnectionManager sockets;
@@ -123,6 +134,8 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             price.set(null);
             sources.clear();
             observedPrices.clear();
+            priceReceipts.clear();
+            barriers.clear();
             subscribedSince.clear();
         }
     }
@@ -279,7 +292,11 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         var grant=owner.companion();
         if (grant!=null && grant.digest()!=null)
             health.withDetail("restrictedCompanion",grant.approved() ? "APPROVED" : "EXPIRED");
-        if (auth.dataDenied()) health.withDetail("entitlement","DENIED").withDetail("disconnectReason",806);
+        if (auth.dataDenied()) {
+            health.withDetail("entitlement","DENIED");
+            if (auth.dataDenialReason()==902) health.withDetail("httpError","DH-902");
+            else health.withDetail("disconnectReason",806);
+        }
         return health.withDetail("custody",store.ready() ? "AVAILABLE" : "UNRESOLVED")
                 .withDetail("pendingReceipts",store.pendingReceipts())
                 .withDetail("recoveredReceipts",store.recoveredReceipts())
@@ -294,6 +311,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         try {
             sockets.unsubscribe(remove);
             remove.forEach(observedPrices::remove);
+            remove.forEach(priceReceipts::remove);
             if (hybrid) {
                 remove.forEach(subscribedSince::remove);
                 var now = clock.instant();
@@ -451,14 +469,83 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         // One forced receipt and one transaction for the whole frame. Infrastructure
         // failure must never be reclassified as a decoder rejection.
         if (!store.save(roster,samples) || current!=roster || !canConnect()) return;
+        int member=0;
         for (var sample:samples) {
+            if ("QUARANTINE".equals(sample.product())) barriers.put(socketId,new Barrier(source,frame,member));
             for (var observation:sample.observations()) {
                 if (observation.fields().get(MarketObservation.Field.PRICE) instanceof MarketObservation.Scalar value) {
                     observedPrices.put(sample.binding().key(),source);
+                    priceReceipts.put(sample.binding().key(),new Seen(source,digest,sample.id(),receipt,frame,member));
                     if (sample.binding().equals(roster.spot()) && value.number().signum()>0) price.set(value.number());
                 }
             }
+            member++;
         }
+    }
+
+    public record Allocation(String connection, long attempt, ConnectionState state) {}
+    public record InstrumentStatus(String segment, long securityId, UUID canonical, Long mappingVersion,
+                                   String requestedMode, boolean desired, List<Allocation> allocations,
+                                   String status, UUID source, String delivery, Instant receipt, Long ageMillis) {}
+    public record OrdinaryReport(String provider, UUID master, long gatewayGeneration, Instant sampledAt,
+                                 long maxAgeMillis, boolean analyticsEligible, List<InstrumentStatus> instruments) {}
+
+    /** Inspect local ordinary feed coverage only. A successful send is not proof of broker acceptance. */
+    synchronized Optional<OrdinaryReport> ordinary(long maxAgeMillis) {
+        if (maxAgeMillis <= 0) throw new IllegalArgumentException("Positive receipt age required");
+        var roster=installed();
+        if (roster==null || sockets==null) return Optional.empty();
+        var assigned=new HashMap<DhanInstrumentKey,List<Allocation>>();
+        var seen=new HashMap<DhanInstrumentKey,Seen>();
+        var withheld=new HashSet<DhanInstrumentKey>();
+        for (var socket:sockets.getConnections()) {
+            synchronized (socket) {
+                var id=socket.getConnectionId();
+                var allocation=new Allocation(id.value(),socket.dhanAttempt(),socket.getState());
+                var attempt=NativeWire.digest((id.value()+"/"+allocation.attempt()).getBytes(StandardCharsets.UTF_8));
+                var barrier=barriers.get(id.value());
+                for (var key:sockets.allocatedInstruments(id)) {
+                    assigned.computeIfAbsent(key,k -> new ArrayList<>()).add(allocation);
+                    var price=priceReceipts.get(key);
+                    if (price!=null && attempt.equals(price.attempt())
+                            && price.source().equals(sources.get(id.value()))) {
+                        seen.put(key,price);
+                        if (barrier!=null && barrier.covers(price)) withheld.add(key);
+                    }
+                }
+            }
+        }
+        var now=clock.instant();
+        var keys=new TreeSet<>(Comparator.comparingLong(DhanInstrumentKey::compositeToken));
+        keys.addAll(subscribed);
+        keys.addAll(assigned.keySet());
+        var result=new ArrayList<InstrumentStatus>();
+        for (var key:keys) {
+            boolean desired=subscribed.contains(key);
+            var binding=desired ? roster.all.get(key) : null;
+            var connections=assigned.getOrDefault(key,List.of());
+            var price=desired && connections.size()==1 ? seen.get(key) : null;
+            var age=price==null ? null : Duration.between(price.receipt(),now);
+            String status;
+            if (!desired) status="EXTRA";
+            else if (binding==null) status="MISSING_MAPPING";
+            else if (connections.isEmpty()) status="MISSING_ALLOCATION";
+            else if (connections.size()>1) status="DUPLICATE_ALLOCATION";
+            else if (connections.getFirst().state()!=ConnectionState.CONNECTED) status="DISCONNECTED";
+            else if (price==null) status="MISSING_PRICE";
+            else if (withheld.contains(key)) status="QUARANTINE_BARRIER";
+            else if (age.isNegative()) status="CLOCK_UNAVAILABLE";
+            else if (age.toMillis()>=maxAgeMillis) status="STALE";
+            else status="OBSERVED";
+            String mode=key.segment()==DhanExchangeSegment.IDX_I ? "TICKER" : config.subscriptionMode();
+            result.add(new InstrumentStatus(key.segment().wireName(),key.securityId(),
+                    binding==null ? null : binding.canonical(),binding==null ? null : binding.version(),
+                    desired ? mode : null,desired,List.copyOf(connections),status,
+                    price==null ? null : price.source(),price==null ? null : price.delivery(),
+                    price==null ? null : price.receipt(),age==null || age.isNegative() ? null : age.toMillis()));
+        }
+        return installed()==roster ? Optional.of(new OrdinaryReport("DHAN",roster.master,owner.generation(),
+                now,maxAgeMillis,false,List.copyOf(result))) : Optional.empty();
     }
 
     /** Latest received price packet, preserving current absence and original LTT. No trade inference. */

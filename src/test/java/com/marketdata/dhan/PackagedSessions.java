@@ -161,15 +161,22 @@ public final class PackagedSessions implements AutoCloseable {
         return http.send(req.build(),HttpResponse.BodyHandlers.ofString());
     }
 
-    public void kiteLogin() throws Exception {
+    public void restart() throws Exception {
+        stop();
+        start();
+    }
+
+    public void kiteLogin() throws Exception { kiteLogin(1); }
+
+    public void kiteLogin(int generation) throws Exception {
         var attempt=request("/owner/v1/kite/login",KITE_OWNER,Map.of());
         assertEquals(200,attempt.statusCode());
         var target=URI.create(json.readTree(attempt.body()).path("loginUrl").asText());
         String params=Arrays.stream(target.getQuery().split("&"))
                 .filter(e -> e.startsWith("redirect_params=")).findFirst().orElseThrow().substring(16);
-        var callback=request("/callback/v1/kite?"+params+"&request_token=fixture_handoff_kite&status=success",null,null);
+        var callback=request("/callback/v1/kite?"+params+"&request_token=fixture_handoff_kite"+generation+"&status=success",null,null);
         assertEquals(200,callback.statusCode());
-        assertEquals(1,json.readTree(callback.body()).path("generation").longValue());
+        assertEquals(generation,json.readTree(callback.body()).path("generation").longValue());
     }
 
     public JsonNode owner(String action,Object body) throws Exception {
@@ -191,8 +198,10 @@ public final class PackagedSessions implements AutoCloseable {
         return result;
     }
 
-    public void issue(int generation) throws Exception {
-        assertEquals(generation,issue(Integer.toString(generation),Instant.now().plusSeconds(600),"COMMITTED")
+    public void issue(int generation) throws Exception { issue(generation,600); }
+
+    public void issue(int generation, int validitySeconds) throws Exception {
+        assertEquals(generation,issue(Integer.toString(generation),Instant.now().plusSeconds(validitySeconds),"COMMITTED")
                 .path("generation").asInt());
     }
 

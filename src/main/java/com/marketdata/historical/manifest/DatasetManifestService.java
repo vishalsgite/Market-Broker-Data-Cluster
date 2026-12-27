@@ -1,7 +1,6 @@
 package com.marketdata.historical.manifest;
 
 import com.marketdata.calendar.model.MarketSegment;
-import com.marketdata.candle.model.TimeFrame;
 import com.marketdata.config.application.ApplicationProperties;
 import com.marketdata.historical.controller.exception.HistoricalJobNotFoundException;
 import com.marketdata.historical.coverage.CoverageLedgerEntry;
@@ -22,8 +21,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -55,7 +52,6 @@ import java.util.concurrent.CompletableFuture;
 public class DatasetManifestService {
 
     private static final Logger log = LoggerFactory.getLogger(DatasetManifestService.class);
-    private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
 
     private final HistoricalBackfillRepository repository;
     private final CanonicalInstrumentMappingService canonicalMappingService;
@@ -195,6 +191,10 @@ public class DatasetManifestService {
                 audit.chunksSucceeded(), audit.chunksFailed(), audit.chunksPending()
         );
         MissingDataEvaluation missingData = missingDataSummary(job);
+        if (status == DatasetCompletenessStatus.COMPLETE && coverageService != null
+                && (missingData.status() != MissingDataEvaluationStatus.EVALUATED || !missingData.gaps().isEmpty())) {
+            status = DatasetCompletenessStatus.PARTIAL;
+        }
         ArchivePublicationCounts archivePublicationCounts = archivePublicationCounts(job);
         IcebergArchiveCommitStatus icebergArchiveCommitStatus = icebergArchiveCommitStatus(job, archivePublicationCounts);
 
@@ -398,7 +398,7 @@ public class DatasetManifestService {
     }
 
     /**
-     * Looks up actual reconciled coverage gaps (Batch 4.2 ledger) for this job's instrument,
+     * Reconciles archive origins against the expected session grid for this job's instrument,
      * timeframe and date range, and reports whether that lookup was actually possible. Never
      * fabricates data and never throws: an unavailable coverage service or lookup failure yields
      * {@link MissingDataEvaluationStatus#UNAVAILABLE} with an empty list — which callers must not
@@ -409,10 +409,7 @@ public class DatasetManifestService {
             return new MissingDataEvaluation(MissingDataEvaluationStatus.UNAVAILABLE, List.of());
         }
         try {
-            TimeFrame timeframe = TimeFrame.fromCode(job.interval().getTimeFrameCode());
-            LocalDate from = job.startTime().atZone(MARKET_ZONE).toLocalDate();
-            LocalDate to = job.endTime().atZone(MARKET_ZONE).toLocalDate();
-            List<CoverageLedgerEntry> gaps = coverageService.findGaps(job.instrumentToken(), timeframe, from, to);
+            List<CoverageLedgerEntry> gaps = coverageService.findJobGaps(job);
             List<DatasetManifestGap> manifestGaps = gaps.stream()
                     .map(gap -> new DatasetManifestGap(
                             gap.tradingDate(), gap.status(), gap.candleCount(), gap.expectedCandleCount()

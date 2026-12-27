@@ -172,4 +172,68 @@ class JdbcIndexConstituentRepositoryPostgresTest {
         assertThat(latest).isPresent();
         assertThat(latest.get().weightPercent()).isEqualByComparingTo("9.40");
     }
+
+    @Test
+    void knowledgeCutoffWithholdsLateImportsAndFutureDepartures() {
+        JdbcTemplate sql = new JdbcTemplate(dataSource);
+        var api = new IndexConstituentController(repository);
+        LocalDate joined = LocalDate.of(2020, 1, 1);
+        LocalDate left = joined.plusMonths(6);
+        Instant original = Instant.parse("2020-01-01T00:00:00Z");
+        repository.upsertMembership("NIFTY_50", constituentId, "RELIANCE", joined, null,
+                original, "NSE", "roster-A");
+        assertThat(api.findMembershipAsOf("NIFTY_50", joined, original).getBody()).isEmpty();
+
+        Instant imported = sql.queryForObject("SELECT ingestion_timestamp FROM index_constituent_membership",
+                java.sql.Timestamp.class).toInstant();
+        assertThat(api.findMembershipAsOf("NIFTY_50", joined, imported.minusNanos(1)).getBody()).isEmpty();
+        repository.closeMembership("NIFTY_50", constituentId, left);
+        Instant closed = sql.queryForObject("SELECT close_observed_at FROM index_constituent_membership",
+                java.sql.Timestamp.class).toInstant();
+        assertThat(api.findMembershipAsOf("NIFTY_50", left, imported).getBody()).singleElement().satisfies(row -> {
+            assertThat(row.constituentCanonicalInstrumentId()).isEqualTo(constituentId);
+            assertThat(row.effectiveTo()).isNull();
+        });
+        assertThat(api.findMembershipAsOf("NIFTY_50", left, closed).getBody()).isEmpty();
+        assertThat(api.findMembershipAsOf("NIFTY_50", joined, closed).getBody()).singleElement()
+                .satisfies(row -> assertThat(row.effectiveTo()).isEqualTo(left));
+
+        sql.update("UPDATE index_constituent_membership SET close_observed_at = NULL");
+        assertThat(api.findMembershipAsOf("NIFTY_50", joined, closed).getBody()).isEmpty();
+        assertThat(api.findMembershipAsOf("NIFTY_50", joined, null).getBody()).hasSize(1);
+    }
+
+    @Test
+    void anObservationOneNanosecondAfterTheCutoffCannotBeRoundedIntoTheRoster() {
+        Instant cutoff = Instant.parse("2100-01-01T00:00:00Z");
+        LocalDate joined = LocalDate.of(2020, 1, 1);
+        var api = new IndexConstituentController(repository);
+        Throwable refused = org.assertj.core.api.Assertions.catchThrowable(() ->
+                api.importMembership("NIFTY_50", new IndexConstituentMembershipImportRequest(
+                        constituentId, "RELIANCE", joined, null, cutoff.plusNanos(1), "NSE", "roster-A")));
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined, cutoff)).isEmpty();
+        assertThat(refused).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("microsecond");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new IndexConstituentMembershipImportRequest(
+                constituentId, "RELIANCE", joined, cutoff.plusNanos(1), cutoff, "NSE", "roster-A"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined)).isEmpty();
+        api.importMembership("NIFTY_50", new IndexConstituentMembershipImportRequest(
+                constituentId, "RELIANCE", joined, null, cutoff.plusNanos(1000), "NSE", "roster-A"));
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined, cutoff.plusNanos(999))).isEmpty();
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined, cutoff.plusNanos(1000))).hasSize(1);
+    }
+
+    @Test
+    void pendingAnnouncementAndObservationEachWithholdMembership() {
+        Instant future = Instant.parse("2100-01-01T00:00:00Z");
+        LocalDate joined = LocalDate.of(2020, 1, 1);
+        repository.upsertMembership("NIFTY_50", constituentId, "RELIANCE", joined, future,
+                future.plusSeconds(10), "NSE", "roster-A");
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined, future)).isEmpty();
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined, future.plusSeconds(10))).hasSize(1);
+        new JdbcTemplate(dataSource).update("UPDATE index_constituent_membership SET announcement_timestamp = ?",
+                java.sql.Timestamp.from(future.plusSeconds(11)));
+        assertThat(repository.findMembershipAsOf("NIFTY_50", joined, future.plusSeconds(10))).isEmpty();
+    }
+
 }

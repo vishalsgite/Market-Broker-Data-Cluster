@@ -1,6 +1,7 @@
 package com.marketdata.historical.coverage;
 
 import com.marketdata.candle.model.TimeFrame;
+import com.marketdata.historical.model.BackfillJobProgress;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -29,4 +30,8 @@ public interface CoverageLedgerRepository {
      * instruments this service has actually attempted to ingest.
      */
     List<BackfilledInstrument> findDistinctBackfilledInstruments();
+
+    /** Physical candles shared across providers and jobs cannot prove the requested job received a bar. */
+    List<java.time.Instant> jobCoordinates(BackfillJobProgress job);
+
 }

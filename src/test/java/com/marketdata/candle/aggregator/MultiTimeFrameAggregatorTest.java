@@ -156,4 +156,39 @@ class MultiTimeFrameAggregatorTest {
         for (int m : new int[]{-1,30,44,45,46})
             assertTrue(resolver.rollupStart(opening.plusSeconds(m*60L),TimeFrame.THIRTY_MINUTE).isEmpty());
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = TimeFrame.class, names = {
+            "FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR"
+    })
+    void sessionChildrenPreserveAllFinancialInputs(TimeFrame frame) {
+        int minutes = switch (frame) {
+            case FIVE_MINUTE -> 5;
+            case FIFTEEN_MINUTE -> 15;
+            case ONE_HOUR -> 60;
+            default -> throw new AssertionError();
+        };
+        var open = Instant.parse("2026-01-05T03:45:00Z");
+        var bars = new java.util.ArrayList<CandleBar>();
+        var aggregator = new MultiTimeFrameAggregator(new TimeFrameBucketResolver(), e -> bars.add((CandleBar) e),
+                frame.getCode());
+        for (int i = 0; i < minutes; i++) {
+            var price = BigDecimal.valueOf(100 + i);
+            aggregator.onClosedOneMinuteBar(oneMinuteBar(open.plusSeconds(i * 60L), price,
+                    price.add(BigDecimal.TEN), price.subtract(BigDecimal.ONE), price, 10L + i));
+        }
+        assertEquals(1, bars.size());
+        var bar = bars.getFirst();
+        assertEquals(frame, bar.timeFrame());
+        assertEquals(open, bar.bucketStartTime());
+        assertEquals(open.plusSeconds(minutes * 60L), bar.bucketEndTime());
+        assertEquals(BigDecimal.valueOf(100), bar.open());
+        assertEquals(BigDecimal.valueOf(109 + minutes), bar.high());
+        assertEquals(BigDecimal.valueOf(99), bar.low());
+        assertEquals(BigDecimal.valueOf(99 + minutes), bar.close());
+        assertEquals(10L * minutes + (minutes - 1L) * minutes / 2, bar.volume());
+        assertEquals(minutes, bar.tickCount());
+        assertFalse(bar.isSynthetic());
+    }
+
 }

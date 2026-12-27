@@ -99,29 +99,31 @@ public class KafkaDlqQuarantineHandler implements QuarantineHandler {
         // Async non-blocking write to Kafka DLQ
         ProducerRecord<String, Object> record = new ProducerRecord<>(dlqTopic, partitionKey, envelope);
         KafkaTraceHeaders.add(record.headers(), null);
-        kafkaTemplate.send(record)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) {
-                        log.error("CRITICAL: Failed to emit quarantined tick to Kafka DLQ! Token: {}. Spooling to disk "
-                                        + "to avoid silent loss (Phase 3 zero-silent-loss mandate).",
-                                tick.instrumentToken(), ex);
-                        QuarantineEnvelope failedEnvelope = envelope.withRecordedFailure(Instant.now());
-                        MarketEventEnvelope<QuarantineEnvelope> wrapped = new MarketEventEnvelope<>(metadata, failedEnvelope);
-                        try {
-                            diskSpooler.spoolToFile(wrapped);
-                        } catch (SpoolWriteException spoolFailure) {
-                            // Kafka DLQ publish AND the emergency disk spool have both failed:
-                            // this quarantined tick has no remaining durability path. Never
-                            // silently swallow this (finding D3) -- record a critical metric so
-                            // it is alertable even though this is an async best-effort callback
-                            // with no caller left to propagate an exception to.
-                            metrics.recordSpoolWriteFailure();
-                            log.error("CRITICAL: Quarantined tick LOST -- Kafka DLQ publish failed AND fallback disk "
-                                            + "spool write failed. Token: {}",
-                                    tick.instrumentToken(), spoolFailure);
-                        }
-                    }
-                });
+        java.util.concurrent.CompletableFuture<?> pending;
+        try {
+            pending = kafkaTemplate.send(record);
+        } catch (RuntimeException refused) {
+            // Metadata, serialization or producer admission can fail before there is a future.
+            retainFailure(metadata, envelope, refused, true);
+            return;
+        }
+        pending.whenComplete((result, failure) -> {
+            if (failure != null) retainFailure(metadata, envelope, failure, false);
+        });
+    }
+
+    private void retainFailure(EventMetadata metadata, QuarantineEnvelope envelope,
+                               Throwable failure, boolean callerPresent) {
+        log.error("Failed to emit quarantined tick to Kafka DLQ. Spooling token {} ({})",
+                envelope.instrumentToken(), failure.getClass().getSimpleName());
+        try {
+            diskSpooler.spoolToFile(new MarketEventEnvelope<>(metadata, envelope.withRecordedFailure(Instant.now())));
+        } catch (SpoolWriteException unavailable) {
+            metrics.recordSpoolWriteFailure();
+            log.error("CRITICAL: Quarantine unavailable in Kafka and disk spool for token {}",
+                    envelope.instrumentToken(), unavailable);
+            if (callerPresent) throw unavailable;
+        }
     }
 
     private void logQuarantineSample(NormalizedTick tick, QualityViolationRecord reason) {

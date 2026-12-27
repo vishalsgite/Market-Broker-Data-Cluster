@@ -19,7 +19,7 @@ public class AlertThrottleManager {
         this.alertWindow = Duration.ofSeconds(60); // 60 seconds debounce window per alertCode
     }
 
-    public boolean shouldDispatch(String alertCode) {
+    public synchronized boolean shouldDispatch(String alertCode) {
         Instant now = clock.instant();
         Instant lastSent = alertTimestampCache.get(alertCode);
 

@@ -284,6 +284,16 @@ public class DhanStore {
                 """,family,spacing.toMillis()) == 1);
     }
 
+    // A broker Retry-After extends the same durable family slot for the next owner.
+    void defer(String family, Duration delay) {
+        if (delay.isNegative() || delay.isZero()) return;
+        owner.withQuotePin(db -> db.update("""
+                INSERT INTO dhan_request_slot(family,next_request)
+                VALUES (?,clock_timestamp()+? * interval '1 millisecond')
+                ON CONFLICT(family) DO UPDATE SET next_request=greatest(dhan_request_slot.next_request,excluded.next_request)
+                """,family,delay.toMillis()));
+    }
+
     private record Intent(long id, String topic, String key, String document) {}
 
     private final java.util.concurrent.atomic.AtomicBoolean sending = new java.util.concurrent.atomic.AtomicBoolean();
@@ -306,14 +316,24 @@ public class DhanStore {
     /** Outbox state is independent of the current socket, local spool and acquisition coverage. */
     Health publicationHealth() {
         try {
-            long pending = jdbc.queryForObject("""
-                    SELECT count(*) FROM dhan_acquisition WHERE topic IS NOT NULL AND acknowledged_at IS NULL
-                    """, Long.class);
-            boolean failed = pending > 0 && unconfirmed;
-            return (failed ? Health.down() : Health.up()).withDetail("sql","AVAILABLE")
-                    .withDetail("pendingPublications",pending)
-                    .withDetail("publication",failed ? "ACK_UNCONFIRMED" : pending > 0 ? "BACKLOG" : "NO_PENDING")
-                    .withDetail("analyticsEligible",false).build();
+            return jdbc.queryForObject("""
+                    SELECT count(*),min(created_at),clock_timestamp()
+                    FROM dhan_acquisition WHERE topic IS NOT NULL AND acknowledged_at IS NULL
+                    """,(rs,row) -> {
+                long pending=rs.getLong(1);
+                boolean failed=pending>0 && unconfirmed;
+                var health=(failed ? Health.down() : Health.up()).withDetail("sql","AVAILABLE")
+                        .withDetail("pendingPublications",pending)
+                        .withDetail("publication",failed ? "ACK_UNCONFIRMED" : pending>0 ? "BACKLOG" : "NO_PENDING")
+                        .withDetail("analyticsEligible",false);
+                if (pending>0) {
+                    // Time in the SQL outbox, independent of provider time or a replayed receipt.
+                    var oldest=rs.getTimestamp(2).toInstant();
+                    health.withDetail("oldestPendingCreatedAt",oldest.toString())
+                            .withDetail("oldestPendingMillis",java.time.Duration.between(oldest,rs.getTimestamp(3).toInstant()).toMillis());
+                }
+                return health.build();
+            });
         } catch (org.springframework.dao.DataAccessException unavailable) {
             return Health.down().withDetail("sql","UNAVAILABLE").withDetail("publication","UNKNOWN").build();
         }

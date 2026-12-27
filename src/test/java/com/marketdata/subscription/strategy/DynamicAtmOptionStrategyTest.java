@@ -108,6 +108,35 @@ class DynamicAtmOptionStrategyTest {
         return List.copyOf(contracts);
     }
 
+    @Test
+    void unequalDecimalScalesCannotDropAnAtmLegOrAListedWing() {
+        var resolver = mock(InstrumentResolver.class);
+        var properties = new SelectionProperties();
+        var strategy = new DynamicAtmOptionStrategy(resolver, properties);
+        var expiry = LocalDate.now(MarketTimeConstants.IST_ZONE_ID).plusDays(1);
+        var ladder = new java.util.ArrayList<>(chain("NIFTY", expiry, 24900, 25000, 25200, 10));
+        var put = ladder.get(3);
+        ladder.set(3,new DerivativeContract(put.instrumentToken(),put.versionId(),"NIFTY",expiry,
+                new BigDecimal("25000.00"),OptionType.PE,25,put.tickSize(),"OPTIONS",put.tradingSymbol(),"NFO"));
+        when(resolver.getAvailableExpiries("NIFTY")).thenReturn(List.of(expiry,expiry));
+        when(resolver.getActiveOptionChain("NIFTY",expiry)).thenReturn(ladder);
+        assertEquals(Set.of(), tokens(strategy.resolveTargets()));
+        for (int spot : new int[]{25000,25100,25230,24900,25000}) {
+            strategy.updateSpotPrice("NIFTY 50",BigDecimal.valueOf(spot));
+            long id = spot==25230 ? 14 : spot==24900 ? 10 : 12;
+            assertEquals(Set.of(id,id+1),tokens(strategy.resolveTargets()),"spot "+spot);
+        }
+    }
+
+    @Test
+    void coverageUsesBothSidesAtOneEconomicStrike() {
+        var expiry=LocalDate.now(MarketTimeConstants.IST_ZONE_ID).plusDays(3);
+        var ladder=chain("NIFTY",expiry,24900,25000,25200,10);
+        var evaluator=new com.marketdata.subscription.selection.CoverageConstraintEvaluator(new SelectionProperties());
+        assertEquals(2,evaluator.requiredCoverageIdentities(ladder,List.of(new BigDecimal("25000.0")),
+                new BigDecimal("25000.00")).size());
+    }
+
     private static Set<Long> tokens(Set<SubscriptionTarget> targets) {
         return targets.stream().map(SubscriptionTarget::instrumentToken).collect(Collectors.toSet());
     }

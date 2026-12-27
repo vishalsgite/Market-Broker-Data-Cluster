@@ -17,7 +17,9 @@ public interface DhanAuthService {
     default boolean active(Session session) { return session != null && current().filter(session::equals).isPresent(); }
     default boolean hasUsableCredentials() { return current().filter(s -> !s.clientId().isBlank()).isPresent(); }
     // The Data API subscription belongs to the account, independently of login.
-    void denyData(Session session);
+    default void denyData(Session session) { denyData(session,806); }
+    void denyData(Session session, int reason);
+    int dataDenialReason();
     boolean dataDenied();
     default boolean permitsData(Session session) { return !dataDenied() && active(session); }
     void reject(Session session, int reasonCode);
@@ -39,16 +41,22 @@ public interface DhanAuthService {
 
     /** A denied data entitlement alone does not invalidate an authenticated account. */
     static int rejection(int status, byte[] body) {
-        if (status==401) return 401;
+        int reason=dataApiError(status,body);
+        return reason==902 ? 0 : reason;
+    }
+
+    /** Only an explicit DH-902 on these data endpoints establishes denied access. */
+    static int dataApiError(int status, byte[] body) {
         if (status>=400 && status<500 && body!=null && body.length<=65536) {
             try {
                 var data = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+                if (data!=null && "DH-902".equals(data.path("errorCode").asText())) return 902;
                 if (data!=null && "DH-901".equals(data.path("errorCode").asText())) return 901;
             } catch (java.io.IOException ignored) {
                 // Unclassified response. Never echo a broker error body.
             }
         }
-        return 0;
+        return status==401 ? 401 : 0;
     }
 
     interface Permit {

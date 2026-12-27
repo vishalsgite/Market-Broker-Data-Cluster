@@ -288,4 +288,78 @@ class DhanRollingOptionClientTest {
         client.fetchSeries(req);
         verify(transport).post(any(),any(),argThat(body -> FROM.toString().equals(((java.util.Map<?,?>)body).get("toDate"))));
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"ATM,WEEK,0,21500", "ATM-1,WEEK,1,21450",
+            "ATM+1,WEEK,1,21550", "ATM+1,MONTH,1,21550"})
+    void strikeChangesByDateWithinOneRelativeSeries(String coordinate, RollingOptionExpiryFlag family,
+                                                     int ordinal, int firstStrike) throws Exception {
+        var req = new RollingOptionSeriesRequest("13", "NSE_FNO", "OPTIDX", family, ordinal, coordinate,
+                OptionType.CE, List.of(RollingOptionDataField.IV, RollingOptionDataField.STRIKE),
+                FROM, FROM.plusDays(2), 5);
+        var response = JSON.readTree("""
+                {"ce":{"timestamp":[1704168000,1704254400],"strike":[%d,%d],"iv":[0,18.1234]}}
+                """.formatted(firstStrike, firstStrike + 50));
+        when(transport.post(any(), any(), any())).thenAnswer(call -> {
+            java.util.Map<?, ?> body = call.getArgument(2);
+            assertEquals(coordinate, body.get("strike"));
+            assertEquals(family.name(), body.get("expiryFlag"));
+            assertEquals(ordinal, body.get("expiryCode"));
+            return response;
+        });
+        var rows = client.fetchSeries(req);
+        assertEquals(2, rows.size());
+        for (int day = 0; day < 2; day++) {
+            var row = rows.get(day);
+            assertEquals(FROM.plusDays(day), row.observationTime().atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate());
+            assertEquals(coordinate, row.strike());
+            assertEquals(family, row.expiryFlag());
+            assertEquals(ordinal, row.expiryCode());
+            assertEquals(BigDecimal.valueOf(firstStrike + day * 50L), row.actualStrike());
+            assertEquals(day == 0 ? BigDecimal.ZERO : new BigDecimal("18.1234"), row.impliedVolatility());
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {1, 30, 31})
+    void allDailyEdgesSurviveExclusivePageCuts(int days) {
+        var req = new RollingOptionSeriesRequest("13", "NSE_FNO", "OPTIDX", RollingOptionExpiryFlag.MONTH, 1,
+                "ATM", OptionType.CE, List.of(RollingOptionDataField.IV), FROM, FROM.plusDays(days), 5);
+        when(transport.post(any(), any(), any())).thenAnswer(call -> {
+            java.util.Map<?, ?> body = call.getArgument(2);
+            var start = LocalDate.parse(body.get("fromDate").toString());
+            var end = LocalDate.parse(body.get("toDate").toString());
+            assertTrue(start.isBefore(end));
+            assertFalse(end.isAfter(start.plusDays(30)));
+            var response = JSON.createObjectNode();
+            var times = response.putArray("timestamp");
+            var values = response.putArray("iv");
+            start.datesUntil(end).forEach(day -> {
+                times.add(day.atTime(9, 30).atZone(java.time.ZoneId.of("Asia/Kolkata")).toEpochSecond());
+                values.add(0);
+            });
+            return response;
+        });
+        var rows = client.fetchSeries(req);
+        verify(transport, times(days == 31 ? 2 : 1)).post(any(), any(), any());
+        assertEquals(days, rows.size());
+        for (int day = 0; day < days; day++) {
+            assertEquals(Instant.ofEpochSecond(1704168000L + day * 86400L), rows.get(day).observationTime());
+            assertNull(rows.get(day).actualStrike());
+            assertEquals(BigDecimal.ZERO, rows.get(day).impliedVolatility());
+        }
+    }
+
+    @Test
+    void missingOrMalformedRequestedIvCannotBecomeZero() throws Exception {
+        var req = request(List.of(RollingOptionDataField.IV));
+        when(transport.post(any(), any(), any())).thenReturn(JSON.readTree("""
+                {"ce":{"timestamp":[1704168000]}}
+                """), JSON.readTree("""
+                {"ce":{"timestamp":[1704168000],"iv":["bad"]}}
+                """));
+        assertThrows(HistoricalClientException.class, () -> client.fetchSeries(req));
+        assertThrows(HistoricalClientException.class, () -> client.fetchSeries(req));
+    }
+
 }

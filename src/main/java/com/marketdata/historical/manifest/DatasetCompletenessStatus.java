@@ -1,8 +1,8 @@
 package com.marketdata.historical.manifest;
 
 /**
- * Derived from {@code BackfillAuditRecord}'s chunk counters, per the rule defined in
- * {@code docs/HISTORICAL_S2_S3_DATASET_CONTRACT.md} §1:
+ * Initial status from chunk counters. A production {@link DatasetManifestService} also
+ * requires successful coordinate reconciliation before retaining {@link #COMPLETE}.
  * <ul>
  *   <li>{@link #COMPLETE} iff {@code chunksFailed == 0 && chunksPending == 0}.</li>
  *   <li>{@link #PARTIAL} iff {@code chunksSucceeded > 0} and

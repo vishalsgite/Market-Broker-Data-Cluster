@@ -23,4 +23,10 @@ public record CorporateActionImportRequest(
         String sourceReference,
         String sourceLineage
 ) {
+    public CorporateActionImportRequest {
+        // V41 stores whole microseconds. Rounding can publish a revision before it was known.
+        if (sourcePublicationTimestamp == null || sourcePublicationTimestamp.getNano() % 1_000 != 0) {
+            throw new IllegalArgumentException("sourcePublicationTimestamp requires microsecond precision or coarser");
+        }
+    }
 }

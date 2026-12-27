@@ -136,4 +136,27 @@ class DhanScripMasterParserTest {
     void csvSplitterHandlesQuotedCommas() {
         assertEquals(List.of("a", "b,c", "d\"e", ""), DhanScripMasterParser.splitCsvLine("a,\"b,c\",\"d\"\"e\","));
     }
+
+    @Test
+    void bomAndReorderedColumnsKeepNativeSegmentAndQuotedValues() {
+        String csv = "\uFEFF" + HEADER.replace("SEM_CUSTOM_SYMBOL,SEM_EXPIRY_DATE", "SEM_EXPIRY_DATE,SEM_CUSTOM_SYMBOL")
+                + "\n" + "NSE,E,100,EQUITY,0,SYNTH,1.0,,\"Synthetic, India\",,,5.0000,NA,ES,EQ,SYNTH\n"
+                + "NSE,D,100,OPTIDX,0,NIFTY-Dec2026-25000-CE,65.0,2026-12-29 14:30:00,"
+                + "NIFTY 29 DEC 25000 CALL,25000.00000,CE,5.0000,M,OP,,\n";
+        var entries = parse(csv, new DhanScripMasterParser.Stats[1]);
+        assertEquals(2, entries.size());
+        var equity = entries.getFirst();
+        var call = entries.getLast();
+        assertEquals(100L, equity.key().securityId());
+        assertEquals(100L, call.key().securityId());
+        assertEquals(DhanExchangeSegment.NSE_EQ, equity.key().segment());
+        assertEquals(DhanExchangeSegment.NSE_FNO, call.key().segment());
+        assertEquals("SYNTH", equity.attributes().tradingSymbol());
+        assertEquals(0, new BigDecimal("0.05").compareTo(equity.attributes().tickSize()));
+        assertEquals(OptionType.CE, call.attributes().optionType());
+        assertEquals("NIFTY", call.attributes().underlying());
+        assertEquals(LocalDate.of(2026, 12, 29), call.attributes().expiryDate());
+        assertEquals(0, new BigDecimal("25000").compareTo(call.attributes().strikePrice()));
+    }
+
 }

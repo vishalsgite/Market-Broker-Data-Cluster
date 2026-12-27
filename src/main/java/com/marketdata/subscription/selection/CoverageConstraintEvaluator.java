@@ -22,19 +22,15 @@ public class CoverageConstraintEvaluator {
             BigDecimal atmStrike
     ) {
         if (contracts.isEmpty() || atmStrike == null) return Set.of();
-        List<BigDecimal> allStrikes = contracts.stream()
-                .map(DerivativeContract::strikePrice)
-                .filter(Objects::nonNull)
-                .distinct()
-                .sorted()
-                .toList();
-        int atmIndex = allStrikes.indexOf(atmStrike);
+        List<BigDecimal> allStrikes = DynamicStrikeRangeCalculator.listedStrikes(
+                contracts.stream().map(DerivativeContract::strikePrice));
+        int atmIndex = Collections.binarySearch(allStrikes, atmStrike);
         if (atmIndex < 0) return Set.of();
         int wings = properties.getStrike().getCoverageWings();
-        Set<BigDecimal> coreStrikes = new HashSet<>();
+        Set<BigDecimal> coreStrikes = new TreeSet<>();
         for (BigDecimal strike : selectedStrikes) {
-            int idx = allStrikes.indexOf(strike);
-            if (Math.abs(idx - atmIndex) <= wings) coreStrikes.add(strike);
+            int idx = Collections.binarySearch(allStrikes, strike);
+            if (idx >= 0 && Math.abs(idx - atmIndex) <= wings) coreStrikes.add(strike);
         }
 
         Set<String> required = new LinkedHashSet<>();

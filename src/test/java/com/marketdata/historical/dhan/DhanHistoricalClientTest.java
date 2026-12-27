@@ -472,6 +472,28 @@ class DhanHistoricalClientTest {
         server.verify();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = HistoricalInterval.class, names = {"MINUTE", "DAY"})
+    void contiguousHalfOpenRequestsRetainExactlyOneBoundaryCandle(HistoricalInterval interval) {
+        var start = interval == HistoricalInterval.DAY ? Instant.parse("2024-01-01T18:30:00Z") : FROM;
+        var boundary = start.plusSeconds(2 * 86400);
+        var end = start.plusSeconds(4 * 86400);
+        var chunker = new com.marketdata.historical.chunk.HistoricalDateChunker(
+                new com.marketdata.historical.chunk.DateWindowValidator(java.time.Clock.systemUTC()), properties);
+        var windows = chunker.partitionIntoChunks(start, end, interval);
+        assertEquals(2, windows.size());
+        // Both adjacent provider responses include the same edge coordinate.
+        when(transport.post(anyString(), anyString(), any()))
+                .thenReturn(response(Long.toString(boundary.getEpochSecond())));
+        var selected = windows.stream().flatMap(window -> client.fetchCandles(TOKEN, window.fromTimestamp(),
+                window.toTimestamp(), interval, false, true).stream()).toList();
+        assertEquals(1, selected.size());
+        assertEquals(boundary, selected.getFirst().bucketStartTime());
+        assertEquals(123L, selected.getFirst().openInterest());
+        assertEquals("DHAN", selected.getFirst().sourceProvider());
+        assertEquals(windows.getFirst().toTimestamp(), windows.getLast().fromTimestamp());
+    }
+
     private JsonNode response(String timestamp) {
         return JSON.valueToTree(Map.of(
                 "timestamp", List.of(Long.parseLong(timestamp)),

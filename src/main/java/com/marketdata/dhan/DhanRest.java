@@ -165,12 +165,31 @@ final class DhanRest {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(store.mapper().writeValueAsBytes(job.parameters()))).build();
         var response = client.send(request,HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode()!=200) {
-            int reason = DhanAuthService.rejection(response.statusCode(),response.body());
-            if (reason!=0) auth.reject(session,reason);
+            if (response.statusCode()==429 && auth.permitsData(session)) {
+                String family=job.product()==CHAIN || job.product()==EXPIRIES ? "CHAIN" : "DATA";
+                response.headers().firstValue("Retry-After")
+                        .ifPresent(value -> store.defer(family,retryAfter(value)));
+            }
+            int reason = DhanAuthService.dataApiError(response.statusCode(),response.body());
+            if (reason==902) auth.denyData(session,902);
+            else if (reason!=0) auth.reject(session,reason);
             throw new IllegalStateException("Dhan HTTP unavailable");
         }
         var receipt = Instant.now();
         accept(r, job, session, response, receipt);
+    }
+
+    private static Duration retryAfter(String value) {
+        try {
+            return Duration.ofSeconds(Integer.toUnsignedLong(Integer.parseUnsignedInt(value)));
+        } catch (NumberFormatException date) {
+            try {
+                var until=ZonedDateTime.parse(value,java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+                return Duration.between(Instant.now(),until.toInstant());
+            } catch (DateTimeException invalid) {
+                return Duration.ZERO; // keep the existing family reservation
+            }
+        }
     }
 
     private synchronized void accept(DhanRoster r, Request job, DhanAuthService.Session session,
@@ -186,6 +205,10 @@ final class DhanRest {
         } catch (java.io.IOException malformed) {
             store.save(r,List.of(new Sample(capture+"/error",capture,receipt,"QUARANTINE",null,job,response.body(),List.of())));
             throw malformed;
+        }
+        if (tree!=null && "DH-902".equals(tree.path("errorCode").asText())) {
+            auth.denyData(session,902);
+            throw new IllegalStateException("Dhan Data API entitlement denied");
         }
         if (tree == null || !"success".equalsIgnoreCase(tree.path("status").asText("success"))
                 || !tree.hasNonNull("data")) {
@@ -264,6 +287,9 @@ final class DhanRest {
         var expiry = LocalDate.parse(job.parameters().get("Expiry").toString());
         var oc = data.path("oc");
         require(oc.isObject() && !oc.isEmpty());
+        var underlying = data.path("last_price");
+        if (r.config.selectedStrikesOnly() || data.hasNonNull("last_price"))
+            require(underlying.isNumber() && underlying.decimalValue().signum()>0);
         var seen = new HashSet<DhanRoster.Contract>();
         Set<DhanInstrumentKey> selected = r.config.selectedStrikesOnly()
                 ? r.plan(data.path("last_price").decimalValue()) : r.all.keySet();

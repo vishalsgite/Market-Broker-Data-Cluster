@@ -39,6 +39,51 @@ class DhanWebSocketFrameListenerTest {
     private final List<Integer> disconnectReasons = new ArrayList<>();
     private final AtomicLong unforwarded = new AtomicLong();
 
+    // REC-15. A distinct JVM exits at the first application handoff, before the gateway can force anything.
+    public static class BeforeCustody {
+        public static void main(String[] args) throws Exception {
+            var connection=new WebSocketConnection(ConnectionIdentifier.of("DHAN_WS_CONN_0"));
+            var listener=new DhanWebSocketFrameListener(connection,mock(HeartbeatMonitor.class),()->{},
+                    null,i->{},new AtomicLong());
+            var gateway=mock(com.marketdata.dhan.DhanGateway.class);
+            org.mockito.Mockito.doAnswer(c->{
+                assertEquals(1L,c.<Long>getArgument(2));
+                org.junit.jupiter.api.Assertions.assertArrayEquals(TICKER,c.getArgument(5,byte[].class));
+                Runtime.getRuntime().halt(85);
+                return null;
+            }).when(gateway).receive(anyString(),any(),org.mockito.Mockito.anyLong(),any(),
+                    org.mockito.Mockito.anyLong(),any());
+            listener.gateway(gateway);
+            var peer=java.net.URI.create(args[0]);
+            assertEquals("127.0.0.1",peer.getHost());
+            try(var client=java.net.http.HttpClient.newBuilder().proxy(java.net.http.HttpClient.Builder.NO_PROXY).build()) {
+                client.newWebSocketBuilder().buildAsync(peer,listener).join();
+                new java.util.concurrent.CountDownLatch(1).await(30,java.util.concurrent.TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test void abruptExitBeforeGatewayForceIsAnUnresolvedReceipt() throws Exception {
+        boolean received=false;
+        try (var peer=new com.marketdata.fixture.LoopbackWs()) {
+            var child=new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                    "-Xmx192m","-cp",System.getProperty("java.class.path"),BeforeCustody.class.getName(),
+                    peer.uri().toString()).inheritIO().start();
+            try {
+                // The peer owns the expected frame and waits until the application has upgraded.
+                peer.awaitUpgrade();
+                peer.binary(TICKER);
+                assertTrue(child.waitFor(45,java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals(85,child.exitValue());
+                received=true;
+                System.out.println("REC-15 external=1 received=1 durable=0 unconfirmed=1");
+            } finally { if(child.isAlive()) child.destroyForcibly(); }
+        } catch (java.util.concurrent.ExecutionException resetOnPeerClose) {
+            // A halted client can end with TCP reset instead of EOF. Never accept a failed upgrade.
+            assertTrue(received && resetOnPeerClose.getCause() instanceof java.net.SocketException);
+        }
+    }
+
     private DhanWebSocketFrameListener listener() {
         var l = new DhanWebSocketFrameListener(connection, heartbeatMonitor, () -> {}, bridge,
                 disconnectReasons::add, unforwarded);

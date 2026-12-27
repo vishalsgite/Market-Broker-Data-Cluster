@@ -10,7 +10,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.text.SimpleDateFormat;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Locale;
 import java.time.Duration;
 import java.util.Date;
 import org.json.JSONException;
@@ -21,6 +28,12 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
 public final class DefaultHistoricalApiClientFactory implements HistoricalApiClientFactory {
+    private static final DateTimeFormatter EXCHANGE_TIME =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", Locale.ROOT).withZone(ZoneId.of("Asia/Kolkata"));
+    private static final ObjectMapper CHARTS = new ObjectMapper().enable(
+            DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
+            DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
+            DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final HttpClient client;
     private final URI baseUrl;
     private final Duration timeout;
@@ -40,9 +53,9 @@ public final class DefaultHistoricalApiClientFactory implements HistoricalApiCli
     public HistoricalData getHistoricalData(Credentials credentials, Date from, Date to, String instrumentToken,
                                             String interval, boolean continuous, boolean fetchOpenInterest)
             throws KiteException, IOException {
-        var format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
         var uri = UriComponentsBuilder.fromUri(baseUrl).pathSegment("instruments", "historical", instrumentToken, interval)
-                .queryParam("from", format.format(from)).queryParam("to", format.format(to))
+                .queryParam("from", EXCHANGE_TIME.format(from.toInstant()))
+                .queryParam("to", EXCHANGE_TIME.format(to.toInstant()))
                 .queryParam("continuous", continuous ? 1 : 0).queryParam("oi", fetchOpenInterest ? 1 : 0)
                 .build().encode().toUri();
         var request = HttpRequest.newBuilder(uri).GET().timeout(timeout)
@@ -63,12 +76,47 @@ public final class DefaultHistoricalApiClientFactory implements HistoricalApiCli
             throw new KiteException("Kite historical request failed", code);
         }
         try {
-            var historicalData = new HistoricalData();
-            historicalData.parseResponse(new JSONObject(response.body()));
-            return historicalData;
-        } catch (JSONException malformed) {
+            // Validate before projecting into the SDK's primitives. Its parser defaults
+            // absent OI to zero and narrows fractional quantities to long.
+            var envelope = CHARTS.readTree(response.body());
+            var rows = envelope.at("/data/candles");
+            if (!"success".equals(envelope.path("status").textValue()) || !rows.isArray())
+                throw new HistoricalClientException("Invalid Kite chart envelope");
+            var result = new HistoricalData();
+            result.dataArrayList = new ArrayList<>(rows.size());
+            for (var row : rows) {
+                if (!row.isArray() || row.size() < (fetchOpenInterest ? 7 : 6) || row.size() > 7
+                        || !row.path(0).isTextual())
+                    throw new HistoricalClientException("Invalid Kite chart row or missing requested field");
+                var candle = new HistoricalData();
+                candle.timeStamp = row.get(0).textValue();
+                candle.open = price(row.get(1));
+                candle.high = price(row.get(2));
+                candle.low = price(row.get(3));
+                candle.close = price(row.get(4));
+                candle.volume = quantity(row.get(5));
+                if (fetchOpenInterest) candle.oi = quantity(row.get(6));
+                result.dataArrayList.add(candle);
+            }
+            return result;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
             throw new HistoricalClientException("Malformed Kite historical response");
         }
+    }
+
+    private static long quantity(JsonNode value) {
+        if (!value.isNumber() || !value.canConvertToExactIntegral() || !value.canConvertToLong()
+                || value.longValue() < 0)
+            throw new HistoricalClientException("Invalid Kite historical quantity");
+        return value.longValue();
+    }
+
+    private static double price(JsonNode value) {
+        double price = value.doubleValue();
+        if (!value.isNumber() || !Double.isFinite(price)
+                || BigDecimal.valueOf(price).compareTo(value.decimalValue()) != 0)
+            throw new HistoricalClientException("Invalid or lossy Kite historical price");
+        return price;
     }
 
     private boolean isTokenRejection(String body) {

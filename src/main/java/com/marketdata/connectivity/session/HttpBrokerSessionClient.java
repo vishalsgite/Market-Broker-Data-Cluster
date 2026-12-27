@@ -36,6 +36,7 @@ public final class HttpBrokerSessionClient implements BrokerSessionClient {
     private final BrokerSessionProperties settings;
     private final String expectedApiKey;
     private final ObjectMapper json;
+    private boolean kiteHistory;
     private final Clock clock;
     private final HttpClient http;
     private final UUID instanceId = UUID.randomUUID();
@@ -73,6 +74,11 @@ public final class HttpBrokerSessionClient implements BrokerSessionClient {
     HttpBrokerSessionClient(BrokerSessionProperties settings, ApplicationProperties app, ObjectMapper json, Clock clock) {
         this(settings, app.provider().kite().apiKey(), json, clock, HttpClient.newBuilder()
                 .connectTimeout(settings.requestTimeout()).followRedirects(HttpClient.Redirect.NEVER).build());
+        // A separately authorized REST worker has no live socket allocation.
+        kiteHistory = "mbdc-history".equals(settings.consumer()) && app.historical().enabled()
+                && "kite".equalsIgnoreCase(app.provider().historicalSelection())
+                && app.provider().kite().historicalApiEnabled()
+                && expectedApiKey != null && !expectedApiKey.isBlank();
     }
 
     HttpBrokerSessionClient(BrokerSessionProperties settings, String expectedApiKey, ObjectMapper json, Clock clock,
@@ -97,7 +103,7 @@ public final class HttpBrokerSessionClient implements BrokerSessionClient {
 
     @Scheduled(fixedDelayString = "${marketdata.broker-session.poll-interval:PT2S}")
     public void poll() {
-        if (provider.equals("KITE") && liveSelection.equalsIgnoreCase("DHAN")) return;
+        if (provider.equals("KITE") && liveSelection.equalsIgnoreCase("DHAN") && !kiteHistory) return;
         if (settings.baseUrl() == null) {
             return;
         }
@@ -170,7 +176,7 @@ public final class HttpBrokerSessionClient implements BrokerSessionClient {
 
     private boolean valid(ConsumerView view) {
         if (view == null || !settings.consumer().equals(view.consumerId()) || view.socketSlots() < 0 || view.socketSlots() > ceiling
-                || "DHAN".equals(provider) && "mbdc-history".equals(view.consumerId()) && view.socketSlots()!=0
+                || "mbdc-history".equals(view.consumerId()) && view.socketSlots()!=0
                 || view.session() == null || view.session().generation() < 0 || view.session().revision() < 0
                 || view.session().state() == null) {
             return false;
@@ -288,7 +294,10 @@ public final class HttpBrokerSessionClient implements BrokerSessionClient {
 
     private <T> T read(byte[] body, Class<T> type) {
         try {
-            var value = json.readValue(body, type);
+            T value = json.readerFor(type)
+                    .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(body);
             if (value != null) {
                 return value;
             }

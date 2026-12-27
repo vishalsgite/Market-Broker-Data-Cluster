@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -179,7 +180,8 @@ public class JdbcCorporateActionRepository implements CorporateActionRepository 
         """;
         return jdbcTemplate.query(sql, new MapSqlParameterSource()
                 .addValue("id", canonicalInstrumentId)
-                .addValue("asOf", Timestamp.from(asOfKnowledgeTimestamp)), ROW_MAPPER);
+                // PostgreSQL rounds nanoseconds to the nearest microsecond. Never round a cutoff up.
+                .addValue("asOf", Timestamp.from(asOfKnowledgeTimestamp.truncatedTo(ChronoUnit.MICROS))), ROW_MAPPER);
     }
 
     @Override

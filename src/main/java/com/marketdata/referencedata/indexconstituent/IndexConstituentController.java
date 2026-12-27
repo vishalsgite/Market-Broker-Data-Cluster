@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -57,8 +59,13 @@ public class IndexConstituentController {
 
     @GetMapping("/{indexCode}/membership")
     public ResponseEntity<List<IndexConstituentMembership>> findMembershipAsOf(
-            @PathVariable String indexCode, @RequestParam(required = false) LocalDate asOf
+            @PathVariable String indexCode, @RequestParam(required = false) LocalDate asOf,
+            @RequestParam(required = false) Instant knownAt
     ) {
+        if (knownAt != null) {
+            LocalDate date = asOf == null ? knownAt.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate() : asOf;
+            return ResponseEntity.ok(repository.findMembershipAsOf(indexCode, date, knownAt));
+        }
         LocalDate effectiveAsOf = asOf == null ? LocalDate.now() : asOf;
         return ResponseEntity.ok(repository.findMembershipAsOf(indexCode, effectiveAsOf));
     }

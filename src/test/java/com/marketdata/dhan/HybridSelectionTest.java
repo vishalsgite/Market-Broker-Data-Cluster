@@ -116,6 +116,35 @@ class HybridSelectionTest {
         var pending=step(unknown.next(),2,Inputs.EMPTY,Inputs.EMPTY);
         assertFalse(step(pending.next(),5,Inputs.EMPTY,alternate).selected().containsKey(Product.PRICE));
     }
+    @Test void independentContractsSparseQuotesAndCounterHandover() {
+        var primary=feed(full(KITE,1,1,1,25100,1000));
+        var fresh=feed(full(DHAN,1,2,2,25102,1150));
+        var first=step(State.EMPTY,2,primary,fresh);
+        price(first,KITE,25100);
+        assertEquals("DIFFERENT_SNAPSHOTS",first.comparisonStatus());
+        assertEquals(1000,first.selected().get(Product.VOLUME).number(VOLUME).intValueExact());
+        assertNull(first.selected().get(Product.BOOK));
+        var silent=step(first.next(),12,primary,Inputs.EMPTY);
+        assertFalse(silent.selected().containsKey(Product.PRICE));
+        assertTrue(silent.withheld().containsKey(Product.PRICE));
+        var independent=step(State.EMPTY,12,feed(full(KITE,1,12,12,25103,1000)),Inputs.EMPTY);
+        price(independent,KITE,25103);
+        assertNull(independent.selected().get(Product.OI));
+        var sparse=feed(observation(KITE,2,2,2,2,Kind.FULL,Map.of(PRICE,value(25100))));
+        assertNull(step(State.EMPTY,2,sparse,fresh).selected().get(Product.VOLUME));
+        var rule=new Rule(Group.FUTURE,KITE,DHAN,DHAN,null,Book.NONE,TTL,false);
+        var next=policy("quantity",rule);
+        var switched=decide(next,rule,T.plusSeconds(2),7,first.next(),sparse,fresh);
+        assertEquals("NEW_BASELINE",switched.volumeStatus());
+        assertEquals(1150,switched.selected().get(Product.VOLUME).number(VOLUME).intValueExact());
+        var later=decide(next,rule,T.plusSeconds(3),7,switched.next(),sparse,feed(full(DHAN,2,3,3,25104,1170)));
+        assertEquals("CUMULATIVE_ONLY",later.volumeStatus());
+        assertEquals(20,later.selected().get(Product.VOLUME).number(VOLUME)
+                .subtract(switched.selected().get(Product.VOLUME).number(VOLUME)).intValueExact());
+        var gap=decide(next,rule,T.plusSeconds(4),7,later.next(),Inputs.EMPTY,Inputs.EMPTY);
+        assertTrue(gap.selected().isEmpty());
+    }
+
     @Test void changedQuantityPolicyCreatesNewBaselineWithoutArithmetic() {
         var first=step(State.EMPTY,1,feed(full(KITE,1,1,1,100,1500)),Inputs.EMPTY);
         var next=new Rule(Group.FUTURE,KITE,DHAN,KITE,null,Book.NONE,TTL,false);

@@ -68,6 +68,8 @@ public class DhanWebSocketConnectionManager {
     private final Set<ConnectionIdentifier> suspended = ConcurrentHashMap.newKeySet();
     private final Set<ConnectionIdentifier> operatorReconnects = ConcurrentHashMap.newKeySet();
     private volatile boolean shuttingDown;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationContext owningContext;
 
     /**
      * Startup defect fix (discovered during live Kite acceptance testing, Section 4
@@ -419,9 +421,19 @@ public class DhanWebSocketConnectionManager {
         }
     }
 
+    // Disconnect while the state listeners still exist. Publishing a transition during
+    // singleton destruction can otherwise interrupt retirement before the next socket.
+    @EventListener
+    public void onContextClose(org.springframework.context.event.ContextClosedEvent event) {
+        if (event.getApplicationContext() == owningContext) stopAllConnections();
+    }
+
     @PreDestroy
     public void stopAllConnections() {
-        shuttingDown = true;
+        synchronized (this) {
+            if (shuttingDown) return;
+            shuttingDown = true;
+        }
         List<CompletableFuture<Void>> futures = new ArrayList<>();
         for (WebSocketConnection connection : connections.values()) {
             futures.add(webSocketClient.disconnect(connection, 1000, "Application shutdown")

@@ -194,6 +194,10 @@ class QuoteOrderingTest {
         try (var f=new Fixture()) {
             int token=2;
             for (boolean route : List.of(false,true)) for(String order:ORDERS) {
+                // The isolated owner has no scheduled registration check. Confirm the
+                // real database fence between independent orderings on slow hosts.
+                f.owner.checkRegistration();
+                assertTrue(f.owner.acceptsLiveWork());
                 token+=256;
                 f.resolver.reloadCache(List.of(instrument(token)),List.of());
                 assertTrue(f.submit(token,1,184,route));

@@ -128,14 +128,20 @@ import org.springframework.test.web.servlet.MockMvc;
 class HybridGatewayTest {
     private static final String FIXTURE=UUID.randomUUID().toString();
     private static io.zonky.test.db.postgres.embedded.EmbeddedPostgres sessionDatabase;
-    private static PackagedSessions sessions,kiteSessions;
+    static PackagedSessions sessions,kiteSessions;
 
     @DynamicPropertySource
     static void provision(DynamicPropertyRegistry registry) throws Exception {
+        // The 30,007-row isolated master can take over ten minutes to activate under concurrent tests.
+        // Keep the synthetic grant valid through setup, before exercising expiry and revocation separately.
+        provisionBrokers(registry,1800);
+    }
+
+    static void provisionBrokers(DynamicPropertyRegistry registry,int validitySeconds) throws Exception {
         if (System.getProperty("phase9.bss")!=null) {
             sessionDatabase=io.zonky.test.db.postgres.embedded.EmbeddedPostgres.builder().start();
             sessions=new PackagedSessions(sessionDatabase,java.nio.file.Files.createTempDirectory("hybrid-bss-"),false);
-            sessions.issue(1);
+            sessions.issue(1,validitySeconds);
             kiteSessions=PackagedSessions.kite(sessionDatabase,java.nio.file.Files.createTempDirectory("hybrid-kite-"));
             String k="marketdata.broker-session.";
             registry.add(k+"base-url",()->kiteSessions.base.toString());
@@ -184,13 +190,25 @@ class HybridGatewayTest {
     com.marketdata.connectivity.session.HttpBrokerSessionClient bss;
     @Autowired JdbcTimescaleTickRepository ticks;
     static final LocalDate EXPIRY = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(6);
+    static SubscriptionRecord dispatched(KiteMappingAuthority mappings, int i, String id) {
+        var binding=mappings.live(TOKENS[i],false).orElseThrow();
+        var t=Instant.now();
+        return new SubscriptionRecord(UUID.randomUUID(),TOKENS[i],SYMBOLS[i],i<3?"NSE":"NFO",
+                SubscriptionMode.FULL,SubscriptionStatus.DISPATCHED,SubscriptionPriority.MANUAL_AD_HOC,id,"fixture",
+                t,t,null,null,binding.master(),null,null,null,null,binding.segment(),0,null,null,null,null,SubscriptionMode.FULL);
+    }
+
     static final int[] TOKENS = {257,513,769,1026,1282,1538};
     static final String[] SYMBOLS = {"NIFTY 50","INDIA VIX","STOCK","R-FUT","R-CE","R-PE"};
 
     @TestConfiguration(proxyBeanMethods=false)
     static class Fixture {
         @Bean DhanStartupTest.Feed feed(@Qualifier("wsHttpClient") HttpClient client) {
-            return new DhanStartupTest.Feed(client,"""
+            return new DhanStartupTest.Feed(client, dhanMaster());
+        }
+
+        static String dhanMaster() {
+            return """
                     SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL,SEM_LOT_UNITS,SEM_EXPIRY_DATE,SEM_STRIKE_PRICE,SEM_OPTION_TYPE,SEM_TICK_SIZE,SEM_EXPIRY_FLAG
                     NSE,I,11,INDEX,SPOT,1,,,,5,
                     NSE,I,12,INDEX,VIX,1,,,,5,
@@ -198,7 +216,7 @@ class HybridGatewayTest {
                     NSE,D,21,FUTIDX,ROOT-FUT,65,%1$s,,,5,M
                     NSE,D,31,OPTIDX,ROOT-CALL,65,%1$s,25000,CE,5,M
                     NSE,D,32,OPTIDX,ROOT-PUT,65,%1$s,25000,PE,5,M
-                    """.formatted(EXPIRY));
+                    """.formatted(EXPIRY);
         }
 
         @Bean @org.springframework.context.annotation.Primary
@@ -272,7 +290,7 @@ class HybridGatewayTest {
             @Autowired com.marketdata.connectivity.heartbeat.HeartbeatMonitor heartbeat,
             @Autowired com.marketdata.auth.service.DhanAuthService dhanAuth,
             @Autowired WebSocketConnectionManagerImpl manager) throws Exception {
-        await().atMost(Duration.ofMinutes(9)).until(() -> mappings.current().orElseThrow().ready());
+        await().atMost(Duration.ofMinutes(25)).until(() -> mappings.current().orElseThrow().ready());
         await().atMost(Duration.ofSeconds(45)).untilAsserted(
                 () -> assertTrue(gateway.canConnect(),gateway.health().toString()));
         var planned=equities.resolveTargets();
@@ -310,7 +328,8 @@ class HybridGatewayTest {
         assertNotNull(manager.subscriptionSocket(id));
         for (int i=0;i<TOKENS.length;i++) {
             var t=Instant.now();
-            subscriptions.upsert(new SubscriptionRecord(UUID.randomUUID(),TOKENS[i],SYMBOLS[i],i<3?"NSE":"NFO",
+            subscriptions.upsert(i==3 || i==4 ? dispatched(mappings,i,id)
+                    : new SubscriptionRecord(UUID.randomUUID(),TOKENS[i],SYMBOLS[i],i<3?"NSE":"NFO",
                     SubscriptionMode.FULL,SubscriptionStatus.ACTIVE,SubscriptionPriority.MANUAL_AD_HOC,id,"fixture",t,t,null));
         }
         int s=(int)Instant.now().getEpochSecond();

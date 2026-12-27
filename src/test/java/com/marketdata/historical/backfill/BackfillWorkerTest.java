@@ -1,5 +1,11 @@
 package com.marketdata.historical.backfill;
 
+import com.marketdata.calendar.model.MarketSegment;
+import com.marketdata.calendar.model.TradingSessionWindow;
+import com.marketdata.calendar.resolver.TradingDayCalculator;
+import com.marketdata.calendar.service.TradingCalendarService;
+import com.marketdata.historical.coverage.CoverageLedgerRepository;
+import com.marketdata.historical.coverage.HistoricalCoverageGapDetectionService;
 import com.marketdata.historical.client.HistoricalClientException;
 import com.marketdata.historical.client.HistoricalMarketDataProvider;
 import com.marketdata.historical.model.BackfillJobProgress;
@@ -261,6 +267,51 @@ class BackfillWorkerTest {
                 manifestService, null).run();
 
         verify(repository).reconcileJobProgress(job.jobId(), BackfillJobState.COMPLETED, null);
+    }
+
+    @Test void upperBoundaryCannotBeAcceptedForThePreviousChunk() {
+        var client = mock(HistoricalMarketDataProvider.class);
+        var repository = mock(HistoricalBackfillRepository.class);
+        var job = job();
+        var chunk = chunk(0, "2024-01-01T09:15:00Z");
+        when(repository.findSuccessfulChunks(job.jobId())).thenReturn(List.of());
+        when(client.fetchCandles(eq(123L), any(), any(), eq(job.interval()), eq(false), eq(false)))
+                .thenReturn(List.of(candle(chunk.toTimestamp())));
+        new BackfillWorker(job, List.of(chunk), client, repository, false, 0).run();
+        verify(repository, never()).batchUpsertHistoricalCandlesWithArchiveIntent(any(), any(), any());
+        verify(repository).reconcileJobProgress(eq(job.jobId()), eq(BackfillJobState.FAILED), anyString());
+    }
+
+    @Test
+    void candleInsideWindowButOffSessionGridIsAuditedBeforeAnyWrite() {
+        var client = mock(HistoricalMarketDataProvider.class);
+        var repository = mock(HistoricalBackfillRepository.class);
+        var calendar = mock(TradingCalendarService.class);
+        var days = mock(TradingDayCalculator.class);
+        var ledger = mock(CoverageLedgerRepository.class);
+        var coverage = new HistoricalCoverageGapDetectionService(days, calendar, ledger, 1);
+        var job = job();
+        var date = java.time.LocalDate.of(2024, 1, 1);
+        var segment = MarketSegment.NSE_EQUITY;
+        var open = java.time.LocalTime.of(9, 15);
+        var close = java.time.LocalTime.of(15, 30);
+        when(days.isTradingDay(date, segment)).thenReturn(true);
+        when(calendar.getSessionWindow(date, segment)).thenReturn(
+                new TradingSessionWindow(date, segment, com.marketdata.calendar.model.MarketSessionState.CLOSED,
+                        open, open, open, close, close, true));
+        var start = job.startTime();
+        var chunk = new HistoricalChunkWindow(UUID.randomUUID(), 0, start, job.endTime());
+        when(repository.findSuccessfulChunks(job.jobId())).thenReturn(List.of());
+        when(client.fetchCandles(eq(123L), any(), any(), eq(job.interval()), eq(false), eq(false)))
+                .thenReturn(List.of(candle(start), candle(start.plusSeconds(61))))
+                .thenReturn(List.of(candle(start), candle(start.plusSeconds(60))));
+        new BackfillWorker(job, List.of(chunk), client, repository, false, 0, () -> false, days, null, coverage).run();
+        verify(repository, never()).batchUpsertHistoricalCandlesWithArchiveIntent(any(), any(), any());
+        verify(repository).recordChunkAudit(eq(chunk.chunkId()), eq(job.jobId()), eq(123L),
+                eq(start), eq(job.endTime()), eq(0), anyLong(), eq("FAILED"), contains("MISALIGNED"));
+        new BackfillWorker(job, List.of(chunk), client, repository, false, 0, () -> false, days, null, coverage).run();
+        verify(repository).batchUpsertHistoricalCandlesWithArchiveIntent(
+                List.of(candle(start), candle(start.plusSeconds(60))), job.jobId(), chunk.chunkId());
     }
 
     private BackfillJobProgress job() {

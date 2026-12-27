@@ -25,6 +25,7 @@ class HistoricalDateChunkerTest {
         assertEquals(2, chunks.size());
         assertEquals(from, chunks.getFirst().fromTimestamp());
         assertEquals(to, chunks.getLast().toTimestamp());
-        assertEquals(chunks.getFirst().toTimestamp().plusSeconds(1), chunks.getLast().fromTimestamp());
+        assertEquals(Instant.parse("2024-01-03T00:00:00Z"), chunks.getFirst().toTimestamp());
+        assertEquals(chunks.getFirst().toTimestamp(), chunks.getLast().fromTimestamp());
     }
 }
