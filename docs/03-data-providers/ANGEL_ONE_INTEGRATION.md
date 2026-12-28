@@ -14,7 +14,7 @@ enabled.** There is **no historical data integration** for Angel One in this cod
 | 20-level market depth (mode 4) | **Not decoded** | Rust decoder explicitly skips mode 4 |
 | Historical REST data | **Not implemented at all** | No `AngelOne*.java` under `historical` package; `AngelOneLiveMarketDataProvider.capabilities().historicalDataSupported()` is `false` |
 | Instrument master (scrip master JSON) | Supported | `AngelOneInstrumentProvider`, `AngelOneScripMasterParser` |
-| Can be the active live broker today | **No** — fixed-policy class always resolves Kite | `LiveMarketDataProvider.current()` |
+| Can be the active live broker today | No. The active universe is limited to approved Kite and Dhan routes | Live provider selection |
 
 ## 2. Authentication flow
 
@@ -132,10 +132,7 @@ client in this repository.
   (`../../src/main/java/com/marketdata/instrument/canonical/LiveMarketDataProvider.java`). Angel
   One cannot become "today's live broker" for the shared pipeline without an explicit, separate
   code change to that policy class — enabling the flag alone does not do it.
-- Contrast with the other two providers: Kite is the one provider whose `capabilities()` reports
-  live support `true` and is the active fixed live broker; Dhan has a concrete adapter with live
-  support also reported `false` pending verification (same unverified status as Angel One, but
-  with a Java-opaque tick path that forwards to Rust just like Angel One's does).
+- Dhan has a separate, explicitly enabled JVM gateway. Angel One is outside the approved universe.
 
 ## 6. Instrument master
 

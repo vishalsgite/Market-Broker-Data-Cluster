@@ -1,0 +1,16 @@
+route,wire field,independent expectation,unit or clock,authority or hold,evidence
+Kite FULL,metadata.sourceInstanceId,fixture/kite/accepted-live-v1,producer identity,conflicting aliases must fail,ProducerFixture and ShadowProbe
+Kite FULL,payload.timestampSource,EXCHANGE_WIRE then LAST_TRADED_FALLBACK,economic provenance,fallback withheld from exchange-only work,ProducerFixture
+Kite FULL,payload.lastPrice and averagePrice,100.25 and 99.50,INR per quoted unit,dated token 258,ProducerFixture and ContractProbe
+Kite FULL,payload.lastTradedQuantity and totalVolume,5 and 1000000,provider counters,distinct delivery and no sum across providers,ProducerFixture and ContractProbe
+Kite FULL,payload.openInterest,0,explicit observation,do not re-age from a different clock,ProducerFixture
+Kite minute,payload.close and volume,102 and 45,INR and increment,one non-synthetic minute,ProducerFixture
+Kite correction,correctedCandle.close and volume,103 and 49,INR and increment,invalidate prior 102/45,ProducerFixture
+Dhan FULL,observations[0].fields.BIDS.levels[4].quantity,4294967295,uint32 widened,schema 2 reference only,HybridGatewayTest.checkDhanDelivery
+Dhan OI,observations[0].fields.OI.number,0,receipt freshness,no standalone price,HybridGatewayTest.checkDhanDelivery
+Dhan specialist,data.capacity and data.levels,20 or 200 then BID shrinks to 2,provider side clock,partial side never padded,HybridGatewayTest.checkDhanDelivery
+Schedule,open and close,375 and 390,half-open IST grid,canonical and vintage dependent,ContractSessionsTest.mixedTradingDateAndAllFrames
+Status,status.known_at and ends_at,373 required before further correction,UTC instants,requires authenticated evidence,ContractSessionsTest.scopedHaltsCorrectionsAndCalendarCutsSurviveReopen
+HISTORY,bar.close and volume and openInterest,105 and 5015 and 7,provider chart,outer revision at availableAt,MarketReviewTest.fixedNextDayCandidateRequiresScopedIndependentApprovalAndKeepsOriginal
+QUARANTINE,bar.close and volume and openInterest,105.05 and 45 and 0,INR and counters,one reviewed effect no current eligibility,MarketReviewTest.authorizedReplacementSurvivesRollbackAndRepeatedAcknowledgement
+COVERAGE_UNCONFIRMED,missingCount,null,unknown,never clear on reconnect,DeathProbe

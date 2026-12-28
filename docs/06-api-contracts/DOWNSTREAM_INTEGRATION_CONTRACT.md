@@ -312,12 +312,10 @@ status (`FULL`/`PARTIAL`).
 Full matrix: [`PROVIDER_CAPABILITY_MATRIX.md`](../03-data-providers/PROVIDER_CAPABILITY_MATRIX.md).
 Headline points:
 
-- Kite is the fixed active live broker (hardcoded, not Dhan/Angel One) regardless
-  of which providers are registered.
-- Max decoded depth levels: Kite 5, Dhan 0 (not decoded in Java), Angel One 5
-  (Snap Quote mode; 20-level mode not decoded).
-- Dhan explicitly rejects continuous-contract and expired-option history
-  requests; Angel One has no historical client at all.
+- Select the approved Kite, Dhan or hybrid route explicitly. Only Kite has analytical candle authority.
+- Kite Full and Dhan Full carry up to five levels per side. Dhan also supplies dedicated 20 and 200 side products with independent clocks. Check capacity and observed ranks.
+- Historical coverage depends on the specific dated contract and provider. Dhan continuous-contract history remains unsupported.
+- See the [versioned R1 handoff](../verification/VYT-E2E-10A-R1/09-HANDOFF.md) for entitlement, clock, depth, amendment, eligibility and interruption semantics.
 - ATM-relative rolling-option history is Dhan-only; `/v2/charts/rollingoption`
   response shape has **not** been verified against a live Dhan API call (no
   credentials available, KI-51).

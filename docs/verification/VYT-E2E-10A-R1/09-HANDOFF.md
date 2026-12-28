@@ -1,0 +1,15 @@
+# 09 · Consumer handoff v1
+
+Use [the 148 original field rows](../VYT-E2E-10A/05-FINANCIAL-FIELD-SURVIVAL.csv) and [the R1 additions](09-FIELDS.csv) together. Retain event UUID, source, master, provider identity and exact partition/offset before transformation. Keep original economic, receipt, database availability, Kafka and consumer clocks separate.
+
+| Owner | Producer contract | Admission requirement |
+|---|---|---|
+| QFAE | `ProducerFixture.java` and `capture.py` | Preserve metadata.sourceInstanceId. Accept a legacy publisherId only if unambiguous. Exchange authority requires EXCHANGE_WIRE and actual dated authority. LAST_TRADED_FALLBACK is evidence of the price clock only. Do not infer authority from arrival, schema, clamping or an unknown enum. |
+| QFAE | Dhan acquisition schemas 1 and 2, separate specialist sides and hybrid decisions | A zero OI is present. Missing is absent. Do not age OI from a price clock. Never sum overlapping provider counters, silently truncate a book or treat an old opposite side as a new snapshot. Dhan grants neither analytics nor candles. A hybrid read is reference-only with UNPROVEN continuity. |
+| QFAE | Contract calendar, fixed history, candle corrections and notices | Match UUID, token, actual contract, calendar version, session and knowledge cut. Require qualified candle and original predecessor. Apply revision or withdrawal as a linked invalidation. Respect approval time. Never promote a corrected quote to current. |
+| GMIE | [SupplementProbe and company.patch](../VYT-E2E-10A/wire/downstream/README.md) | Two synthetic COMPANY revisions 41 and 42. Keep provider, sourceId, delivery and receipt. No event or withdrawal clock may be inferred. GMIE must map company identity, verify rights, track knowledge, deduplicate, handle withdrawal and revoke use. There is no MBDC issuer of GMIE permissions. |
+| Sentinel | `mbdc.market.notice.v1` via configured topic | Persist COVERAGE_UNCONFIRMED and its original execution bounds. SESSION_STATUS and CALENDAR_REVISION have independent incident histories. Neither resume nor a successful connection discharges a receipt obligation. Require external gap reconciliation before all-clear. |
+
+Use SQL `market_notice` stream keys for routing and id for content-checked deduplication. Preserve revision, root, predecessor and approval evidence on HISTORY/QUARANTINE. Replays may repeat a revision physically. Reject conflicting IDs, policy mismatch, unauthorized scope and broken links. These records are evidence and invalidation instructions. They confer no independent upstream analytical authority. The schema version is 1, with distinct kind strings. Unknown kinds must remain unavailable.
+
+The unchanged QFAE 7031f001 reader lost the publisher on five synthetic events and reported MISSING for LAST_TRADED_FALLBACK. The private reader kept the label with CLOCK_UNVERIFIED. Its Kite book reader rejected 20 and 200 ranks and 4,294,967,295. Such depth needs a specialist reader. [Prior GMIE and Sentinel checks](../VYT-E2E-10A/wire/contracts.md) still require service-owned integration. No physical downstream acceptance is asserted here.

@@ -2,6 +2,10 @@
 
 ## Current release boundary
 
+### VYT-E2E-10A-R1
+
+[Qualification](../verification/VYT-E2E-10A-R1/01-EXECUTIVE.md) covers date-effective index schedules, independently authorized status and corrections, and fenced execution uncertainty. No reviewer grant or notice publication is enabled by default.
+
 ### VYT-E2E-09-R1
 
 [Managed retirement and entitlement tests](../verification/VYT-E2E-09-R1/README.md) exercise peer close after retired traffic, rotation with pending publications and separate handling of Dhan Data API denial. [Recovery after 806](../09-operations/CONFIGURATION_REFERENCE.md#dhan-entitlement-denial) requires operator action.
