@@ -16,6 +16,8 @@ import java.util.*;
 
 @Component
 public class NearMonthFuturesStrategy implements SubscriptionStrategy {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private final InstrumentResolver instrumentResolver;
     private final SelectionProperties properties;
@@ -38,7 +40,9 @@ public class NearMonthFuturesStrategy implements SubscriptionStrategy {
 
     @Override
     public Set<SubscriptionTarget> resolveTargets() {
-        LocalDate today = LocalDate.now(MarketTimeConstants.IST_ZONE_ID);
+        var now=java.time.Instant.now();
+        var day=now.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
+        LocalDate today = sessions==null ? day : sessions.firstLiveExpiry(day,now);
         Set<SubscriptionTarget> targets = new LinkedHashSet<>();
         for (String underlying : properties.getUniverse().getUnderlyings()) {
             List<DerivativeContract> futures = instrumentResolver.getActiveFutures(underlying).stream()

@@ -23,6 +23,8 @@ import static com.marketdata.dhan.HybridSelection.*;
 @RequestMapping("/api/v1/hybrid")
 @ConditionalOnProperty(name="marketdata.hybrid.enabled",havingValue="true")
 public class HybridAuthority {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
     private final HybridPolicy policy;
     private final DhanSettings settings;
     private final LiveGatewayOwnership owner;
@@ -114,14 +116,21 @@ public class HybridAuthority {
             var now=Instant.now();
             if (!day.equals(now.atZone(IST_ZONE_ID).toLocalDate()) || now.isBefore(cut)
                     || !now.isBefore(binding.end())) throw withheld("Contract changed during selection");
+            var plan=sessions==null ? null : sessions.at(day,token,canonical,now);
+            if (plan!=null && !plan.permits(cut,now.plusNanos(1)))
+                throw withheld("Outside continuous session or unresolved status");
+            var start=plan==null ? day.atStartOfDay(IST_ZONE_ID).toInstant() : plan.continuousFrom(now);
+            left=inSession(left,day,start);
+            right=inSession(right,day,start);
             var selection=decide(policy,rule,now,owner.generation(),previous==null ? State.EMPTY : previous.state,
-                    sameDay(left,day),sameDay(right,day));
+                    left,right);
             var data=json.createObjectNode().put("schema",1).put("purpose","CURRENT_REFERENCE")
                     .put("policy",policy.version()).put("gateway",owner.generation()).put("token",token)
                     .put("session",day.toString()).put("continuity","UNPROVEN").put("analyticsEligible",false)
                     .put("candleEligible",false).put("priceEligible",selection.selected().containsKey(Product.PRICE));
             if (owner.companion()!=null && owner.companion().digest()!=null)
                 data.put("companionManifest",owner.companion().digest());
+            if (plan!=null) data.put("calendar",plan.version()).put("continuousFrom",start.toString());
             data.set("contract",json.valueToTree(proof));
             data.set("rule",json.valueToTree(rule));
             data.set("kiteSession",json.valueToTree(a));
@@ -156,8 +165,11 @@ public class HybridAuthority {
         });
     }
 
-    private static Inputs sameDay(Inputs in, LocalDate day) {
-        return new Inputs(in.baseline(),in.observations().stream().filter(m -> m.scope().session().equals(day)).toList());
+    static Inputs inSession(Inputs in, LocalDate day, Instant start) {
+        var current=in.observations().stream().filter(m -> m.scope().session().equals(day)
+                && !m.clocks().receipt().isBefore(start)
+                && (m.clocks().economic()==null || !m.clocks().economic().isBefore(start))).toList();
+        return new Inputs(in.baseline()+"@"+start,current,start);
     }
 
     private JsonNode depth(HybridSources.Link link, Inputs inputs, Instant now, HybridPolicy.Rule rule) {
@@ -171,18 +183,18 @@ public class HybridAuthority {
         var book=sources.gateway().depth(link.binding().key()).orElse(null);
         if (book==null || book.capacity()!=capacity) return data;
         data.put("connection",book.connection().toString());
-        boolean bid=side(data,"BID",book.bid(),capacity,now,rule);
-        boolean ask=side(data,"ASK",book.ask(),capacity,now,rule);
+        boolean bid=side(data,"BID",book.bid(),capacity,now,rule,inputs.start());
+        boolean ask=side(data,"ASK",book.ask(),capacity,now,rule,inputs.start());
         return data.put("status",bid && ask ? "TWO_INDEPENDENT_SIDES" : "PARTIAL_OR_STALE");
     }
 
     private boolean side(ObjectNode output,String name,Optional<JsonNode> input,int capacity,
-                         Instant now,HybridPolicy.Rule rule) {
+                         Instant now,HybridPolicy.Rule rule,Instant start) {
         if (input.isEmpty()) return false;
         var sample=input.get();
         var receipt=Instant.parse(sample.path("receipt").asText());
         var data=sample.path("data");
-        if (!name.equals(data.path("side").asText()) || receipt.isAfter(now)
+        if (!name.equals(data.path("side").asText()) || receipt.isAfter(now) || receipt.isBefore(start)
                 || !now.isBefore(receipt.plus(rule.freshness()))
                 || !now.isBefore(Instant.parse(data.path("staleAt").asText()))) return false;
         var levels=data.path("levels");

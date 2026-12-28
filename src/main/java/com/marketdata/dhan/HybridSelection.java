@@ -13,7 +13,8 @@ import static com.marketdata.observation.MarketObservation.Field.*;
 final class HybridSelection {
     private HybridSelection() {}
     enum Product { PRICE, VOLUME, OI, DAY, BOOK }
-    record Inputs(String baseline, List<MarketObservation> observations) {
+    record Inputs(String baseline, List<MarketObservation> observations,Instant start) {
+        Inputs(String baseline,List<MarketObservation> observations) { this(baseline,observations,Instant.MIN); }
         static final Inputs EMPTY = new Inputs("",List.of());
     }
     record Mark(Source source, String baseline, Delivery delivery, Instant receipt, Instant exchange,
@@ -75,6 +76,10 @@ final class HybridSelection {
                     && (miss.presence()==Presence.ABSENT_BY_MODE || miss.presence()==Presence.NOT_APPLICABLE)) continue;
             // Even a tie on trade time must be possible at this packet's own receipt.
             if (latestTrade!=null && (!latestTrade.equals(c.lastTrade()) || latestTrade.isAfter(c.receipt()))) continue;
+            if (price && c.lastTrade()!=null && c.lastTrade().isBefore(input.start)) {
+                reasons.put(product,"BEFORE_CONTINUOUS_SESSION");
+                return null;
+            }
             if (!active(c.receipt(),now,rule.freshness()) || c.knownAt().isAfter(now)) {
                 reasons.put(product,"STALE_OR_NOT_KNOWN");
                 return null;

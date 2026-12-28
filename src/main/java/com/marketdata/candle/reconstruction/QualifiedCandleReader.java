@@ -36,6 +36,8 @@ import java.util.UUID;
  */
 @Service
 public class QualifiedCandleReader {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
     public enum Coverage {
         UNKNOWN_PROVIDER, ADMISSION_REFUSED, TRANSPORT_INTERRUPTED, APPLICATION_INTERRUPTED,
         MAPPING_MISSING, OBSERVATION_MISSING, QUARANTINED, PARTIAL_RECOVERY, REDUCED_RESOLUTION,
@@ -97,6 +99,17 @@ public class QualifiedCandleReader {
                 var segment = segment(row);
                 var window = segment == null ? null : calendar.getSessionWindow(
                         time.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(), segment);
+                if (sessions != null) {
+                    try {
+                        var plan = sessions.at(time.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(),
+                                row.providerInstrumentToken(),id,cutoff);
+                        window = plan.hours();
+                        if (segment!=window.segment() || !plan.permits(start,start.plus(frame.getDuration())))
+                            return withheld(Coverage.INVALID,view.status(),SessionBuckets.check(window,frame,start),references);
+                    } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms missing) {
+                        return withheld(Coverage.MAPPING_MISSING,view.status(),SessionBuckets.Alignment.UNVERIFIED,references);
+                    }
+                }
                 var alignment = SessionBuckets.check(window, frame, start);
                 if (alignment != SessionBuckets.Alignment.FULL)
                     return withheld(Coverage.INVALID, view.status(), alignment, references);

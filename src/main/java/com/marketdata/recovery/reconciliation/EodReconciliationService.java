@@ -25,6 +25,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class EodReconciliationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(EodReconciliationService.class);
 
@@ -55,6 +57,13 @@ public class EodReconciliationService {
                 .atZone(MarketTimeConstants.IST_ZONE_ID).toInstant();
         Instant marketClose = date.atTime(MarketTimeConstants.REGULAR_SESSION_END)
                 .atZone(MarketTimeConstants.IST_ZONE_ID).toInstant();
+
+        if (sessions!=null) {
+            var plan=sessions.at(date,instrumentToken,null,Instant.now());
+            if (!plan.permits(plan.open(),plan.close())) throw new IllegalStateException("Unverified EOD session");
+            marketOpen=plan.open();
+            marketClose=plan.close();
+        }
 
         // 1. Load locally aggregated 1-minute candles from TimescaleDB
         List<CandleBar> localBars = candleRepository.findHistoricalRange(

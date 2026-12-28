@@ -174,6 +174,7 @@ class MarketDayIT {
             @Autowired DhanGateway gateway, @Autowired KiteMappingAuthority mappings, @Autowired HybridAuthority authority,
             @Autowired RedisQuoteCacheWriter cache, @Autowired JdbcTemplate db, @Autowired EmbeddedKafkaBroker broker,
             @Autowired ObjectMapper json) throws Exception {
+        syntheticSession(db);
         var expected=new TreeMap<String,Integer>();
         for(var p:List.of("25000","15","100.25","100.25","100.25","100.25")) {
             int i=expected.size();

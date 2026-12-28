@@ -48,6 +48,9 @@ public class KafkaDlqQuarantineHandler implements QuarantineHandler {
     private final FallbackDiskSpooler diskSpooler;
     private final AtomicLongArray lastReasonLogMillis = new AtomicLongArray(QualityViolationType.values().length);
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.marketdata.candle.reconstruction.ReviewStore reviews;
+
     public KafkaDlqQuarantineHandler(
             @Qualifier("durableKafkaTemplate") KafkaTemplate<String, Object> kafkaTemplate,
             KafkaTopicProperties topicProperties,
@@ -79,6 +82,14 @@ public class KafkaDlqQuarantineHandler implements QuarantineHandler {
                 canonicalId
         );
 
+        if (reviews != null) {
+            try { reviews.retain(envelope); }
+            catch (RuntimeException failure) {
+                // The immutable original still has to reach its existing DLQ/spool.
+                log.error("Quarantine {} unavailable for financial review ({})",
+                        envelope.quarantineId(),failure.getClass().getSimpleName());
+            }
+        }
         EventMetadata metadata = new EventMetadata(
                 envelope.quarantineId(),
                 EventType.QUALITY_QUARANTINE,

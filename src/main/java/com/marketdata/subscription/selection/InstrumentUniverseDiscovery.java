@@ -11,6 +11,8 @@ import java.util.*;
 
 @Component
 public class InstrumentUniverseDiscovery {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private final InstrumentResolver resolver;
 
@@ -23,8 +25,9 @@ public class InstrumentUniverseDiscovery {
     }
 
     public ContractDiscoveryResult discoverOptionsDetailed(String underlying, LocalDate asOfDate) {
+        LocalDate first = sessions==null ? asOfDate : sessions.firstLiveExpiry(asOfDate,java.time.Instant.now());
         List<DerivativeContract> found = resolver.getAvailableExpiries(underlying).stream()
-                .filter(expiry -> !expiry.isBefore(asOfDate))
+                .filter(expiry -> !expiry.isBefore(first))
                 .flatMap(expiry -> resolver.getActiveOptionChain(underlying, expiry).stream())
                 .filter(DerivativeContract::isOption)
                 .sorted(Comparator.comparingLong(DerivativeContract::instrumentToken))
@@ -37,9 +40,10 @@ public class InstrumentUniverseDiscovery {
     }
 
     public ContractDiscoveryResult discoverFuturesDetailed(String underlying, LocalDate asOfDate) {
+        LocalDate first = sessions==null ? asOfDate : sessions.firstLiveExpiry(asOfDate,java.time.Instant.now());
         List<DerivativeContract> found = resolver.getActiveFutures(underlying).stream()
                 .filter(DerivativeContract::isFuture)
-                .filter(contract -> !contract.expiryDate().isBefore(asOfDate))
+                .filter(contract -> !contract.expiryDate().isBefore(first))
                 .sorted(Comparator.comparingLong(DerivativeContract::instrumentToken))
                 .toList();
         return uniqueContracts(found);

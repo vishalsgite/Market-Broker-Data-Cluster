@@ -26,7 +26,7 @@ public class NseHolidayProvider implements ExchangeHolidayProvider {
      * {@link com.marketdata.calendar.scheduler.HolidaySyncScheduler} must be updated with a new
      * curated year (and this constant raised) once NSE publishes the following year's circular.
      */
-    private static final int MAX_CURATED_YEAR = 2025;
+    private static final int MAX_CURATED_YEAR = 2026;
 
     @Override
     public List<TradingHoliday> fetchOfficialHolidays(int year) {
@@ -96,8 +96,25 @@ public class NseHolidayProvider implements ExchangeHolidayProvider {
                 holidays.add(new TradingHoliday(LocalDate.of(2025, 10, 22), "Diwali-Balipratipada", allSegments, false));
                 holidays.add(new TradingHoliday(LocalDate.of(2025, 11, 5), "Gurunanak Jayanti", allSegments, false));
             }
+            case 2026 -> {
+                // NSE/FAOP/71777 plus NSE/FAOP/72262. Only NSE cash and F&O.
+                var scope = Set.of(MarketSegment.NSE_EQUITY, MarketSegment.NSE_FNO);
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-01-15"), "Municipal election", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-03-03"), "Holi", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-03-26"), "Ram Navami", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-03-31"), "Mahavir Jayanti", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-04-03"), "Good Friday", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-04-14"), "Ambedkar Jayanti", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-05-01"), "Maharashtra Day", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-05-28"), "Bakri Id", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-06-26"), "Muharram", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-09-14"), "Ganesh Chaturthi", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-10-20"), "Dussehra", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-11-10"), "Diwali Balipratipada", scope, false));
+                holidays.add(new TradingHoliday(LocalDate.parse("2026-11-24"), "Guru Nanak Jayanti", scope, false));
+            }
             default -> {
-                // Unreachable: callers only invoke this for year <= MAX_CURATED_YEAR (2024, 2025).
+                // Unreachable: callers only invoke this for year <= MAX_CURATED_YEAR (2024 to 2026).
             }
         }
         return holidays;
@@ -146,8 +163,16 @@ public class NseHolidayProvider implements ExchangeHolidayProvider {
                     "Diwali Muhurat Trading Session",
                     equityAndFno
             ));
+            case 2026 -> {
+                specials.add(new SpecialTradingSession(LocalDate.of(2026,2,1), LocalTime.of(9,0),
+                        LocalTime.of(9,15), LocalTime.of(15,30), "Budget session", equityAndFno,
+                        com.marketdata.calendar.model.SpecialSessionType.OTHER));
+                // NSE/FAOP/76940. Cash instruments require their own CAS identifier.
+                specials.add(new SpecialTradingSession(LocalDate.of(2026,11,8), LocalTime.of(14,5),
+                        LocalTime.of(14,20), LocalTime.of(15,40), "Muhurat", Set.of(MarketSegment.NSE_FNO)));
+            }
             default -> {
-                // Unreachable: callers only invoke this for year <= MAX_CURATED_YEAR (2024, 2025).
+                // Unreachable: callers only invoke this for year <= MAX_CURATED_YEAR (2024 to 2026).
             }
         }
         return specials;

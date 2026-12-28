@@ -30,6 +30,8 @@ import java.util.UUID;
  */
 @Service
 public class HistoricalCoverageGapDetectionService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(HistoricalCoverageGapDetectionService.class);
 
@@ -72,19 +74,21 @@ public class HistoricalCoverageGapDetectionService {
             CoverageSource source, UUID sourceJobId
     ) {
         MarketSegment segment = isDerivative ? MarketSegment.NSE_FNO : MarketSegment.NSE_EQUITY;
-        if (!tradingDayCalculator.isTradingDay(tradingDate, segment)) {
+        if (sessions==null && !tradingDayCalculator.isTradingDay(tradingDate, segment)) {
             return null;
         }
 
-        TradingSessionWindow session = tradingCalendarService.getSessionWindow(tradingDate, segment);
+        var scope = scope(instrumentToken, tradingDate, segment);
+        TradingSessionWindow session = scope == null ? tradingCalendarService.getSessionWindow(tradingDate, segment) : scope.hours();
         if (!session.isTradingDay()) return null;
         CandleDayCount dayCount = ledgerRepository.countCandlesForDay(instrumentToken, timeframe, tradingDate);
 
-        var grid = compare(session, timeframe, dayCount);
+        var grid = compare(session, timeframe, dayCount, Instant.MIN, Instant.MAX, scope);
         int expectedCandleCount = grid.expected();
         CoverageStatus status;
         if (dayCount.candleCount() == 0) {
-            status = CoverageStatus.MISSING;
+            // Completeness refers only to scheduled coordinates. No bar or trade is inferred.
+            status = expectedCandleCount==0 && grid.enumerated() ? CoverageStatus.COMPLETE : CoverageStatus.MISSING;
         } else if (grid.complete()) {
             status = CoverageStatus.COMPLETE;
         } else {
@@ -170,11 +174,11 @@ public class HistoricalCoverageGapDetectionService {
     // The grid describes bucket starts only. It cannot prove trade coverage,
     // original availability, provider authority or a truncated bar's duration.
     static Grid compare(TradingSessionWindow session, TimeFrame timeframe, CandleDayCount observed) {
-        return compare(session, timeframe, observed, Instant.MIN, Instant.MAX);
+        return compare(session, timeframe, observed, Instant.MIN, Instant.MAX, null);
     }
 
     private static Grid compare(TradingSessionWindow session, TimeFrame timeframe, CandleDayCount observed,
-                                Instant from, Instant to) {
+                                Instant from, Instant to, com.marketdata.calendar.service.ContractSessions.Schedule scope) {
         var day = session.date();
         var open = day.atTime(session.tradingStart()).atZone(IST_ZONE_ID).toInstant();
         var close = day.atTime(session.tradingEnd()).atZone(IST_ZONE_ID).toInstant();
@@ -186,6 +190,22 @@ public class HistoricalCoverageGapDetectionService {
             for (var t = open; t.isBefore(close); t = t.plus(timeframe.getDuration())) missing.add(t);
         }
         missing.removeIf(t -> t.isBefore(from) || !t.isBefore(to));
+        boolean uncertain = false;
+        if (scope != null && (scope.uncertainFrom()!=null || !scope.exceptions().isEmpty())) {
+            for (var it=missing.iterator(); it.hasNext();) {
+                var t=it.next();
+                var end=t.plus(timeframe.getDuration());
+                if (timeframe==TimeFrame.ONE_DAY) t=open;
+                switch (scope.status(t, end.isAfter(close) || timeframe==TimeFrame.ONE_DAY ? close : end)) {
+                    case HALTED, CONFIRMED_NO_TRADE -> it.remove();
+                    case UNCERTAIN, CLOSED -> {
+                        uncertain=true;
+                        if (scope.uncertainFrom()!=null && !t.isBefore(scope.uncertainFrom())) it.remove();
+                    }
+                    default -> { }
+                }
+            }
+        }
         int expected = missing.size();
         var seen = new HashSet<Instant>();
         var duplicates = new ArrayList<Instant>();
@@ -195,7 +215,7 @@ public class HistoricalCoverageGapDetectionService {
             else if (!missing.remove(t)) unexpected.add(t);
         }
         return new Grid(expected, List.copyOf(missing), List.copyOf(duplicates), List.copyOf(unexpected),
-                observed.coordinates().size() == observed.candleCount());
+                !uncertain && observed.coordinates().size() == observed.candleCount());
     }
 
     /**
@@ -203,17 +223,29 @@ public class HistoricalCoverageGapDetectionService {
      * chunk against the dated open before writing any row. Off-session evidence and
      * daily provider conventions still require separate coverage qualification.
      */
+    private com.marketdata.calendar.service.ContractSessions.Schedule scope(long token, LocalDate day, MarketSegment segment) {
+        if (sessions == null) return null;
+        var s = sessions.at(day,token,null,Instant.now());
+        if (s.hours().segment()!=segment) throw new IllegalArgumentException("Contract and segment disagree");
+        return s;
+    }
+
     public void validateIntradayOrigins(BackfillJobProgress job, List<HistoricalCandleRecord> candles) {
         var frame = TimeFrame.fromCode(job.interval().getTimeFrameCode());
         if (frame == TimeFrame.ONE_DAY) return;
         var segment = job.derivative() ? MarketSegment.NSE_FNO : MarketSegment.NSE_EQUITY;
         TradingSessionWindow session = null;
+        com.marketdata.calendar.service.ContractSessions.Schedule contract = null;
         for (var candle : candles) {
             var start = candle.bucketStartTime();
             var date = start.atZone(IST_ZONE_ID).toLocalDate();
             if (session == null || !session.date().equals(date)) {
-                session = tradingCalendarService.getSessionWindow(date, segment);
+                contract = scope(job.instrumentToken(),date,segment);
+                session = contract == null ? tradingCalendarService.getSessionWindow(date, segment) : contract.hours();
             }
+            if (contract != null && !contract.permits(start, candle.bucketEndTime().isAfter(contract.close())
+                    ? contract.close() : candle.bucketEndTime()))
+                throw new IllegalArgumentException("Outside authorized session at " + start);
             if (SessionBuckets.check(session, frame, start) == SessionBuckets.Alignment.MISALIGNED) {
                 throw new IllegalArgumentException("MISALIGNED historical candle at " + start + " for " + frame);
             }
@@ -230,13 +262,14 @@ public class HistoricalCoverageGapDetectionService {
                 java.util.stream.Collectors.groupingBy(t -> t.atZone(IST_ZONE_ID).toLocalDate()));
         List<CoverageLedgerEntry> gaps = new ArrayList<>();
         for (var day = first; !day.isAfter(last); day = day.plusDays(1)) {
-            if (!tradingDayCalculator.isTradingDay(day, segment)) continue;
-            var session = tradingCalendarService.getSessionWindow(day, segment);
+            if (sessions==null && !tradingDayCalculator.isTradingDay(day, segment)) continue;
+            var contract = scope(job.instrumentToken(),day,segment);
+            var session = contract == null ? tradingCalendarService.getSessionWindow(day, segment) : contract.hours();
             if (!session.isTradingDay()) continue;
             var coordinates = byDay.remove(day);
             var rows = coordinates == null ? CandleDayCount.EMPTY : CandleDayCount.observed(coordinates);
-            var grid = compare(session, timeframe, rows, job.startTime(), job.endTime());
-            if (grid.complete() || (grid.expected() == 0 && rows.candleCount() == 0)) continue;
+            var grid = compare(session, timeframe, rows, job.startTime(), job.endTime(), contract);
+            if (grid.complete() || (grid.enumerated() && grid.expected() == 0 && rows.candleCount() == 0)) continue;
             gaps.add(new CoverageLedgerEntry(job.instrumentToken(), job.tradingSymbol(), timeframe, day,
                     job.derivative(), rows.candleCount(), grid.expected(),
                     rows.candleCount() == 0 ? CoverageStatus.MISSING : CoverageStatus.PARTIAL,

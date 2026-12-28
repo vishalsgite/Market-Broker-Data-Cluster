@@ -20,6 +20,8 @@ import java.util.Map;
 
 @Component
 public class InMemoryCandleAggregator implements CandleAggregator {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(InMemoryCandleAggregator.class);
 
@@ -64,6 +66,16 @@ public class InMemoryCandleAggregator implements CandleAggregator {
                     || tick.exchangeTimestamp().isBefore(cutoff.minusMillis(exchangeBudgetMillis))) return;
         }
         Instant eventTime = tick.exchangeTimestamp() != null ? tick.exchangeTimestamp() : tick.systemIngressTimestamp();
+        Instant continuousFrom=null;
+        if (sessions != null) {
+            var day=eventTime.atZone(com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID).toLocalDate();
+            try {
+                var scope=sessions.at(day,tick.instrumentToken(),null,clock.instant());
+                var start=eventTime.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+                if (!scope.permits(start,start.plusSeconds(60))) return;
+                continuousFrom=scope.continuousFrom(start);
+            } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms missing) { return; }
+        }
         TimeFrame baseFrame = TimeFrame.ONE_MINUTE;
 
         Instant bucketStart = bucketResolver.resolveFloorBucket(eventTime, baseFrame);
@@ -71,7 +83,7 @@ public class InMemoryCandleAggregator implements CandleAggregator {
 
         CandleKey key = new CandleKey(tick.instrumentToken(), bucketStart, baseFrame);
         Instant currentMinuteFloor = bucketResolver.resolveFloorBucket(clock.instant(), baseFrame);
-        if (!candleBuffer.recordTick(key, bucketEnd, currentMinuteFloor, eventTime, tick))
+        if (!candleBuffer.recordTick(key, bucketEnd, currentMinuteFloor, eventTime, tick,continuousFrom))
             lateTickHandler.handleLateArrivingTick(tick, key);
     }
 
@@ -90,7 +102,21 @@ public class InMemoryCandleAggregator implements CandleAggregator {
                     || bucket.getBucketEndTime().equals(watermarkThreshold));
 
             if (matchesTimeFrame && reachesWatermark) {
-                CandleBar closedBar = candleBuffer.close(key, bucket, validator::validateOrThrow).orElse(null);
+                Instant continuousFrom=null;
+                boolean permitted=true;
+                if (sessions!=null) {
+                    var start=key.bucketStartTime();
+                    var day=start.atZone(com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID).toLocalDate();
+                    try {
+                        var plan=sessions.at(day,key.instrumentToken(),null,clock.instant());
+                        permitted=plan.permits(start,bucket.getBucketEndTime());
+                        continuousFrom=plan.continuousFrom(start);
+                    } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms unavailable) {
+                        permitted=false;
+                    }
+                }
+                CandleBar closedBar = candleBuffer.close(key, bucket, validator::validateOrThrow,permitted,continuousFrom)
+                        .orElse(null);
                 if (closedBar == null) continue;
                 finalizedBars.add(closedBar);
 

@@ -24,6 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class DynamicAtmOptionStrategy implements SubscriptionStrategy {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private final Map<String, BigDecimal> latestUnderlyingPrices = new ConcurrentHashMap<>();
     private final InstrumentResolver instrumentResolver;
@@ -74,7 +76,9 @@ public class DynamicAtmOptionStrategy implements SubscriptionStrategy {
         BigDecimal spot = spotKey == null ? null : latestUnderlyingPrices.get(spotKey.toUpperCase(Locale.ROOT));
         if (spot == null) return;
 
-        LocalDate today = LocalDate.now(MarketTimeConstants.IST_ZONE_ID);
+        var now=java.time.Instant.now();
+        var day=now.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
+        LocalDate today = sessions==null ? day : sessions.firstLiveExpiry(day,now);
         Optional<LocalDate> expiry = instrumentResolver.getAvailableExpiries(underlying).stream()
                 .filter(date -> !date.isBefore(today))
                 .min(Comparator.naturalOrder());

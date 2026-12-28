@@ -34,6 +34,8 @@ import java.util.UUID;
 @Service
 @ConditionalOnProperty(prefix = "marketdata.candle", name = "committed-reconstruction", havingValue = "true")
 public class CommittedCandleReconstruction {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
     static final String REASON = "COMMITTED_TICK_RECONSTRUCTION";
     private static final Optional<String> INSUFFICIENT =
             Optional.of("Insufficient committed evidence or incompatible candle identity");
@@ -104,18 +106,29 @@ public class CommittedCandleReconstruction {
         var date = key.bucket().atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
         Instant sessionStart = date.atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
         Instant sessionEnd = date.plusDays(1).atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
+        com.marketdata.calendar.service.ContractSessions.Schedule plan;
+        try {
+            plan = sessions == null ? null : sessions.at(date,key.token(),key.canonicalId(),now);
+        } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms missing) {
+            return Optional.of("UNRESOLVED_SESSION");
+        }
+        if (plan != null) {
+            if (!plan.permits(key.bucket(),key.bucket().plusSeconds(60))) return Optional.of("WITHHELD_SESSION");
+            sessionStart = plan.open();
+            sessionEnd = plan.close();
+        }
         var starts = new ArrayList<Instant>();
         starts.add(key.bucket());
         store.followingVolume(key, key.bucket().plusSeconds(60), sessionEnd)
                 .map(t -> buckets.resolveFloorBucket(t, TimeFrame.ONE_MINUTE))
-                .filter(t -> !t.plusSeconds(60).isAfter(now)).ifPresent(starts::add);
+                .filter(t -> !t.plusSeconds(60).isAfter(now) && (plan==null || plan.permits(t,t.plusSeconds(60)))).ifPresent(starts::add);
         var changes = new ArrayList<Change>();
         for (Instant start : starts) {
             var observations = store.observations(key, start, start.plusSeconds(60));
             if (observations.isEmpty()) return INSUFFICIENT;
             String authority = observations.getFirst().authority();
             if (observations.stream().anyMatch(row -> !java.util.Objects.equals(authority, row.authority()))) return INSUFFICIENT;
-            var previous = store.priorVolume(key, sessionStart, start, authority);
+            var previous = store.priorVolume(key, plan==null?sessionStart:plan.continuousFrom(start), start, authority);
             if (!validCounters(observations, previous)) return INSUFFICIENT;
             CandleBar candidate = computeMinute(key.token(), start, observations, previous, now);
             var change = prepare(key, candidate);
@@ -133,9 +146,12 @@ public class CommittedCandleReconstruction {
 
         var minuteChanges = List.copyOf(changes);
         for (TimeFrame frame : rollups) {
-            for (Instant start : starts.stream().flatMap(t -> buckets.rollupStart(t, frame).stream()).distinct().toList()) {
+            for (Instant start : starts.stream().flatMap(t -> (plan==null
+                    ? buckets.rollupStart(t, frame) : com.marketdata.candle.builder.TimeFrameBucketResolver.rollupStart(
+                    t,frame,new com.marketdata.historical.derivation.DerivationSessionBoundaryResolver.SessionBoundary(
+                            plan.open(),plan.close()))).stream()).distinct().toList()) {
                 Instant end = start.plus(frame.getDuration());
-                if (end.isAfter(now)) continue;
+                if (end.isAfter(now) || plan!=null && !plan.permits(start,end)) continue;
                 var constituents = new java.util.TreeMap<Instant, CandleBar>();
                 for (CandleBar candle : store.constituents(key, start, end)) {
                     constituents.put(candle.bucketStartTime(), candle);

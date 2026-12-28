@@ -29,6 +29,8 @@ import java.util.Optional;
  */
 @Service
 public class DerivationOrchestrationService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(DerivationOrchestrationService.class);
 
@@ -182,6 +184,13 @@ public class DerivationOrchestrationService {
             for (LocalDate date = fromDate; !date.isAfter(toDate); date = date.plusDays(1)) {
                 Optional<DerivationSessionBoundaryResolver.SessionBoundary> boundary =
                         sessionBoundaryResolver.resolve(date, segment);
+                if (sessions!=null) {
+                    var plan=sessions.at(date,null,java.util.UUID.fromString(instrumentId),java.time.Instant.now());
+                    if (!plan.hours().isTradingDay()) continue;
+                    if (plan.hours().segment()!=segment || !plan.permits(plan.open(),plan.close()))
+                        throw new IllegalStateException("Incomplete session authority for derivation");
+                    boundary=Optional.of(new DerivationSessionBoundaryResolver.SessionBoundary(plan.open(),plan.close()));
+                }
                 if (boundary.isEmpty()) {
                     continue;
                 }

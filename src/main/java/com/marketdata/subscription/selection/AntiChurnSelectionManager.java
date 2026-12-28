@@ -14,6 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class AntiChurnSelectionManager {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private final SelectionProperties properties;
     private final Map<String, ObservationState> additions = new ConcurrentHashMap<>();
@@ -128,7 +130,7 @@ public class AntiChurnSelectionManager {
                 continue;
             }
             if (proposedIdentities.contains(record.contractIdentity())) continue;
-            if (record.expiry() != null && record.expiry().isBefore(today)) continue;
+            if (record.expiry() != null && record.expiry().isBefore(sessions==null ? today : sessions.firstLiveExpiry(today,now))) continue;
             SubscriptionTarget sameTokenProposal = proposed.stream()
                     .filter(target -> target.instrumentToken() == record.instrumentToken())
                     .findFirst().orElse(null);

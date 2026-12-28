@@ -176,6 +176,9 @@ class DhanWireTest {
                     null,null,null,HybridPolicy.Book.ASSIGNED,Duration.ofMinutes(1),false);
             var authority=mock(HybridAuthority.class,CALLS_REAL_METHODS);
             assertTrue(validSide(authority,rule,ask));
+            var beforeResume=Instant.parse(ask.path("receipt").asText()).plusNanos(1);
+            assertEquals(Boolean.FALSE, ReflectionTestUtils.invokeMethod(authority,"side",JSON.createObjectNode(),
+                    "ASK",Optional.of(ask),20,beforeResume,rule,beforeResume));
             var levels=(ArrayNode)ask.at("/data/levels");
             assertEquals(20,levels.size());
             for (int i=0;i<20;i++) {
@@ -357,7 +360,8 @@ class DhanWireTest {
     }
 
     private static boolean validSide(HybridAuthority authority,HybridPolicy.Rule rule,JsonNode side) {
+        var received=Instant.parse(side.path("receipt").asText());
         return Boolean.TRUE.equals(ReflectionTestUtils.invokeMethod(authority,"side",JSON.createObjectNode(),
-                "ASK",Optional.of(side),20,Instant.parse(side.path("receipt").asText()),rule));
+                "ASK",Optional.of(side),20,received,rule,received));
     }
 }

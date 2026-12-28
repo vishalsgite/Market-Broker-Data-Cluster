@@ -19,11 +19,23 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/calendar")
 public class TradingCalendarController {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private final TradingCalendarService calendarService;
 
     public TradingCalendarController(TradingCalendarService calendarService) {
         this.calendarService = calendarService;
+    }
+
+    @GetMapping("/contract/{canonical}")
+    public com.marketdata.calendar.service.ContractSessions.Schedule contract(
+            @PathVariable java.util.UUID canonical, @RequestParam long token, @RequestParam LocalDate date,
+            @RequestParam java.time.Instant cutoff) {
+        try { return sessions.at(date,token,canonical,cutoff); }
+        catch (com.marketdata.calendar.service.ContractSessions.MissingTerms e) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,e.getMessage());
+        }
     }
 
     @GetMapping("/status/{segment}")

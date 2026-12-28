@@ -44,6 +44,10 @@ public class TimeFrameBucketResolver {
             window = new SessionBoundary(day.atTime(regular.standardTradingStart()).atZone(IST_ZONE_ID).toInstant(),
                     day.atTime(regular.standardTradingEnd()).atZone(IST_ZONE_ID).toInstant());
         }
+        return rollupStart(minute,frame,window);
+    }
+
+    public static Optional<Instant> rollupStart(Instant minute, TimeFrame frame, SessionBoundary window) {
         if (minute.isBefore(window.sessionStart()) || !minute.isBefore(window.sessionEnd())) return Optional.empty();
         var elapsed = java.time.Duration.between(window.sessionStart(), minute);
         if (elapsed.getNano() != 0 || elapsed.getSeconds() % 60 != 0) return Optional.empty();

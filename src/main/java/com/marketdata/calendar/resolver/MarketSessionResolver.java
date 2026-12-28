@@ -41,7 +41,7 @@ public class MarketSessionResolver {
             LocalTime effectivePreOpenStart = spec.preOpenStart() != null ? spec.preOpenStart() : spec.regularTradingStart();
             if (time.isBefore(effectivePreOpenStart)) return MarketSessionState.CLOSED;
             if (time.isBefore(spec.regularTradingStart())) return MarketSessionState.PRE_OPEN;
-            if (!time.isAfter(spec.regularTradingEnd())) {
+            if (time.isBefore(spec.regularTradingEnd())) {
                 // An EARLY_CLOSURE session is still a standard daytime trading session, merely
                 // shortened -- it must report REGULAR_TRADING (KI-17), not the SPECIAL_SESSION
                 // state reserved for genuinely non-standard sessions such as Muhurat trading.
@@ -53,8 +53,7 @@ public class MarketSessionResolver {
         }
 
         // Standard Schedule Execution
-        MarketTimingConfig config = (segment == MarketSegment.NSE_FNO) ?
-                MarketTimingConfig.defaultNseFno() : MarketTimingConfig.defaultNseEquity();
+        MarketTimingConfig config = com.marketdata.calendar.service.NseSchedule.hours(date, segment);
 
         if (time.isBefore(config.standardPreOpenStart())) {
             return MarketSessionState.CLOSED;
@@ -65,7 +64,7 @@ public class MarketSessionResolver {
         if (time.isBefore(config.standardTradingStart())) {
             return MarketSessionState.PRE_OPEN_BUFFER;
         }
-        if (!time.isAfter(config.standardTradingEnd())) {
+        if (time.isBefore(config.standardTradingEnd())) {
             return MarketSessionState.REGULAR_TRADING;
         }
         if (!time.isAfter(config.standardPostCloseEnd())) {

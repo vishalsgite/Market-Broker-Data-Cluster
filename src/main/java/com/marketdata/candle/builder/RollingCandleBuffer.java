@@ -30,13 +30,13 @@ public class RollingCandleBuffer {
     // Latest finalized closed candle per instrument token
     private final Map<Long, CandleBar> lastFinalizedCandles = new ConcurrentHashMap<>(4096);
 
-    private record Owner(LocalDate day, String provider, UUID generation, UUID master) {
-        static Owner of(Instant start, NormalizedTick tick) {
+    private record Owner(LocalDate day, String provider, UUID generation, UUID master, Instant continuousFrom) {
+        static Owner of(Instant start, NormalizedTick tick, Instant continuousFrom) {
             var wire = tick == null ? null : tick.wireObservation();
             var delivery = wire == null ? null : wire.delivery();
             return new Owner(start.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(),
                     delivery == null ? null : delivery.provider(), delivery == null ? null : delivery.generation(),
-                    wire == null ? null : wire.masterVersion());
+                    wire == null ? null : wire.masterVersion(),continuousFrom);
         }
     }
 
@@ -59,7 +59,7 @@ public class RollingCandleBuffer {
         var key = new CandleKey(token, start, frame);
         Series history = series(key);
         synchronized (history) {
-            return open(history, key, end, Owner.of(start, null));
+            return open(history, key, end, Owner.of(start, null,null));
         }
     }
 
@@ -84,12 +84,17 @@ public class RollingCandleBuffer {
 
     /** Returns false only for a closed or unopenable late bucket. Never calls external handlers under lock. */
     public boolean recordTick(CandleKey key, Instant end, Instant floor, Instant eventTime, NormalizedTick tick) {
+        return recordTick(key,end,floor,eventTime,tick,null);
+    }
+
+    public boolean recordTick(CandleKey key, Instant end, Instant floor, Instant eventTime, NormalizedTick tick,
+                              Instant continuousFrom) {
         Series history = series(key);
         synchronized (history) {
             var start = key.bucketStartTime();
             if (history.closedThrough != null && !start.isAfter(history.closedThrough)) return false;
             if (start.isBefore(floor) && !history.open.containsKey(start)) return false;
-            var owner = Owner.of(start, tick);
+            var owner = Owner.of(start, tick,continuousFrom);
             var bucket = open(history, key, end, owner);
             if (!bucket.tryUpdateWithTick(tick.lastPrice(), tick.totalVolume(), tick.openInterest(),
                     eventTime, tick.systemIngressTimestamp(),
@@ -117,10 +122,26 @@ public class RollingCandleBuffer {
     /** Finalize under the same series lock as successor rebasing. Concurrent sweeps publish once. */
     public Optional<CandleBar> close(CandleKey key, MutableCandleBucket expected,
                                      java.util.function.Consumer<CandleBar> validate) {
+        return close(key,expected,validate,true,null);
+    }
+
+    public Optional<CandleBar> close(CandleKey key, MutableCandleBucket expected,
+                                     java.util.function.Consumer<CandleBar> validate,
+                                     boolean permitted, Instant continuousFrom) {
         var history = series(key);
         synchronized (history) {
             if (activeBuckets.get(key) != expected || !key.bucketStartTime().equals(history.open.firstKey()))
                 return Optional.empty();
+            // A newly known halt can invalidate an open candidate and its counter lineage.
+            // Source observations remain immutable for reviewed reconstruction.
+            if (!permitted || !java.util.Objects.equals(continuousFrom,history.open.firstEntry().getValue().owner.continuousFrom)) {
+                history.open.pollFirstEntry();
+                history.previous = null;
+                history.closingVolume = -1;
+                history.closedThrough = key.bucketStartTime();
+                activeBuckets.remove(key,expected);
+                return Optional.empty();
+            }
             CandleBar bar = expected.toImmutable(true);
             validate.accept(bar);
             archiveAndEvict(key, bar);

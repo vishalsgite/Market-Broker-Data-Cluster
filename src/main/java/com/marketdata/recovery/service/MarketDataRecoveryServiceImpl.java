@@ -30,6 +30,8 @@ import java.util.Optional;
 
 @Service
 public class MarketDataRecoveryServiceImpl implements MarketDataRecoveryService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataRecoveryServiceImpl.class);
 
@@ -73,8 +75,8 @@ public class MarketDataRecoveryServiceImpl implements MarketDataRecoveryService 
         }
 
         Instant now = clock.instant();
-        LocalDate today = LocalDate.now(MarketTimeConstants.IST_ZONE_ID);
-        Instant todayMarketOpen = today.atTime(MarketTimeConstants.REGULAR_SESSION_START)
+        LocalDate today = now.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate();
+        Instant defaultOpen = today.atTime(MarketTimeConstants.REGULAR_SESSION_START)
                 .atZone(MarketTimeConstants.IST_ZONE_ID).toInstant();
 
         List<SubscriptionRecord> activeSubs = subscriptionRepository.findAllActive();
@@ -82,13 +84,23 @@ public class MarketDataRecoveryServiceImpl implements MarketDataRecoveryService 
             long token = sub.instrumentToken();
             Optional<StreamCheckpoint> cpOpt = checkpointManager.getCheckpoint(token);
 
+            Instant todayMarketOpen, until;
+            try {
+                var plan=sessions==null ? null : sessions.at(today,token,null,now);
+                if (plan!=null && !plan.hours().isTradingDay()) continue;
+                todayMarketOpen=plan==null ? defaultOpen : plan.open();
+                until=plan==null || now.isBefore(plan.close()) ? now : plan.close();
+            } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms missing) {
+                log.warn("Unresolved startup session for {}",token);
+                continue;
+            }
             Instant gapStart = cpOpt.map(StreamCheckpoint::lastTickTime)
                     .filter(t -> t.isAfter(todayMarketOpen))
                     .orElse(todayMarketOpen);
 
-            if (now.isAfter(gapStart.plusSeconds(60))) {
+            if (until.isAfter(gapStart.plusSeconds(60))) {
                 log.info("Startup gap detected for token {}: [{} -> {}]", token, gapStart, now);
-                gapDetectionService.recoverTokenGap(token, gapStart, now, "STARTUP_RECOVERY");
+                gapDetectionService.recoverTokenGap(token, gapStart, until, "STARTUP_RECOVERY");
             }
         }
     }

@@ -29,6 +29,8 @@ import static com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID;
 @Component
 @Conditional(DhanAcquisition.class)
 public final class DhanGateway implements org.springframework.boot.actuate.health.HealthIndicator {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
     private final ApplicationProperties.Dhan config;
     private final LiveGatewayOwnership owner;
     private final DhanSettings settings;
@@ -183,9 +185,12 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             var download = hybrid ? master.download() : null;
             var rows = hybrid ? download.rows() : master.downloadRoster();
             if (hybrid && download.run() == null) throw new IllegalStateException("Missing Dhan master evidence");
+            var first=sessions==null ? day : sessions.firstLiveExpiry(day,clock.instant());
+            var eligible=rows.stream().filter(e -> e.attributes().expiryDate()==null
+                    || !e.attributes().expiryDate().isBefore(first)).toList();
             var roster = store.install(() -> {
                 if (hybrid) store.requireRun(download.run(),day,rows.size());
-                var candidate = new DhanRoster(settings,day,rows,mappings::registerMapping);
+                var candidate = new DhanRoster(settings,day,eligible,mappings::registerMapping);
                 candidate.bind(credential);
                 candidate.qualify(owner.companion());
                 long maxKeys = candidate.plan(null).size() + 2L*candidate.expiries.size()
@@ -235,6 +240,14 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
                 retire();
             }
             return;
+        }
+        if (current!=null && sessions!=null && current.day.equals(today())
+                && current.all.values().stream().anyMatch(b->current.day.equals(b.instrument().expiryDate()))
+                && sessions.firstLiveExpiry(current.day,clock.instant()).isAfter(current.day)) {
+            interrupted();
+            retire();
+            retryAt=null;
+            reload.set(true);
         }
         var session=auth.current();
         if (current!=null && session.filter(current::accepts).isEmpty()) {

@@ -36,6 +36,8 @@ import java.util.UUID;
  */
 @Component
 public class StalePartitionReprocessingScheduler {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(StalePartitionReprocessingScheduler.class);
 
@@ -201,6 +203,12 @@ public class StalePartitionReprocessingScheduler {
             var start = day.atStartOfDay(zone);
             return CanonicalInstrumentIdResolver.interval(canonicalInstrumentIdResolver, provider,
                     partition.instrumentToken(), start.toInstant(), start.plusDays(1).toInstant());
+        }
+        if (sessions!=null) {
+            var plan=sessions.at(day,partition.instrumentToken(),null,java.time.Instant.now());
+            if (!plan.permits(plan.open(),plan.close())) return Optional.empty();
+            return CanonicalInstrumentIdResolver.interval(canonicalInstrumentIdResolver,provider,partition.instrumentToken(),
+                    plan.open(),plan.close()).filter(plan.canonical().toString()::equals);
         }
         var matches = new java.util.HashSet<String>();
         for (var segment : MarketSegment.values()) {

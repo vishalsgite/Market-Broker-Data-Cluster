@@ -25,6 +25,25 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 class InMemoryCandleAggregatorTest {
 
+    @Test void haltLearnedBeforeWatermarkWithholdsPreviouslyOpenBucket() {
+        var start=Instant.parse("2026-12-08T04:15:00Z");
+        var at=start.plusSeconds(1);
+        var buffer=new RollingCandleBuffer();
+        var publisher=mock(ApplicationEventPublisher.class);
+        var agg=new InMemoryCandleAggregator(new TimeFrameBucketResolver(),buffer,mock(CandleIntegrityValidator.class),
+                mock(LateTickHandler.class),publisher,Clock.fixed(at,ZoneOffset.UTC));
+        var sessions=mock(com.marketdata.calendar.service.ContractSessions.class);
+        var schedule=mock(com.marketdata.calendar.service.ContractSessions.Schedule.class);
+        when(sessions.at(java.time.LocalDate.of(2026,12,8),501L,null,at)).thenReturn(schedule);
+        when(schedule.permits(start,start.plusSeconds(60))).thenReturn(true,false);
+        org.springframework.test.util.ReflectionTestUtils.setField(agg,"sessions",sessions);
+        agg.processTick(tick(at,101L));
+        assertEquals(1,buffer.getAllActiveBuckets().size());
+        assertEquals(0,agg.finalizeClosedBuckets(start.plusSeconds(60),TimeFrame.ONE_MINUTE).size());
+        assertEquals(0,buffer.getAllActiveBuckets().size());
+        verifyNoInteractions(publisher);
+    }
+
     @Test
     void lateArrivingTickUpdatesStillOpenPreviousMinuteBucket() {
         Instant bucketStart = Instant.parse("2026-11-11T07:09:00Z");

@@ -23,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class MultiTimeFrameAggregator {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.calendar.service.ContractSessions sessions;
 
     private static final Logger log = LoggerFactory.getLogger(MultiTimeFrameAggregator.class);
     private static final Duration ONE_MINUTE_DURATION = Duration.ofMinutes(1);
@@ -68,7 +70,18 @@ public class MultiTimeFrameAggregator {
     }
 
     private synchronized void rollUpToHigherFrame(CandleBar bar1m, TimeFrame targetFrame) {
-        var start = bucketResolver.rollupStart(bar1m.bucketStartTime(), targetFrame);
+        var t=bar1m.bucketStartTime();
+        java.util.Optional<Instant> start;
+        if (sessions == null) start=bucketResolver.rollupStart(t,targetFrame);
+        else {
+            try {
+                var plan=sessions.at(t.atZone(com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID).toLocalDate(),
+                        bar1m.instrumentToken(),null,Instant.now());
+                start=com.marketdata.candle.builder.TimeFrameBucketResolver.rollupStart(t,targetFrame,
+                        new com.marketdata.historical.derivation.DerivationSessionBoundaryResolver.SessionBoundary(
+                                plan.open(),plan.close())).filter(s->plan.permits(s,s.plus(targetFrame.getDuration())));
+            } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms missing) { return; }
+        }
         if (start.isEmpty()) return;
         Instant higherStart = start.get();
         Instant higherEnd = higherStart.plus(targetFrame.getDuration());

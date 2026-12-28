@@ -211,6 +211,13 @@ class DhanAcquisitionTest {
             beans.registerSingleton("wsHttpClient",http);
             beans.registerSingleton("mapper",JSON);
             beans.registerSingleton("db",db);
+            var calendarStore=mock(com.marketdata.calendar.repository.TradingCalendarRepository.class);
+            var days=new com.marketdata.calendar.resolver.TradingDayCalculator(calendarStore);
+            var calendar=new com.marketdata.calendar.service.TradingCalendarServiceImpl(
+                    calendarStore,null,days,null,new com.marketdata.calendar.resolver.MarketSessionResolver(days,calendarStore),
+                    null,Clock.systemUTC());
+            beans.registerSingleton("contractSessions",new com.marketdata.calendar.service.ContractSessions(
+                    calendar,calendarStore,db,Set.of("ROOT")));
             beans.registerSingleton("transactionManager",
                     new org.springframework.jdbc.datasource.DataSourceTransactionManager(db.getDataSource()));
             ctx.register(Transactions.class);

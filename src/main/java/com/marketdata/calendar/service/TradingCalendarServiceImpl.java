@@ -59,7 +59,7 @@ public class TradingCalendarServiceImpl implements TradingCalendarService {
 
     @PostConstruct
     public void init() {
-        ZonedDateTime now = ZonedDateTime.now(clock.getZone());
+        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(MarketSessionResolver.IST_ZONE);
         syncAnnualHolidays(now.getYear());
 
         // Initialize state cache
@@ -72,7 +72,7 @@ public class TradingCalendarServiceImpl implements TradingCalendarService {
 
     @Override
     public MarketSessionState getCurrentSessionState(MarketSegment segment) {
-        ZonedDateTime now = ZonedDateTime.now(clock.getZone());
+        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(MarketSessionResolver.IST_ZONE);
         MarketSessionState currentState = sessionResolver.resolveCurrentState(now, segment);
         MarketSessionState previousState = lastKnownStates.put(segment, currentState);
 
@@ -107,8 +107,7 @@ public class TradingCalendarServiceImpl implements TradingCalendarService {
                 date.atStartOfDay(MarketSessionResolver.IST_ZONE), segment
         );
 
-        MarketTimingConfig cfg = (segment == MarketSegment.NSE_FNO) ?
-                MarketTimingConfig.defaultNseFno() : MarketTimingConfig.defaultNseEquity();
+        MarketTimingConfig cfg = com.marketdata.calendar.service.NseSchedule.hours(date, segment);
 
         // Historical/live derivation (see DerivationSessionBoundaryResolver) consumes this window
         // directly as the session bounds for candle aggregation; it must reflect the actual special

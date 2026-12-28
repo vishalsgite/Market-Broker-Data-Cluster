@@ -51,6 +51,23 @@ class HybridSelectionTest {
         assertEquals(who,p.source());
         assertEquals(expected,p.number(PRICE).intValueExact());
     }
+    @Test void resumeDoesNotReadAStillFreshHaltedPacketOrRefreshItsTradeClock() {
+        var during=full(KITE,1,3,3,109,111);
+        var day=during.scope().session();
+        var start=T.plusSeconds(4);
+        var left=HybridAuthority.inSession(feed(during),day,start);
+        var delayed=full(DHAN,2,4,3,112,112);
+        var right=HybridAuthority.inSession(feed(delayed),day,start);
+        var current=step(State.EMPTY,4,left,right);
+        assertNull(current.selected().get(Product.PRICE));
+        assertNull(current.selected().get(Product.VOLUME));
+        assertEquals(5000000,current.selected().get(Product.OI).number(OI).longValueExact());
+        assertEquals("INCOMPLETE",current.comparisonStatus());
+        assertTrue(current.comparison().isEmpty());
+        var restored=step(current.next(),5,HybridAuthority.inSession(feed(full(KITE,2,5,5,102,145)),day,start),right);
+        price(restored,KITE,102);
+        assertEquals("NEW_BASELINE",restored.volumeStatus());
+    }
     @Test void delayedPacketsAndSparseUpdatesCannotSubstituteOrDoubleCount() {
         var k=full(KITE,1,1,1,101,1000000);
         var d=full(DHAN,1,1,1,101,1000000);

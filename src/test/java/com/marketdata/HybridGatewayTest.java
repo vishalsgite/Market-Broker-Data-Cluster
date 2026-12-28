@@ -68,6 +68,7 @@ import org.springframework.test.web.servlet.MockMvc;
         "marketdata.candle.committed-reconstruction=true",
         "marketdata.provider.dhan.pro.wide-depth-topic=fixture.wide",
         "marketdata.hybrid.enabled=true",
+        "marketdata.calendar.index-underlyings=ROOT",
         "marketdata.hybrid.version=dual-1",
         "marketdata.hybrid.approval=synthetic",
         "marketdata.hybrid.compare=true",
@@ -189,6 +190,16 @@ class HybridGatewayTest {
     @org.springframework.boot.test.mock.mockito.SpyBean
     com.marketdata.connectivity.session.HttpBrokerSessionClient bss;
     @Autowired JdbcTimescaleTickRepository ticks;
+    // The packaged transport fixture runs at arbitrary wall times, including weekends.
+    static void syntheticSession(JdbcTemplate db) {
+        db.update("""
+            INSERT INTO special_trading_sessions(session_date,trading_start,trading_end,reason,affected_segments,session_type)
+            VALUES (?,time '00:00',time '23:59:59','Loopback rehearsal',ARRAY['NSE_EQUITY','NSE_FNO'],'MUHURAT')
+            ON CONFLICT(session_date) DO UPDATE SET trading_start=excluded.trading_start,trading_end=excluded.trading_end,
+              session_type=excluded.session_type,affected_segments=excluded.affected_segments
+            """,LocalDate.now(ZoneId.of("Asia/Kolkata")));
+    }
+
     static final LocalDate EXPIRY = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(6);
     static SubscriptionRecord dispatched(KiteMappingAuthority mappings, int i, String id) {
         var binding=mappings.live(TOKENS[i],false).orElseThrow();
@@ -296,6 +307,7 @@ class HybridGatewayTest {
         var planned=equities.resolveTargets();
         assertEquals(1,planned.size());
         assertEquals(769,planned.iterator().next().instrumentToken());
+        syntheticSession(db);
         // The first partial minute cannot have complete mapping authority.
         Instant start = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES).plusSeconds(60);
         await().atMost(Duration.ofSeconds(70)).pollInterval(Duration.ofMillis(200))
