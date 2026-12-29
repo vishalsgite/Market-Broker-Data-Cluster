@@ -255,3 +255,7 @@ DHAN_SUBSCRIPTION_MODE=FULL
 On feed disconnect 806 or an explicit Dhan Data API denial DH-902, check `entitlement=DENIED` and `ENTITLEMENT_DENIED`. MBDC suspends Dhan Data API access for that binding in the receiving process, including its REST and history clients. BSS credential validity is independent. A fresh token cannot clear the denial.
 
 Stop retries across affected consumers, including separately deployed workers. The denial is process-local. Confirm Data API entitlement and product permissions for the account with the provider. Fence old transports and confirm closure before an authorized restart of the affected consumers. Verify allocation, roster, modes and fresh data. Keep interruption evidence unresolved. A restart clears local state and grants no entitlement. See the [offline evidence](../verification/VYT-E2E-09-R1/README.md).
+
+## QFAE-12A private historical evidence
+
+The optional marketdata.qualified-export runner reads one bounded approved plan at startup in a dedicated historical process. It defaults off. See [producer settings, issuer controls and recovery](../verification/VYT-E2E-QFAE-12A/README.md). Use an existing protected directory, byte and row budgets and preapproved grants. Broker and gateway configuration alone cannot enable a grant.

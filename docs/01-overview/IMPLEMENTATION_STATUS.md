@@ -329,3 +329,7 @@ The [R4 review package](../verification/VYT-E2E-DHAN-02C-R4/01-EXECUTIVE-VERDICT
 ## DHAN-02C-R5A
 
 [R5A](../verification/VYT-E2E-DHAN-02C-R5A/01-EXECUTIVE-VERDICT.md) adds a PostgreSQL generation and manual handover ledger. Earlier latency failures remain open. Automatic takeover, unfenced broker overlap and production activation remain blocked.
+
+## QFAE-12A private historical evidence
+
+An opt-in [private export and analytical journal](../verification/VYT-E2E-QFAE-12A/README.md) joins published revisions to original archive rows, review and independent candle decisions. The QFAE verification uses synthetic fixtures including a PostgreSQL query witness. Provider authority, historical rights, commercial entitlements, distributed revocation and real lake-to-consumer acceptance remain pending. Existing acquisition flags and release gates are unchanged.
