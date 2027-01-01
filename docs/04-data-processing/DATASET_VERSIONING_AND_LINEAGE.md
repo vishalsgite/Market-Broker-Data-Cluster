@@ -40,7 +40,7 @@ flowchart TB
     RD -->|"1:N"| REV1
     RD -->|"1:N"| REV2
     REV2 -->|"1:N"| C1
-    C1 -->|"source_job_id"| J1
+    C1 -->|"source_job_id"| BACKFILL["historical_backfill_jobs"]
     REV2 -->|"produced_by_job_id"| J1
 
     subgraph Publication["Kafka outbox side-flow"]
@@ -390,20 +390,17 @@ and the mocked-repository variant `ResearchDatasetRevisionServicePublicationTest
 
 ## 10. Known issues / gaps
 
-- **Iceberg snapshot ids are explicitly assumed append-only/monotonic for a table.**
-  `RevisionSnapshotResolver.resolvePinnedSnapshotId` pins a revision's query/export to
-  `max(produced_iceberg_snapshot_id)` across every distinct source job backing the revision's
-  matched constituents, and the method's own Javadoc states the assumption in so many words:
-  *"Snapshot ids are append-only/monotonic for this table, so the latest contributing job's
-  snapshot already contains every earlier contributing job's committed rows — a single pin is
-  sufficient."* This is a real, consequential assumption: Apache Iceberg snapshot ids are
-  `long` values generated per-commit and the table's snapshot *log* is chronologically ordered,
-  but the numeric *id* values themselves are not a contractually guaranteed monotonically
-  increasing sequence in all Iceberg catalog/engine implementations — nothing in this codebase
-  (`RevisionSnapshotResolver`, `HistoricalDatasetQueryService`, or the processing-job repository)
-  validates that assumption against the actual Iceberg catalog at pin time. If it were ever
-  violated for this table, `resolvePinnedSnapshotId` could pin a query to a snapshot that does
-  **not** actually contain every earlier contributing job's rows. This is flagged, not fixed, here.
+- **Historical queries depend on retained snapshots.** Each V22 constituent names
+  its acquisition in historical_backfill_jobs. The V21 revision identifies the
+  processing job that published it. An unchanged contribution carries its first
+  publication pin within the same dataset and schema. The join matches the
+  canonical identity, instrument token, timeframe, trading date, source job,
+  record count and availability. A changed member needs its own publisher.
+  The resolver checks that each processing job belongs to the dataset, completed
+  and recorded a positive snapshot. The Iceberg inspector must confirm the
+  candidates. Its sequence ordering resolves multi-day scope. An unavailable
+  snapshot blocks the read. Keep expiration disabled without a retention policy
+  for historical pins.
 - **`RevisionStatus.PENDING` is defined but effectively unreachable via current code.**
   `JdbcResearchDatasetRevisionRepository.insertPublished` always inserts the row with the literal
   status `'PUBLISHED'`, never `'PENDING'` (despite the column's own `DEFAULT 'PENDING'` in

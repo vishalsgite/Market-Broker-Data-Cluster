@@ -123,7 +123,8 @@ public class DhanStore {
                 settings.topic(),wideDepthTopic,samples);
     }
 
-    void interruption() { owner.coverageLost(); }
+    // A retired Dhan REST response grants no rights and says nothing about Kite.
+    void interruption() { owner.dhanTransportInterrupted(); }
 
     boolean save(DhanRoster roster, List<Sample> batch) {
         try {

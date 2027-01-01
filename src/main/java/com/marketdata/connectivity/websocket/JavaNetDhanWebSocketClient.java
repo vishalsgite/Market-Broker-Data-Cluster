@@ -117,6 +117,10 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
         };
     }
 
+    @Override public boolean peerClosurePending(WebSocketConnection connection) {
+        return peerClosures.containsKey(connection);
+    }
+
     @Override public CompletableFuture<Void> awaitPeerClose(WebSocketConnection connection) {
         var pending = peerClosures.get(connection);
         return pending == null ? CompletableFuture.completedFuture(null)
@@ -156,12 +160,19 @@ public class JavaNetDhanWebSocketClient implements DhanWebSocketClient {
             return pending.handle((socket, failure) -> {
                 synchronized (connection) {
                     if (permit!=null && failure!=null) auth.failedHandshake(session,permit,failure);
-                    if (attempt != connection.dhanAttempt() || connection.getState() != ConnectionState.CONNECTING
-                            || managed && !gateway.authorized(session)) {
+                    if (attempt != connection.dhanAttempt() || connection.getState() != ConnectionState.CONNECTING) {
                         // A managed handshake can finish after retirement. Its listener sends
                         // the close and must remain able to receive the peer acknowledgement.
                         if (permit == null && socket != null && connection.getSocket() != socket) socket.abort();
                         throw new ConnectionFailedException("Superseded Dhan attempt");
+                    }
+                    // Losing authority before or immediately after onOpen must
+                    // not leave the connection stuck in CONNECTING. A listener
+                    // that declined the socket already requested peer closure.
+                    if (managed && (!gateway.authorized(session)
+                            || socket != null && connection.getSocket() != socket)) {
+                        disconnect(connection, WebSocket.NORMAL_CLOSURE, "Grant unavailable");
+                        throw new ConnectionFailedException("Dhan handshake no longer authorized");
                     }
                     if (failure != null || socket == null || connection.getSocket() != socket) {
                         connection.beginDhanAttempt();

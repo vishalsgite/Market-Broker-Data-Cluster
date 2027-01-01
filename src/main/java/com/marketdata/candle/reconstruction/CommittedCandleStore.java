@@ -25,8 +25,11 @@ import java.util.UUID;
 @ConditionalOnProperty(prefix = "marketdata.candle", name = "committed-reconstruction", havingValue = "true")
 public class CommittedCandleStore {
     record Key(String provider, UUID canonicalId, long token, Instant bucket) {}
-    record Observation(BigDecimal price, Long volume, Long oi, String authority) {
-        Observation(BigDecimal price, Long volume, Long oi) { this(price, volume, oi, null); }
+    record Observation(BigDecimal price, Long volume, Long oi, String authority, UUID generation, UUID master,
+                       Instant exchange, Instant trade, Integer quantity) {
+        Observation(BigDecimal price, Long volume, Long oi) {
+            this(price, volume, oi, null, null, null, null, null, null);
+        }
     }
 
     private static final String AUTHORITY = """
@@ -104,22 +107,37 @@ public class CommittedCandleStore {
 
     List<Observation> observations(Key key, Instant start, Instant end) {
         return jdbc.query("""
-                SELECT last_price, volume_traded, open_interest,
+                SELECT last_price, volume_traded, open_interest, time, last_traded_quantity,
+                       CASE WHEN observation_provenance->>'exactLastTrade' IS NULL
+                            THEN last_traded_timestamp END AS trade_at,
+                       (observation_provenance #>> '{wire,delivery,generation}')::uuid AS generation,
+                       (observation_provenance #>> '{wire,masterVersion}')::uuid AS master,
                 """ + AUTHORITY + " AS authority FROM " + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end
                 ORDER BY
                 """ + ObservationOrder.sql(false), range(key, start, end), (rs, n) -> new Observation(rs.getBigDecimal("last_price"),
-                rs.getObject("volume_traded", Long.class), rs.getObject("open_interest", Long.class), rs.getString("authority")));
+                rs.getObject("volume_traded", Long.class), rs.getObject("open_interest", Long.class), rs.getString("authority"),
+                rs.getObject("generation",UUID.class),rs.getObject("master",UUID.class),rs.getTimestamp("time").toInstant(),
+                rs.getTimestamp("trade_at")==null ? null : rs.getTimestamp("trade_at").toInstant(),
+                rs.getObject("last_traded_quantity",Integer.class)));
     }
 
     Long priorVolume(Key key, Instant sessionStart, Instant since, String authority) {
+        return priorVolume(key,sessionStart,since,authority,null);
+    }
+
+    Long priorVolume(Key key, Instant sessionStart, Instant since, String authority,
+                     com.marketdata.calendar.service.ContractSessions.Schedule plan) {
         return jdbc.query("""
                 SELECT CASE WHEN
-                """ + AUTHORITY + " = :authority THEN volume_traded END FROM " + observationsTable() + " WHERE " + SCOPE + """
+                """ + AUTHORITY + " = :authority THEN volume_traded END,last_price FROM " + observationsTable() + " WHERE " + SCOPE + """
                   AND time >= :start AND time < :end AND volume_traded >= 0
                 ORDER BY
                 """ + ObservationOrder.sql(true) + " LIMIT 1", range(key, sessionStart, since)
-                        .addValue("authority", authority), rs -> rs.next() ? rs.getObject(1, Long.class) : null);
+                        .addValue("authority", authority), rs -> {
+                    if (!rs.next() || plan!=null && !plan.validPrice(rs.getBigDecimal(2))) return null;
+                    return rs.getObject(1, Long.class);
+                });
     }
 
     Optional<Instant> followingVolume(Key key, Instant after, Instant sessionEnd) {

@@ -138,15 +138,26 @@ class DhanAcquisitionTest {
         exercise(Flow.DEPTH_DENIAL);
     }
 
-    private enum Flow { MARKET, REFRESH, CUSTODY, OPENING, CLOCK, MANAGED, STATIC_DENIAL, DEPTH_DENIAL }
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="phase9.bss",matches=".+")
+    void sealedFrameRecoversBeforePeerCloseAndSubscriptionsResume() throws Exception {
+        exercise(Flow.SQL_HOLD);
+    }
+
+    private enum Flow { MARKET, REFRESH, CUSTODY, OPENING, CLOCK, MANAGED, STATIC_DENIAL, DEPTH_DENIAL, SQL_HOLD }
 
     private void exercise(Flow flow) throws Exception {
+        boolean pressure=flow==Flow.SQL_HOLD;
+        var allowClose=new CompletableFuture<Void>();
         boolean recovery=flow==Flow.REFRESH;
         boolean burst=flow==Flow.OPENING;
         var broker = new EmbeddedKafkaKraftBroker(1,1,TOPIC);
         broker.afterPropertiesSet();
         try (var pg = EmbeddedPostgres.builder().start();
-             var sessions = flow==Flow.MANAGED || flow==Flow.DEPTH_DENIAL ? new PackagedSessions(pg,receipts,false) : null;
+             var firstPeer=pressure ? new com.marketdata.fixture.LoopbackWs(allowClose) : null;
+             var secondPeer=pressure ? new com.marketdata.fixture.LoopbackWs() : null;
+             var loopback=pressure ? HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build() : null;
+             var sessions = pressure || flow==Flow.MANAGED || flow==Flow.DEPTH_DENIAL ? new PackagedSessions(pg,receipts,false) : null;
              var ctx = new AnnotationConfigApplicationContext()) {
             var db = new JdbcTemplate(pg.getPostgresDatabase());
             for (String name : List.of("11__canonical_instrument_mapping","45__live_gateway_ownership",
@@ -163,6 +174,9 @@ class DhanAcquisitionTest {
                     List.of(),0,1,List.of("STOCK"),List.of("ROOT-FUT"),List.of("SPOT","STOCK"),4,
                     Duration.ofSeconds(4),true,false,Set.of(),List.of(),"5",10,Duration.ofMinutes(1),
                     Duration.ofMinutes(5),TOPIC) : settings(recovery);
+            if (pressure) settings = new DhanSettings("SPOT","VIX","ROOT","test-1",List.of(),1,1,1,
+                    List.of(),0,0,List.of(),List.of(),List.of(),1,Duration.ofSeconds(4),
+                    true,false,Set.of(),List.of(),"5",10,Duration.ofMinutes(1),Duration.ofMinutes(5),TOPIC);
             var loader = mock(DhanInstrumentMappingSyncService.class);
             var entries = new ArrayList<DhanScripMasterParser.Entry>();
             String master=burst ? CSV + """
@@ -191,6 +205,11 @@ class DhanAcquisitionTest {
             }
             when(builder.buildAsync(any(),any())).thenAnswer(inv -> {
                 WebSocket.Listener listener = inv.getArgument(1);
+                if (pressure) {
+                    var peer=sockets.isEmpty() ? firstPeer : secondPeer;
+                    sockets.add(listener);
+                    return loopback.newWebSocketBuilder().buildAsync(peer.uri(),listener);
+                }
                 var socket = mock(WebSocket.class);
                 when(socket.sendText(anyString(),eq(true))).thenReturn(CompletableFuture.completedFuture(socket));
                 when(socket.sendClose(anyInt(),anyString())).thenReturn(CompletableFuture.completedFuture(socket));
@@ -212,6 +231,7 @@ class DhanAcquisitionTest {
             beans.registerSingleton("mapper",JSON);
             beans.registerSingleton("db",db);
             var calendarStore=mock(com.marketdata.calendar.repository.TradingCalendarRepository.class);
+            when(calendarStore.attestedVersion(anyInt(),any(),any())).thenReturn(Optional.of("synthetic-calendar"));
             var days=new com.marketdata.calendar.resolver.TradingDayCalculator(calendarStore);
             var calendar=new com.marketdata.calendar.service.TradingCalendarServiceImpl(
                     calendarStore,null,days,null,new com.marketdata.calendar.resolver.MarketSessionResolver(days,calendarStore),
@@ -249,6 +269,15 @@ class DhanAcquisitionTest {
             }
             assertEquals("READY_FOR_CONTROLLED_TEST",ctx.getBean(DhanReadiness.class).health().getDetails().get("activation"));
             manager.onApplicationReady();
+            if (pressure) {
+                try {
+                    pressure(db, store, gateway, owner, auth, firstPeer, secondPeer, allowClose, broker.getBrokersAsString());
+                } finally {
+                    allowClose.complete(null);
+                    ((org.springframework.kafka.core.DefaultKafkaProducerFactory<?,?>)producer.getProducerFactory()).destroy();
+                }
+                return;
+            }
             assertEquals(4,sockets.size());
             verify(clients.get(0)).sendText(contains("\"RequestCode\":21"),eq(true));
             verify(clients.get(0)).sendText(contains("\"RequestCode\":15"),eq(true));
@@ -928,6 +957,70 @@ class DhanAcquisitionTest {
             assertEquals(0,ByteBuffer.wrap(wire).order(ByteOrder.LITTLE_ENDIAN).getInt(50));
         }
     }
+    private static void pressure(JdbcTemplate db, DhanStore store, DhanGateway gateway, LiveGatewayOwnership owner,
+                                 DhanAuthServiceImpl auth, com.marketdata.fixture.LoopbackWs first,
+                                 com.marketdata.fixture.LoopbackWs second, CompletableFuture<Void> allowClose,
+                                 String bootstrap) throws Exception {
+        var wait=org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(15));
+        wait.until(() -> first.messages().size()==2);
+        var before=gateway.installed();
+        assertNotNull(before);
+        var data=ByteBuffer.allocate(12*12);
+        for (int i=0;i<12;i++) data.put(packet(5,12,2,21).putInt(i).flip());
+        owner.checkRegistration();
+        try (var hold=db.getDataSource().getConnection(); var statement=hold.createStatement()) {
+            hold.setAutoCommit(false);
+            statement.execute("LOCK TABLE dhan_acquisition IN SHARE MODE");
+            long start=System.nanoTime();
+            first.binary(data.array());
+            wait.until(() -> store.pendingReceipts()==1);
+            assertFalse(gateway.canConnect());
+            assertEquals(0,count(db,"dhan_acquisition where product='OI_ONLY'"));
+            TimeUnit.NANOSECONDS.sleep(Math.max(0,start+5_000_000_000L-System.nanoTime()));
+            hold.rollback();
+        }
+        gateway.retryPolicy(Duration.ofSeconds(1),Duration.ofSeconds(2),3,Duration.ofSeconds(10));
+        tick(gateway);
+        wait.until(() -> { tick(gateway); return store.pendingReceipts()==0; });
+        assertEquals(1,store.recoveredReceipts());
+        assertFalse(auth.drained());
+        assertEquals("TRANSPORT_CLOSURE_PENDING",gateway.health().getDetails().get("master"));
+        assertTrue(second.messages().isEmpty());
+        assertEquals(12,count(db,"dhan_acquisition where product='OI_ONLY' and master='"+before.master+"'"));
+        assertEquals("UNRESOLVED",owner.health().getDetails().get("marketCoverage"));
+        store.publish();
+        assertEquals(12,count(db,"dhan_acquisition where product='OI_ONLY' and acknowledged_at is not null"));
+        allowClose.complete(null);
+        first.awaitClosed();
+        wait.until(auth::drained);
+        tick(gateway);
+        wait.until(() -> second.messages().size()==2);
+        assertNotEquals(before.master,gateway.installed().master);
+        assertTrue(second.messages().stream().anyMatch(v -> v.contains("\"SecurityId\":\"21\"")));
+        second.binary(prices(8,21).array());
+        wait.until(() -> count(db,"dhan_acquisition where product='FULL'")==1);
+        store.publish();
+        try (var consumer=new KafkaConsumer<String,String>(Map.of("bootstrap.servers",bootstrap,
+                "isolation.level","read_committed","enable.auto.commit",false),new StringDeserializer(),new StringDeserializer())) {
+            var part=new TopicPartition(TOPIC,0);
+            consumer.assign(List.of(part));
+            consumer.seekToBeginning(List.of(part));
+            assertEquals(13,consumer.endOffsets(List.of(part)).get(part).longValue());
+            var expected=new HashSet<>(db.queryForList("select delivery from dhan_acquisition where topic is not null",String.class));
+            assertEquals(13,expected.size());
+            for (int n=0;n<6 && !expected.isEmpty();n++) for (var message:consumer.poll(Duration.ofSeconds(2))) {
+                var doc=JSON.readTree(message.value());
+                assertTrue(expected.remove(doc.path("delivery").asText()));
+                assertFalse(doc.path("analyticsEligible").asBoolean(true));
+                assertTrue(db.queryForObject("select evidence=?::jsonb from dhan_acquisition where delivery=?",
+                        Boolean.class,message.value(),doc.path("delivery").asText()));
+            }
+            assertTrue(expected.isEmpty());
+        }
+        System.out.println("FF01 pressure: five-second SHARE hold, recovered=12 before peer release, "
+                +"replacement=1, SQL+read_committed=13 unique, market coverage unresolved");
+    }
+
     private static void awaitGrant(DhanAuthServiceImpl auth,int generation) {
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(12)).until(() -> {
             if (auth.current().filter(s -> s.generation()==generation).isPresent()) return true;

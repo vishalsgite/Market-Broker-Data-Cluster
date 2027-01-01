@@ -23,6 +23,33 @@ public class DhanAuthServiceImpl implements DhanAuthService {
     private volatile boolean stopped;
     private volatile int dataDenial;
     private int limit, charged;
+    private DhanDenials denials;
+
+    // Full deployments scan the ledger bean. Standalone transport fixtures
+    // may provide only a static credential and have no persistent workspace.
+    @Autowired(required=false)
+    void attach(DhanDenials denials) {
+        this.denials = denials;
+        checkDenials(true);
+    }
+
+    @Scheduled(fixedDelayString="${marketdata.provider.dhan.pro.denial-refresh-ms:2000}")
+    void refreshDenials() { checkDenials(false); }
+
+    @Override public boolean checkDataDenied() {
+        checkDenials(false);
+        return dataDenied();
+    }
+
+    private synchronized void checkDenials(boolean startup) {
+        if (denials == null || dataDenial != 0) return;
+        try {
+            dataDenial = denials.check(startup);
+        } catch (java.io.IOException | RuntimeException unavailable) {
+            dataDenial = -1;
+            org.slf4j.LoggerFactory.getLogger(getClass()).error("Dhan denial evidence unavailable, data access blocked");
+        }
+    }
 
     @Autowired
     public DhanAuthServiceImpl(ApplicationProperties app, ObjectProvider<ObjectMapper> mapper,
@@ -65,7 +92,16 @@ public class DhanAuthServiceImpl implements DhanAuthService {
 
     @Override public synchronized void denyData(Session session, int reason) {
         // A token refresh cannot establish restored Data API access.
-        if (active(session) && dataDenial==0) dataDenial=reason;
+        if (!active(session) || dataDenial != 0) return;
+        dataDenial = reason;
+        if (denials != null) {
+            try {
+                denials.retain(session.generation(), reason);
+            } catch (java.io.IOException | RuntimeException unavailable) {
+                org.slf4j.LoggerFactory.getLogger(getClass()).error(
+                        "Dhan denial persistence failed. Fence every consumer and reconcile before restart");
+            }
+        }
     }
 
     @Override public boolean dataDenied() { return dataDenial!=0; }

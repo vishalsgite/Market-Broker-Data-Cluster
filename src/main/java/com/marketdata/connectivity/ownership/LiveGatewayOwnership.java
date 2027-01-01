@@ -88,6 +88,7 @@ public class LiveGatewayOwnership implements HealthIndicator {
     private volatile long predecessorObligations;
     // Sticky for this execution. Admission and connection liveness cannot certify coverage.
     private volatile boolean localGap;
+    private volatile boolean dhanTransportGap;
     // Low cardinality. Persist once per cause and execution at the existing SQL barrier.
     private final java.util.Set<Reason> interruptions = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public void coverageLost() { coverageLost(Reason.APPLICATION_INTERRUPTED); }
@@ -98,11 +99,27 @@ public class LiveGatewayOwnership implements HealthIndicator {
         interruptions.add(reason);
     }
 
+    /** Preserve the coarse execution-level gap even on pre-V60 deployments.
+     * Scope only the additional evidence of a known Dhan transport interruption.
+     * SQL failures, unknown ownership and other shared failures remain unscoped. */
+    public void dhanTransportInterrupted() {
+        localGap = true;
+        dhanTransportGap = true;
+    }
+
     private void persistInterruptions() {
-        if (interruptions.isEmpty()) return;
+        if (interruptions.isEmpty() && !dhanTransportGap) return;
         // V54 remains the coarse witness during upgrade or a failed write.
         if (!Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT to_regclass('candle_coverage_evidence') IS NOT NULL", Boolean.class))) return;
+        if (dhanTransportGap) {
+            var id = UUID.nameUUIDFromBytes((ownerId + "/DHAN/TRANSPORT_INTERRUPTED")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            jdbc.update("""
+                    INSERT INTO candle_coverage_evidence(evidence_id,reason,gateway_owner,provider)
+                    VALUES (?, 'TRANSPORT_INTERRUPTED', ?, 'DHAN') ON CONFLICT(evidence_id) DO NOTHING
+                    """, id, ownerId);
+        }
         for (Reason reason : interruptions) {
             var id = UUID.nameUUIDFromBytes((ownerId + "/" + reason).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             jdbc.update("""

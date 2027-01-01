@@ -219,6 +219,7 @@ public class DhanHistoricalClient implements HistoricalMarketDataProvider {
             try {
                 return session.post(transport, endpoint, body);
             } catch (DhanHttpException failure) {
+                requestLimiter.defer(failure.retryAfter());
                 if (failure.retryable() && attempt < MAX_RETRIES) {
                     meters.counter("historical.provider.requests", "provider", "dhan", "outcome", "retry").increment();
                     recordLatency("retry", started);

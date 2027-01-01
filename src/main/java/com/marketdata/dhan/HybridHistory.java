@@ -142,6 +142,8 @@ public class HybridHistory {
                             && row.exchange().equals(v.instrument().exchange())
                             && row.segment().equals(v.instrument().segment())
                             && row.tradingSymbol().equals(v.instrument().tradingSymbol())).orElse(null);
+            if (vintage!=null && !TradedPrice.validBar(vintage.instrument(),row.open(),row.high(),row.low(),row.close()))
+                return new Leg(event,"OFF_TICK_GRID",row,null);
             String status=vintage==null ? "MISSING_ORIGINAL_AUTHORITY"
                     : oi && row.openInterest()==null ? "OI_UNAVAILABLE" : "AVAILABLE";
             return new Leg(event,status,row,vintage);

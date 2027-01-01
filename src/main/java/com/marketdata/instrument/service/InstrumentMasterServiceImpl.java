@@ -91,6 +91,8 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
             resolver.reloadCache(instruments, derivatives);
             log.info("Startup Instrument Cache ready with {} active instruments.", instruments.size());
             notifyMasterSync(new InstrumentMasterSyncedEvent(active.versionId(), instruments, derivatives));
+        } else if (provider.acquisitionBlocked()) {
+            log.info("No local instrument master and no active reference grant. Waiting for local installation.");
         } else {
             log.warn("No active Instrument Master version found in database! Triggering cold master sync...");
             syncMasterDaily();
@@ -99,6 +101,10 @@ public class InstrumentMasterServiceImpl implements InstrumentMasterService {
 
     @Override
     public synchronized MasterVersionRecord syncMasterDaily() {
+        if (!kiteSelected() || provider.acquisitionBlocked()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN, "No current Kite master grant");
+        }
         UUID newVersionId = UUID.randomUUID();
         String sourceUrl = provider.getSourceUrl();
         log.info("STARTING INSTRUMENT MASTER SYNC: New Version ID = {}", newVersionId);

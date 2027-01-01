@@ -105,6 +105,11 @@ public class MarketDataQualityValidatorImpl implements MarketDataQualityValidato
                 if (identity == null) {
                     outcome = reject(tick, QualityViolationType.INSTRUMENT_IDENTITY_UNAVAILABLE,
                             "Missing, inactive or ambiguous instrument identity or master version");
+                } else if (instrument.instrumentType() != InstrumentType.INDEX && tick.lastPrice() != null
+                        && tick.lastPrice().signum() > 0 && !com.marketdata.instrument.canonical.TradedPrice
+                                .onGrid(tick.lastPrice(), instrument.tickSize())) {
+                    outcome = reject(tick, QualityViolationType.PRICE_OFF_TICK_GRID,
+                            "Last price outside the effective contract tick grid");
                 } else {
                     AcceptedState previous = tokenStates.get(tick.instrumentToken());
                     if (previous != null && !previous.identity().equals(identity)) {
@@ -152,7 +157,9 @@ public class MarketDataQualityValidatorImpl implements MarketDataQualityValidato
 
     private LockedOutcome reject(NormalizedTick tick, QualityViolationType type, String message) {
         QualityViolationRecord violation = new QualityViolationRecord(type, ValidationSeverity.CRITICAL,
-                "IDENTITY_OR_CAPACITY", message, "REJECTED", "VERIFIED_IDENTITY_AND_CAPACITY");
+                type == QualityViolationType.PRICE_OFF_TICK_GRID ? "PRICE_BOUNDS_RULE" : "IDENTITY_OR_CAPACITY",
+                message, "REJECTED", type == QualityViolationType.PRICE_OFF_TICK_GRID
+                ? "EFFECTIVE_TICK_SIZE" : "VERIFIED_IDENTITY_AND_CAPACITY");
         metrics.recordViolation(type);
         metrics.recordTickQuarantined();
         return LockedOutcome.of(QualityCheckResult.quarantine(List.of(violation)), true);

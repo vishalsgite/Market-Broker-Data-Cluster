@@ -36,6 +36,7 @@ class InMemoryCandleAggregatorTest {
         var schedule=mock(com.marketdata.calendar.service.ContractSessions.Schedule.class);
         when(sessions.at(java.time.LocalDate.of(2026,12,8),501L,null,at)).thenReturn(schedule);
         when(schedule.permits(start,start.plusSeconds(60))).thenReturn(true,false);
+        when(schedule.validPrice(org.mockito.ArgumentMatchers.any())).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(agg,"sessions",sessions);
         agg.processTick(tick(at,101L));
         assertEquals(1,buffer.getAllActiveBuckets().size());

@@ -27,6 +27,8 @@ class DerivativeExpiryResolverTest {
     void setUp() {
         holidays.clear();
         repository = mock(TradingCalendarRepository.class);
+        when(repository.attestedVersion(org.mockito.Mockito.anyInt(),org.mockito.Mockito.any(),
+                org.mockito.Mockito.any())).thenReturn(Optional.of("fixture-version"));
         when(repository.findSpecialSession(org.mockito.ArgumentMatchers.any())).thenReturn(Optional.empty());
         when(repository.findHoliday(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
             LocalDate date = invocation.getArgument(0);

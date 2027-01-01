@@ -48,12 +48,16 @@ public class MutableCandleBucket {
     private final NavigableMap<ObservationOrder, Long> cumulativeVolumes = new TreeMap<>();
     private Long baselineVolume;
     private long barVolume = 0L;
-    private long latestOpenInterest = 0L;
+    private Long latestOpenInterest;
     private int tickCount = 0;
 
     private record Contribution(BigDecimal price, Long volume, Long oi, Instant event, Instant receipt) {}
     private final DeliveryWindow<Contribution> deliveries;
     private boolean closed = false;
+    private boolean tradeRequired;
+    private boolean incomplete;
+    private Instant lastTrade;
+    private Long observedCounter;
 
     public MutableCandleBucket(long instrumentToken, Instant bucketStartTime, Instant bucketEndTime, TimeFrame timeFrame) {
         this(instrumentToken, bucketStartTime, bucketEndTime, timeFrame, DeliveryWindow.DEFAULT_LIMIT);
@@ -86,6 +90,39 @@ public class MutableCandleBucket {
                     - positiveDelta(baselineVolume, firstVolume);
         }
         baselineVolume = previousCumulativeVolume;
+    }
+
+    /** The serialized live lane owns event ordering. Unknown order or baseline
+     * is never retroactively guessed. A later complete minute may use the
+     * separately observed closing counter even when this minute is withheld. */
+    public synchronized boolean recordTradeEvidence(com.marketdata.common.models.NormalizedTick tick,
+                                                     Instant eventAt) {
+        if (closed) return false;
+        tradeRequired = true;
+        var step = TradeStep.classify(bucketStartTime,eventAt,tick.lastTradedTimestamp(),tick.lastPrice(),
+                tick.totalVolume(),tick.lastTradedQuantity(),lastTrade,close,
+                observedCounter == null ? baselineVolume : observedCounter);
+        observedCounter = tick.totalVolume();
+        if (step == TradeStep.QUOTE) {
+            if (tick.openInterest()!=null && tick.openInterest()>=0) latestOpenInterest=tick.openInterest();
+        } else if (step != TradeStep.TRADE) {
+            incomplete = true;
+        } else if (!incomplete && tryUpdateWithTick(tick.lastPrice(),tick.totalVolume(),tick.openInterest(),
+                eventAt,tick.systemIngressTimestamp(),
+                tick.wireObservation()==null ? null : tick.wireObservation().delivery())) {
+            lastTrade=tick.lastTradedTimestamp();
+        }
+        return true;
+    }
+
+    /** A predecessor changed after this live bucket had already used its counter.
+     * Ordered committed reconstruction is required to re-establish the baseline. */
+    public synchronized void invalidateTradeBaseline() {
+        if (tradeRequired) incomplete = true;
+    }
+
+    public synchronized boolean withholdTradeBar() {
+        return tradeRequired && (incomplete || tickCount == 0);
     }
 
     public synchronized void updateWithTick(BigDecimal price, Long cumulativeDayVolume, Long openInterest) {
@@ -187,9 +224,10 @@ public class MutableCandleBucket {
     public synchronized boolean isClosed() { return closed; }
     public synchronized int getTickCount() { return tickCount; }
     public synchronized BigDecimal getClose() { return close; }
-    public synchronized long getLatestOpenInterest() { return latestOpenInterest; }
+    public synchronized Long getLatestOpenInterest() { return latestOpenInterest; }
     public synchronized boolean hasObservedVolume() { return !cumulativeVolumes.isEmpty(); }
     public synchronized long getLastDayVolume() {
+        if (tradeRequired) return observedCounter==null ? -1L : observedCounter;
         var last = cumulativeVolumes.lastEntry();
         return last != null ? last.getValue() : baselineVolume != null ? baselineVolume : -1L;
     }

@@ -40,24 +40,34 @@ public class HistoricalContracts {
     }
 
     /** No tolerance for uncovered time, multiple bindings at one instant or changed terms.
+     * V62 combines expiry (known at listing) with later activation/mapping
+     * retirement. Only the first is visible before that retirement. Explicit
+     * Dhan approval ends remain visible from their own approval time.
      * Compare the original Java bounds after using conservative microsecond SQL predicates. */
     public Optional<Selection> at(ProviderName provider, long token, Instant from, Instant to, Instant cutoff) {
         if (provider != ProviderName.KITE && provider != ProviderName.DHAN
                 || from == null || to == null || cutoff == null || !from.isBefore(to)) return Optional.empty();
         var rows = db.query("""
+                WITH vintage AS (
+                    SELECT v.*,
+                        CASE WHEN v.valid_to<=least(?,statement_timestamp()) THEN v.valid_to
+                             ELSE (v.expiry_date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+                        END AS visible_end
+                    FROM kite_contract_vintage v
+                )
                 SELECT k.*, h.dhan_run,h.security_id,h.exchange_segment,h.dhan_instrument,h.evidence_ref,
-                       greatest(k.valid_from,h.valid_from) first_at, least(k.valid_to,h.valid_to) last_at,
+                       greatest(k.valid_from,h.valid_from) first_at, least(k.visible_end,h.valid_to) last_at,
                        greatest(k.available_at,h.approved_at) known, r.started_at dhan_started, r.completed_at dhan_completed
-                  FROM kite_contract_vintage k
+                  FROM vintage k
                   LEFT JOIN dhan_chart_approval h ON ? AND h.activation=k.activation
                        AND h.instrument_token=k.instrument_token
                   LEFT JOIN instrument_master_snapshot_runs r ON r.run_id=h.dhan_run
                  WHERE k.instrument_token=? AND (? OR h.dhan_run IS NOT NULL)
                    AND greatest(k.valid_from,h.valid_from)<=?
-                   AND coalesce(least(k.valid_to,h.valid_to),'infinity')>?
+                   AND coalesce(least(k.visible_end,h.valid_to),'infinity')>?
                    AND greatest(k.available_at,h.approved_at)<=least(?,statement_timestamp())
                  ORDER BY first_at, k.activation
-                """, (rs,n) -> read(rs), provider==ProviderName.DHAN, token, provider==ProviderName.KITE,
+                """, (rs,n) -> read(rs), floor(cutoff), provider==ProviderName.DHAN, token, provider==ProviderName.KITE,
                 floor(to), floor(from), floor(cutoff));
         Instant cursor = from;
         Row first = null;

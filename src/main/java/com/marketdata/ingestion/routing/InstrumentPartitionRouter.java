@@ -30,12 +30,10 @@ import java.util.concurrent.TimeUnit;
  * Lane0 Lane1 ... LaneN  (single-consumer, bounded, FIFO)
  * </pre>
  *
- * <p>Routing uses {@code Long.hashCode(instrumentToken) % laneCount}, which is stable
- * for the lifetime of a given instrument token - the same token always maps to the
- * same lane, so packets for a given instrument are always processed in the order they
- * were decoded. Different instruments are very likely routed to different lanes and
- * therefore process concurrently; one slow/backed-up instrument only affects the
- * other instruments that happen to share its lane, not the whole pipeline.</p>
+ * <p>Fold all token bytes before taking the lane modulus. A provider segment
+ * can occupy the entire low byte. The mapping and lane count are immutable
+ * within a gateway lifetime. Redistribution requires normal fenced replacement.
+ * A hot key still runs sequentially and can pressure the FIFO dispatcher.</p>
  *
  * <p>Note: the provider instrument token is used here purely as a stable routing
  * key for the lifetime of a connection/session, not as the permanent canonical
@@ -47,7 +45,7 @@ public final class InstrumentPartitionRouter {
     private static final Logger log = LoggerFactory.getLogger(InstrumentPartitionRouter.class);
 
     private final List<InstrumentLane> lanes;
-    private final List<Thread> laneThreads = new ArrayList<>();
+    private final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
     private final ExecutorService laneExecutor;
     private final IngestionMetricsRecorder metrics;
 
@@ -74,6 +72,7 @@ public final class InstrumentPartitionRouter {
     }
 
     public void start() {
+        if (!started.compareAndSet(false,true)) throw new IllegalStateException("Ordering lanes already started");
         for (InstrumentLane lane : lanes) {
             laneExecutor.submit(lane);
         }
@@ -92,15 +91,21 @@ public final class InstrumentPartitionRouter {
         boolean accepted = lanes.get(laneIndex).submit(packet);
         if (!accepted) {
             metrics.recordLaneSaturationRejection(packet.instrumentToken());
-            log.error("Lane {} saturated - packet for instrument {} rejected (explicit overload signal, not silently dropped)",
-                    laneIndex, packet.instrumentToken());
+            log.error("Lane {} refusal token={} delivery={}",laneIndex,packet.instrumentToken(),InstrumentLane.identity(packet));
         }
         return accepted;
     }
 
     public int laneIndexFor(long instrumentToken) {
-        int lane = Long.hashCode(instrumentToken) % lanes.size();
-        return lane < 0 ? lane + lanes.size() : lane;
+        int mixed = Long.hashCode(instrumentToken);
+        mixed ^= mixed >>> 16;
+        mixed ^= mixed >>> 8;
+        return Math.floorMod(mixed,lanes.size());
+    }
+
+    /** Per-lane pressure and bounded refusal detail. A routed packet is not a durable receipt. */
+    public List<InstrumentLane.State> snapshot() {
+        return lanes.stream().map(InstrumentLane::snapshot).toList();
     }
 
     public int laneCount() {
@@ -117,9 +122,11 @@ public final class InstrumentPartitionRouter {
             if (!laneExecutor.awaitTermination(drainTimeoutMillis, TimeUnit.MILLISECONDS)) {
                 log.warn("Instrument lanes did not drain within {}ms; forcing shutdown. Pending counts: {}",
                         drainTimeoutMillis, pendingCountsForLogging());
+                metrics.recordEnvelopeProcessingFailure("lane_drain_timeout");
                 laneExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
+            metrics.recordEnvelopeProcessingFailure("lane_drain_interrupted");
             Thread.currentThread().interrupt();
             laneExecutor.shutdownNow();
         }

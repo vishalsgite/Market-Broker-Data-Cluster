@@ -67,13 +67,21 @@ public class InMemoryCandleAggregator implements CandleAggregator {
         }
         Instant eventTime = tick.exchangeTimestamp() != null ? tick.exchangeTimestamp() : tick.systemIngressTimestamp();
         Instant continuousFrom=null;
+        boolean tradeRequired=false;
+        Long opening=null;
         if (sessions != null) {
             var day=eventTime.atZone(com.marketdata.common.constants.MarketTimeConstants.IST_ZONE_ID).toLocalDate();
             try {
                 var scope=sessions.at(day,tick.instrumentToken(),null,clock.instant());
                 var start=eventTime.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
-                if (!scope.permits(start,start.plusSeconds(60))) return;
+                if (!scope.permits(start,start.plusSeconds(60)) || !scope.validPrice(tick.lastPrice())) return;
                 continuousFrom=scope.continuousFrom(start);
+                tradeRequired=scope.tradeRequired();
+                var wire=tick.wireObservation();
+                if (tradeRequired && start.equals(scope.open()) && wire!=null && wire.delivery()!=null) {
+                    opening=sessions.openingCounter(scope,wire.delivery().provider(),wire.delivery().generation(),
+                            wire.masterVersion(),clock.instant());
+                }
             } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms missing) { return; }
         }
         TimeFrame baseFrame = TimeFrame.ONE_MINUTE;
@@ -83,8 +91,13 @@ public class InMemoryCandleAggregator implements CandleAggregator {
 
         CandleKey key = new CandleKey(tick.instrumentToken(), bucketStart, baseFrame);
         Instant currentMinuteFloor = bucketResolver.resolveFloorBucket(clock.instant(), baseFrame);
-        if (!candleBuffer.recordTick(key, bucketEnd, currentMinuteFloor, eventTime, tick,continuousFrom))
-            lateTickHandler.handleLateArrivingTick(tick, key);
+        if (!candleBuffer.recordTick(key,bucketEnd,currentMinuteFloor,eventTime,tick,continuousFrom,
+                tradeRequired,opening)) {
+            // Late quote packets cannot establish a financial correction. The committed
+            // worker and approved review path can inspect the complete counter order.
+            if (!tradeRequired) lateTickHandler.handleLateArrivingTick(tick, key);
+            else log.warn("Late trade requires ordered reconstruction for {}",key);
+        }
     }
 
     @Override

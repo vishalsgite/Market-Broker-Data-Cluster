@@ -28,6 +28,10 @@ public class TradingCalendarController {
         this.calendarService = calendarService;
     }
 
+    @ExceptionHandler(com.marketdata.calendar.service.ContractSessions.MissingTerms.class)
+    @ResponseStatus(org.springframework.http.HttpStatus.CONFLICT)
+    public void missingSchedule() { }
+
     @GetMapping("/contract/{canonical}")
     public com.marketdata.calendar.service.ContractSessions.Schedule contract(
             @PathVariable java.util.UUID canonical, @RequestParam long token, @RequestParam LocalDate date,

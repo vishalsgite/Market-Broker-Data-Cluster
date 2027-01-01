@@ -165,6 +165,53 @@ class DhanWebSocketConnectionManagerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void aDeferredRetryResumesExactlyOnceForTheSameAuthority() {
+        var manager = manager(1, 10);
+        var gateway = mock(com.marketdata.dhan.DhanGateway.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(manager, "gateway", gateway);
+        var session = new DhanAuthService.Session("1000000001", null, null, 0, "fixture");
+        when(authService.current()).thenReturn(Optional.of(session));
+        var connection = manager.getPrimaryConnection().orElseThrow();
+        var id = connection.getConnectionId();
+        manager.subscribe(keys(1));
+        manager.onConnectionStateChanged(stateEvent(id, ConnectionState.DISCONNECTED));
+        var retry = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        verify(reconnectManager).scheduleReconnect(eq(connection),retry.capture());
+        retry.getValue().accept(connection);
+        manager.resumeDeferred();
+        verifyNoInteractions(client);
+        assertEquals("AWAITING_GATEWAY",manager.recoveryWaits().get(id.value()));
+        when(gateway.canConnect()).thenReturn(true);
+        when(client.connect(eq(connection),any(),any())).thenAnswer(call -> {
+            connection.beginDhanAttempt();
+            connection.setSocket(mock(WebSocket.class));
+            connection.setState(ConnectionState.CONNECTED);
+            return CompletableFuture.completedFuture(null);
+        });
+        manager.resumeDeferred();
+        manager.resumeDeferred();
+        retry.getValue().accept(connection);
+        verify(client).connect(eq(connection),any(),any());
+        verify(client).sendSubscribe(eq(connection),eq(DhanSubscriptionMode.FULL),any());
+        assertTrue(manager.recoveryWaits().isEmpty());
+    }
+
+    @Test
+    void gatewayCannotReportSuccessForAnUnavailableAttempt() {
+        var manager=manager(1,10);
+        var gateway=mock(com.marketdata.dhan.DhanGateway.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(manager, "gateway", gateway);
+        var session=new DhanAuthService.Session("1000000001",null,null,0,"fixture");
+        when(authService.current()).thenReturn(Optional.of(session));
+        assertTrue(manager.startConnections().isCompletedExceptionally());
+        when(authService.dataDenied()).thenReturn(true);
+        when(gateway.canConnect()).thenReturn(true);
+        manager.resumeDeferred();
+        verifyNoInteractions(client);
+    }
+
+    @Test
     void nonRetryableFeedDisconnectSuspendsInsteadOfReconnecting() {
         DhanWebSocketConnectionManager manager = manager(1, 10);
         WebSocketConnection connection = manager.getConnections().getFirst();

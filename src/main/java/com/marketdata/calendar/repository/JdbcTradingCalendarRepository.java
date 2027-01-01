@@ -28,6 +28,23 @@ public class JdbcTradingCalendarRepository implements TradingCalendarRepository 
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    @Override
+    public Optional<String> attestedVersion(int year, MarketSegment segment, java.time.Instant asOf) {
+        if (segment != MarketSegment.NSE_EQUITY && segment != MarketSegment.NSE_FNO)
+            return Optional.empty();
+        return jdbcTemplate.query("""
+                SELECT a.id FROM (
+                    SELECT * FROM market_calendar_attestation
+                    WHERE calendar_year=:year AND segment=:segment
+                      AND known_at<=least(:cut,statement_timestamp())
+                    ORDER BY known_at DESC LIMIT 1) a
+                JOIN market_reviewer r ON r.actor=a.actor AND r.source=a.source AND r.purpose='STATUS'
+                WHERE a.expected_digest=calendar_exception_digest(a.calendar_year,a.segment)
+                """, new MapSqlParameterSource("year",year).addValue("segment",segment.name())
+                .addValue("cut", java.sql.Timestamp.from(asOf.truncatedTo(java.time.temporal.ChronoUnit.MICROS))),
+                (row,index) -> row.getString(1)).stream().findFirst();
+    }
+
     private static final RowMapper<TradingHoliday> HOLIDAY_ROW_MAPPER = new RowMapper<>() {
         @Override
         public TradingHoliday mapRow(ResultSet rs, int rowNum) throws SQLException {

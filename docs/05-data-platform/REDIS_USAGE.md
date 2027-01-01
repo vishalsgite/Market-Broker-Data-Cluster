@@ -62,8 +62,7 @@ successful L2 hit is promoted back into L1.
 **Failure handling:** Redis read/write failures increment metrics
 (`incrementRedisQuoteWriteFailures`/`incrementRedisQuoteStaleRejected`/`incrementRedisQuoteWrites`) and are
 logged at `WARN`, throttled to at most once per 30 seconds (`FAILURE_LOG_THROTTLE_MILLIS`) to avoid log
-flooding during a sustained outage. A Redis outage degrades the system to "L1-only, stale L2," never blocking
-or failing ingestion.
+flooding during a sustained outage. This describes legacy quote projection only. Managed quote reads must withhold an unverifiable latest value, including after a cache restart, until the authorized state is established again. The trace allocator below has a separate dependency on Redis.
 
 **Value shape:** `QuoteSnapshot` objects, serialized via the shared `GenericJackson2JsonRedisSerializer`
 (standard JSON with embedded type metadata, as configured in `RedisConfig`).
@@ -77,15 +76,9 @@ instances, without a central coordinator other than Redis itself.
 persistent, ever-increasing counter, not a cache entry.
 
 **Mechanism:**
-- Each instance reserves a **range** of 1024 ids (`RANGE_SIZE`) at a time via `INCRBY market-platform:trace-id-counter:v1 1024`
-  (`redis.opsForValue().increment(COUNTER_KEY, RANGE_SIZE)`), an atomic Redis operation that guarantees no two
-  instances are ever handed overlapping ranges.
-- Ids within a reserved range are then handed out locally (`AtomicLong next`) without any further Redis round
-  trips, until the range is exhausted, at which point another range is reserved.
-- The method is `synchronized` to serialize range-reservation/exhaustion-check logic within a single JVM
-  instance (cross-instance safety comes from Redis's atomic `INCRBY`, not from this lock).
-- Ids are capped at `MAX_ID = 9_999_999_999` (10 digits); exceeding it or reserving an invalid range throws
-  `IllegalStateException` ("namespace is exhausted").
+- Each instance uses Redis `INCRBY` on the persistent counter. The range size is `marketdata.ingestion.trace-range-size`, default 16384 and allowed from 2 to 1048576. Unused IDs can be skipped at restart. Never reset this key or roll it back across deployments. Each live allocator rejects a range that overlaps its own previous reservation. This local guard cannot detect all counter loss across processes.
+- At half a range remaining, the allocator requests one subsequent range on a virtual thread. Allocation stays serialized and only returns positive IDs from confirmed reservations up to 9,999,999,999. A failed refill can be retried after `marketdata.ingestion.trace-retry-ms` (default 1000 ms). When exhausted, callers wait at most `marketdata.ingestion.trace-wait-ms` (default 2000 ms) on the single refill once inside the allocator lock. Both settings must be between 1 and 60000 ms. Other callers can still queue behind the synchronized method.
+- Short coordination outages consume previously reserved numbers. Cold start, sustained outages and namespace exhaustion can still prevent intake before durability. An unsuccessful reservation must never mint a fallback trace number. See the [Kite lane diagnostics](../09-operations/CONFIGURATION_REFERENCE.md#kite-ordering-and-refusal-diagnostics).
 - `isValid(String)` is a static helper validating the 10-digit numeric format, usable by any consumer that
   receives a trace id without needing a Redis round trip.
 
@@ -110,8 +103,9 @@ Based on the grep across the full source tree, Redis in this service does **not*
 
 - **No explicit TTL/expiry on the trace-ID counter key** (`market-platform:trace-id-counter:v1`) — by design
   (it must persist indefinitely as a monotonic counter), but this means a Redis instance reset/flush would
-  silently restart id numbering from 0, potentially re-issuing previously-used trace ids. Not flagged or
-  mitigated anywhere in the source.
+  restart reservations from 1 and could reissue previously used trace IDs. The existing in-process
+  high-water check detects local overlap. A fresh process has no prior local range to check. Retain the
+  original coordination data and fence issuers on suspected counter loss.
 - **Canonical-id-namespaced L2 quote cache entries (`mds:quote:<canonicalInstrumentId>`) are currently
   write-only from the read side** — `getLatestQuote`'s Redis fallback only ever reads the
   `mds:quote:token:<instrumentToken>` key shape; a canonical-id-keyed entry written to L2 can only ever be

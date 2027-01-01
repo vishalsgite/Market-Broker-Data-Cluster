@@ -144,4 +144,22 @@ class DatasetLineageServiceTest {
         assertThat(lineage.triggeredByCorrection()).isFalse();
         org.mockito.Mockito.verify(reprocessingLinkRepository, org.mockito.Mockito.never()).findByProcessingJobId(org.mockito.ArgumentMatchers.any());
     }
+
+    @Test
+    void acquisitionIdentityRemainsDistinctFromTheSnapshotAndUnrelatedCorrections() {
+        var source = UUID.randomUUID();
+        when(constituentRepository.findByRevision(revisionId)).thenReturn(List.of(constituent(1L, source)));
+        when(processingJobRepository.findById(jobId)).thenReturn(Optional.of(job(jobId, "flink-publisher")));
+        when(reprocessingLinkRepository.findByProcessingJobId(jobId)).thenReturn(Optional.of(
+                new StalePartitionReprocessingLinkRepository.StalePartitionReprocessingLink(
+                        jobId, 124L, LocalDate.of(2024, 1, 1), "1m", 9L)));
+        var lineage = service.getLineage(datasetId, revisionId);
+        var item = lineage.constituents().getFirst();
+        assertThat(lineage.revisionProducedByJobId()).isEqualTo(jobId);
+        assertThat(item.sourceJobId()).isEqualTo(source);
+        assertThat(item.sourceJobProducedSnapshotId()).isEqualTo(999L);
+        assertThat(item.triggeredByCorrection()).isFalse();
+        assertThat(item.correctionClaimedGeneration()).isNull();
+        org.mockito.Mockito.verify(processingJobRepository, org.mockito.Mockito.never()).findById(source);
+    }
 }

@@ -38,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 class DhanRequestRateLimiter {
     private final Bucket bucket;
     private final Semaphore concurrency;
+    private long deferredAt, delayNanos;
 
     DhanRequestRateLimiter(ApplicationProperties properties) {
         int requestsPerSecond = properties.provider().dhan().maxRequestsPerSecond();
@@ -63,6 +64,38 @@ class DhanRequestRateLimiter {
         concurrency = new Semaphore(properties.historical().backfill().maxConcurrentRequests());
     }
 
+    /** All history products share the same delay. An already admitted
+     * request cannot be recalled. New admissions recheck after waiting for
+     * a bucket token so they cannot bypass a concurrent 429. */
+    synchronized void defer(Duration delay) {
+        if (delay.isNegative() || delay.isZero()) return;
+        long now = System.nanoTime();
+        long nanos = TimeUnit.NANOSECONDS.convert(delay);
+        if (remaining(now) < nanos) {
+            deferredAt = now;
+            delayNanos = nanos;
+        }
+    }
+
+    private synchronized long remaining(long now) {
+        return delayNanos == 0 ? 0 : Math.max(0, delayNanos - Math.max(0, now - deferredAt));
+    }
+
+    private boolean permitWithinBudget() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        for (;;) {
+            long hold = remaining(System.nanoTime());
+            long left = deadline - System.nanoTime();
+            if (left <= 0 || hold > left) return false;
+            if (hold > 0) {
+                TimeUnit.NANOSECONDS.sleep(hold);
+                continue;
+            }
+            if (!bucket.asBlocking().tryConsume(1,left)) return false;
+            if (remaining(System.nanoTime()) == 0) return true;
+        }
+    }
+
     void acquire() {
         boolean acquired = false;
         try {
@@ -70,7 +103,7 @@ class DhanRequestRateLimiter {
                 throw new RateLimitExhaustedException("Dhan historical concurrency limit timed out");
             }
             acquired = true;
-            if (!bucket.asBlocking().tryConsume(1, TimeUnit.SECONDS.toNanos(10))) {
+            if (!permitWithinBudget()) {
                 concurrency.release();
                 acquired = false;
                 throw new RateLimitExhaustedException("Dhan historical rate limit timed out");

@@ -10,21 +10,15 @@ import com.marketdata.historical.dataset.ResearchDatasetRevisionRepository;
 import com.marketdata.historical.derivation.StalePartitionReprocessingLinkRepository;
 import org.springframework.stereotype.Service;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.HashMap;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Batch 5.7: dataset-to-constituent and constituent-to-source-job lineage, reusing the existing
- * Phase 5.1/5.2/5.3 persistence (no new tables) — {@code research_dataset_constituents} already
- * carries {@code sourceJobId}; {@code dataset_processing_jobs} already carries {@code
- * flinkJobId}/{@code producedIcebergSnapshotId}/{@code idempotencyKey} (the last of which is the
- * concrete, already-persisted "reproducibility" proof: an identical resubmission resolves to the
- * exact same job/snapshot rather than silently recomputing). Correction history is surfaced via
- * {@code stale_partition_reprocessing_jobs} (Batch 5.3) when a source job was itself a
- * reprocessing attempt triggered by a live correction.
+ * A constituent names the historical backfill, while the revision names the publisher.
+ * The processing metadata describes the first publication of the exact contribution. Correction provenance requires
+ * the affected instrument, trading date and timeframe to match the linked partition.
  */
 @Service
 public class DatasetLineageService {
@@ -55,21 +49,21 @@ public class DatasetLineageService {
         }
 
         List<ResearchDatasetConstituent> constituents = constituentRepository.findByRevision(revisionId);
-        // Cache per distinct source job id -- a single derivation job typically contributes many
-        // constituent rows (one per instrument/timeframe/date in its scope), so avoid redundant
-        // lookups for the common case of a few jobs backing hundreds of constituents. Values are
-        // wrapped in Optional because Map#computeIfAbsent does not cache a null mapping result --
-        // without the wrapper, every constituent whose source job (or correction link) is absent
-        // would re-query the repository instead of reusing the cached "not found" result.
-        Map<UUID, Optional<DatasetProcessingJob>> jobCache = new HashMap<>();
-        Map<UUID, Optional<StalePartitionReprocessingLinkRepository.StalePartitionReprocessingLink>> linkCache =
-                new HashMap<>();
+        var earlier = constituentRepository.findEarlierPublishers(revisionId);
+        var jobs = new HashMap<UUID, Optional<DatasetProcessingJob>>();
+        var links = new HashMap<UUID, Optional<StalePartitionReprocessingLinkRepository.StalePartitionReprocessingLink>>();
+        List<ConstituentLineage> lineages = constituents.stream().map(c -> {
+            if (c.sourceJobId() == null) return toLineage(c, null, null);
+            UUID publisher = earlier.getOrDefault(c.id(), revision.producedByJobId());
+            var producer = jobs.computeIfAbsent(publisher, processingJobRepository::findById)
+                    .filter(job -> publisher.equals(job.id()) && datasetId.equals(job.researchDatasetId()));
+            var link = producer.flatMap(job -> links.computeIfAbsent(job.id(), reprocessingLinkRepository::findByProcessingJobId));
+            return toLineage(c, producer.orElse(null), link.filter(p ->
+                    p.processingJobId().equals(publisher) && p.instrumentToken() == c.instrumentToken()
+                    && p.tradingDate().equals(c.tradingDate()) && p.timeframe().equals(c.timeframe())).orElse(null));
+        }).toList();
 
-        List<ConstituentLineage> lineages = constituents.stream()
-                .map(c -> toLineage(c, jobCache, linkCache))
-                .toList();
-
-        long distinctSourceJobCount = constituents.stream().map(ResearchDatasetConstituent::sourceJobId).distinct().count();
+        long distinctSourceJobCount = constituents.stream().map(ResearchDatasetConstituent::sourceJobId).filter(java.util.Objects::nonNull).distinct().count();
         return new DatasetLineageResponse(
                 datasetId, revisionId, revision.revisionNumber(), revision.status(),
                 revision.outputContentHash(), revision.producedByJobId(),
@@ -78,15 +72,9 @@ public class DatasetLineageService {
 
     private ConstituentLineage toLineage(
             ResearchDatasetConstituent constituent,
-            Map<UUID, Optional<DatasetProcessingJob>> jobCache,
-            Map<UUID, Optional<StalePartitionReprocessingLinkRepository.StalePartitionReprocessingLink>> linkCache
+            DatasetProcessingJob job,
+            StalePartitionReprocessingLinkRepository.StalePartitionReprocessingLink correctionLink
     ) {
-        DatasetProcessingJob job = jobCache.computeIfAbsent(constituent.sourceJobId(),
-                processingJobRepository::findById).orElse(null);
-        StalePartitionReprocessingLinkRepository.StalePartitionReprocessingLink correctionLink =
-                job == null ? null : linkCache.computeIfAbsent(job.id(),
-                        reprocessingLinkRepository::findByProcessingJobId).orElse(null);
-
         return new ConstituentLineage(
                 constituent.instrumentToken(),
                 constituent.canonicalInstrumentId(),
@@ -118,7 +106,7 @@ public class DatasetLineageService {
     ) {
     }
 
-    /** Per-constituent lineage chain: constituent -> source job -> (optional) triggering correction. */
+    /** The source ID identifies the acquisition job. Legacy processing fields describe the contribution publisher. */
     public record ConstituentLineage(
             long instrumentToken,
             UUID canonicalInstrumentId,

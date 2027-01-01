@@ -31,8 +31,11 @@ public class InstrumentMasterScheduler {
         log.info("CRON TRIGGER: Starting morning 08:00 AM IST Instrument Master download...");
         try {
             masterService.syncMasterDaily();
+        } catch (org.springframework.web.server.ResponseStatusException denied) {
+            if (denied.getStatusCode().value() != 403) throw denied;
+            log.info("Skipping scheduled master synchronization without an active reference grant");
         } catch (Exception e) {
-            log.error("CRON ERROR: Morning Instrument Master synchronization failed! Retrying in 5 minutes...", e);
+            log.error("CRON ERROR: Morning Instrument Master synchronization failed", e);
         }
     }
 }

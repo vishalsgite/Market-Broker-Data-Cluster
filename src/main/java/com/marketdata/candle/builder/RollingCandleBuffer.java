@@ -72,9 +72,11 @@ public class RollingCandleBuffer {
         }
         var bucket = new MutableCandleBucket(key.instrumentToken(), start, end, key.timeFrame(), deliveryWindow);
         var prior = history.open.lowerEntry(start);
-        if (prior != null && owner.equals(prior.getValue().owner)) {
+        if (prior != null && owner.equals(prior.getValue().owner)
+                && (owner.continuousFrom==null || prior.getValue().bucket.getBucketEndTime().equals(start))) {
             bucket.seedBaselineVolume(prior.getValue().bucket.getLastDayVolume());
-        } else if (prior == null && owner.equals(history.previous)) {
+        } else if (prior == null && owner.equals(history.previous)
+                && (owner.continuousFrom==null || history.closedThrough.plus(key.timeFrame().getDuration()).equals(start))) {
             bucket.seedBaselineVolume(history.closingVolume);
         }
         history.open.put(start, new Open(owner, bucket));
@@ -89,6 +91,11 @@ public class RollingCandleBuffer {
 
     public boolean recordTick(CandleKey key, Instant end, Instant floor, Instant eventTime, NormalizedTick tick,
                               Instant continuousFrom) {
+        return recordTick(key,end,floor,eventTime,tick,continuousFrom,false,null);
+    }
+
+    public boolean recordTick(CandleKey key, Instant end, Instant floor, Instant eventTime, NormalizedTick tick,
+                              Instant continuousFrom, boolean tradeRequired, Long opening) {
         Series history = series(key);
         synchronized (history) {
             var start = key.bucketStartTime();
@@ -96,6 +103,16 @@ public class RollingCandleBuffer {
             if (start.isBefore(floor) && !history.open.containsKey(start)) return false;
             var owner = Owner.of(start, tick,continuousFrom);
             var bucket = open(history, key, end, owner);
+            if (tradeRequired) {
+                if (opening!=null) bucket.seedBaselineVolume(opening);
+                long prior = bucket.getLastDayVolume();
+                boolean accepted = bucket.recordTradeEvidence(tick,eventTime);
+                if (prior != bucket.getLastDayVolume()) {
+                    var next = history.open.get(end);
+                    if (next != null && owner.equals(next.owner)) next.bucket.invalidateTradeBaseline();
+                }
+                return accepted;
+            }
             if (!bucket.tryUpdateWithTick(tick.lastPrice(), tick.totalVolume(), tick.openInterest(),
                     eventTime, tick.systemIngressTimestamp(),
                     tick.wireObservation() == null ? null : tick.wireObservation().delivery()))
@@ -138,6 +155,13 @@ public class RollingCandleBuffer {
                 history.open.pollFirstEntry();
                 history.previous = null;
                 history.closingVolume = -1;
+                history.closedThrough = key.bucketStartTime();
+                activeBuckets.remove(key,expected);
+                return Optional.empty();
+            }
+            if (expected.withholdTradeBar()) {
+                history.previous = history.open.pollFirstEntry().getValue().owner;
+                history.closingVolume = expected.getLastDayVolume();
                 history.closedThrough = key.bucketStartTime();
                 activeBuckets.remove(key,expected);
                 return Optional.empty();

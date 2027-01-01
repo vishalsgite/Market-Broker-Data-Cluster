@@ -128,22 +128,18 @@ public class HypertableLifecycleScheduler {
             return;
         }
 
-        List<LocalDate> unverifiedDates = datesWithExpiredData.stream()
-                .filter(date -> manifestRepository.findVerifiedManifest(date, TARGET_TABLE)
-                        .filter(this::isRemoteVerifiedArchive)
-                        .isEmpty())
-                .toList();
-
-        if (unverifiedDates.isEmpty()) {
-            log.info("Verified remote archive confirmed for all {} eligible trading date(s) up to cutoff {}. "
-                            + "Dropping chunks older than 30 days.",
-                    datesWithExpiredData.size(), retentionCutoffDate);
-            maintenanceRepository.dropExpiredChunks(TARGET_TABLE, "30 days");
-        } else {
-            log.warn("RETENTION HALTED: Refusing to drop '{}' chunks older than 30 days because {} of {} eligible "
-                            + "trading date(s) lack a VERIFIED remote archive: {}",
-                    TARGET_TABLE, unverifiedDates.size(), datesWithExpiredData.size(), unverifiedDates);
+        var proofs = new java.util.LinkedHashMap<LocalDate,ArchiveManifestEntity>();
+        for (LocalDate date : datesWithExpiredData) {
+            var manifest = manifestRepository.findVerifiedManifest(date, TARGET_TABLE)
+                    .filter(entity -> isRemoteVerifiedArchive(date, entity));
+            if (manifest.isEmpty()) {
+                log.warn("RETENTION HALTED: Missing verified remote archive for {}", date);
+                return;
+            }
+            proofs.put(date, manifest.get());
         }
+        maintenanceRepository.dropExpiredChunks(TARGET_TABLE, cutoffInstant, java.util.Map.copyOf(proofs),
+                coldStorageArchiver::matchesVerifiedTicks);
     }
 
     /**
@@ -182,9 +178,12 @@ public class HypertableLifecycleScheduler {
         }
     }
 
-    private boolean isRemoteVerifiedArchive(ArchiveManifestEntity entity) {
+    private boolean isRemoteVerifiedArchive(LocalDate date, ArchiveManifestEntity entity) {
         return entity.status() == ArchiveStatus.VERIFIED
-                && entity.storageUri() != null
-                && !entity.storageUri().startsWith("file://");
+                && date.equals(entity.tradingDate()) && TARGET_TABLE.equals(entity.targetTable())
+                && entity.manifestId() != null && entity.completedAt() != null
+                && entity.recordCount() > 0 && entity.compressedSizeBytes() > 0
+                && entity.checksumSha256() != null && entity.checksumSha256().matches("[0-9a-fA-F]{64}")
+                && entity.storageUri() != null && entity.storageUri().matches("s3://[^/\\s]+/.+");
     }
 }

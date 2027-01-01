@@ -60,6 +60,13 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
     private volatile Set<DhanInstrumentKey> subscribed = Set.of();
     private DhanWebSocketConnectionManager sockets;
     private volatile boolean closed;
+    private volatile boolean receiverFailed;
+
+    // Called under a socket monitor. The roster worker owns retirement and replay.
+    public void receiverFailed() {
+        receiverFailed = true;
+        interrupted();
+    }
     private final java.util.concurrent.atomic.AtomicBoolean scheduling = new java.util.concurrent.atomic.AtomicBoolean();
     private final java.util.concurrent.atomic.AtomicBoolean reload = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -135,6 +142,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         } finally {
             price.set(null);
             sources.clear();
+            receiverFailed = false;
             observedPrices.clear();
             priceReceipts.clear();
             barriers.clear();
@@ -168,6 +176,11 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         try {
             owner.requireLiveWork();
             store.recover();
+            if (auth.dataDenied()) {
+                refresh = "ENTITLEMENT_DENIED";
+                retryAt = null;
+                return;
+            }
             if (owner.companion()!=null && !owner.companion().valid(Instant.now()))
                 throw new IllegalArgumentException("Dhan authorization expired");
             var credential=auth.current().filter(s -> !s.clientId().isBlank()).orElseThrow(
@@ -232,6 +245,19 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
 
     private synchronized void cycle() {
         if (sockets == null || closed) return;
+        if (current != null && (receiverFailed || !store.ready())) {
+            interrupted();
+            refresh = "CUSTODY_PENDING";
+            retryAt = clock.instant().plus(initialDelay);
+            retire();
+        }
+        // Sealed frames are owed to their original roster even while an old
+        // socket is still charged. This makes no broker request and restores
+        // neither credentials, subscription authority nor quote freshness.
+        if (current == null && !store.ready() && owner.acceptsLiveWork()
+                && (retryAt == null || !clock.instant().isBefore(retryAt))) {
+            store.recover();
+        }
         if (auth.dataDenied()) {
             refresh = "ENTITLEMENT_DENIED";
             retryAt = null;
@@ -266,6 +292,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             return;
         }
         if (current==null && config.managed() && !auth.drained()) {
+            if ("AUTHORITY_UNAVAILABLE".equals(refresh)) reload.set(true);
             refresh="TRANSPORT_CLOSURE_PENDING";
             return;
         }
@@ -278,12 +305,6 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             retire();
             refresh="AUTHORIZATION_EXPIRED";
             return;
-        }
-        if (current!=null && !store.ready()) {
-            interrupted();
-            retire();
-            refresh="CUSTODY_PENDING";
-            retryAt=clock.instant().plus(initialDelay);
         }
         if (current != null && !current.day.equals(today())) {
             interrupted();
@@ -300,6 +321,12 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
     @Override public org.springframework.boot.actuate.health.Health health() {
         var health = "INSTALLED".equals(refresh) && connected()
                 ? org.springframework.boot.actuate.health.Health.up() : org.springframework.boot.actuate.health.Health.down();
+        if (sockets != null) {
+            var waiting = sockets.recoveryWaits();
+            if (!waiting.isEmpty()) health.withDetail("transportWaits", waiting);
+        }
+        var held = specialists.recoveryWaits();
+        if (!held.isEmpty()) health.withDetail("specialistClosurePending",held);
         var due = retryAt;
         if (due != null) health.withDetail("nextAttempt",due.toString());
         var grant=owner.companion();
@@ -308,7 +335,8 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         if (auth.dataDenied()) {
             health.withDetail("entitlement","DENIED");
             if (auth.dataDenialReason()==902) health.withDetail("httpError","DH-902");
-            else health.withDetail("disconnectReason",806);
+            else if (auth.dataDenialReason()==806) health.withDetail("disconnectReason",806);
+            else health.withDetail("denialLedger","UNAVAILABLE");
         }
         return health.withDetail("custody",store.ready() ? "AVAILABLE" : "UNRESOLVED")
                 .withDetail("pendingReceipts",store.pendingReceipts())
@@ -354,7 +382,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
 
     public boolean canConnect() {
         var roster = current;
-        return !closed && !auth.dataDenied() && roster != null && roster.day.equals(today()) && store.ready() && roster.permitted()
+        return !closed && !receiverFailed && !auth.dataDenied() && roster != null && roster.day.equals(today()) && store.ready() && roster.permitted()
                 && owner.acceptsLiveWork() && auth.current().filter(roster::accepts).isPresent();
     }
 
@@ -386,6 +414,7 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
             failed(new IllegalStateException("Dhan authority changed"));
             return;
         }
+        sockets.resumeDeferred();
         if (!connected()) kiteIndependentLiveness(false);
         BigDecimal latest = price.get();
         if (latest != null && settings.options()) {
@@ -410,9 +439,15 @@ public final class DhanGateway implements org.springframework.boot.actuate.healt
         if (!hybrid) liveness.updateConnectionState(connected);
     }
 
+    public void transportInterrupted() {
+        kiteIndependentLiveness(false);
+        owner.dhanTransportInterrupted();
+    }
+
     public void interrupted() {
         kiteIndependentLiveness(false);
-        owner.coverageLost();
+        if (auth.dataDenied() && store.ready() && owner.acceptsLiveWork()) owner.dhanTransportInterrupted();
+        else owner.coverageLost();
     }
 
     public void receive(String connection, UUID source, long frame, Instant receipt, long monotonic, byte[] raw) {

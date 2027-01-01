@@ -153,7 +153,8 @@ public class MultiTimeFrameAggregator {
         BigDecimal high = orderedBars.stream().map(CandleBar::high).max(BigDecimal::compareTo).orElse(open);
         BigDecimal low = orderedBars.stream().map(CandleBar::low).min(BigDecimal::compareTo).orElse(open);
         long totalVolume = orderedBars.stream().mapToLong(CandleBar::volume).sum();
-        Long latestOpenInterest = lastBar.openInterest();
+        Long latestOpenInterest = orderedBars.reversed().stream().map(CandleBar::openInterest)
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
         int totalTicks = orderedBars.stream().mapToInt(CandleBar::tickCount).sum();
 
         boolean markAsPartialOrSynthetic = !allConstituentsPresentAndReal;

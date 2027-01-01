@@ -16,7 +16,7 @@ import java.util.UUID;
  * Batch 5.5 "bounded Iceberg query API": resolves a revision-specific, snapshot-pinned
  * historical candle query. The core correctness requirement this service exists to enforce is
  * that a query against a published {@link com.marketdata.historical.dataset.ResearchDatasetRevision}
- * always reads the exact Iceberg snapshot(s) that revision's constituent processing jobs
+ * always reads the exact Iceberg snapshot that revision's publishing job
  * actually produced — never the table's current HEAD — so a historical revision's data can
  * never silently drift as later, unrelated derivation runs commit new snapshots to the same
  * table. Scope/snapshot resolution itself lives in {@link RevisionSnapshotResolver}, shared

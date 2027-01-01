@@ -1,6 +1,7 @@
 package com.marketdata.calendar.model;
 
 public enum MarketSessionState {
+    UNVERIFIED(false, false),
     CLOSED(false, false),
     PRE_OPEN(true, false),           // Order collection & price discovery (09:00 - 09:08)
     PRE_OPEN_BUFFER(true, false),    // Order matching & silent period (09:08 - 09:15)

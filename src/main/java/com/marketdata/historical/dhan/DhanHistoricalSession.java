@@ -16,7 +16,7 @@ record DhanHistoricalSession(DhanAuthService auth, DhanAuthService.Session sessi
     }
 
     private static void requireEntitlement(DhanAuthService auth) {
-        if (auth.dataDenied()) throw new HistoricalClientException("Dhan Data API entitlement denied");
+        if (auth.dataDenied() || auth.checkDataDenied()) throw new HistoricalClientException("Dhan Data API entitlement denied");
     }
 
     void requireCurrent() {

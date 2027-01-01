@@ -8,6 +8,8 @@ import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
 import java.sql.Types;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -65,6 +67,32 @@ public class JdbcResearchDatasetConstituentRepository implements ResearchDataset
             """;
         return jdbcTemplate.query(sql, new MapSqlParameterSource().addValue("revisionId", researchDatasetRevisionId, Types.OTHER),
                 ROW_MAPPER);
+    }
+
+    @Override
+    public Map<Long, UUID> findEarlierPublishers(UUID revisionId) {
+        // V22 records the acquisition job. For each unchanged winner, bind the pin to
+        // the first publication of that exact source in the same dataset and schema.
+        // A later revision can add a different contract without moving an older pin.
+        String sql = """
+            SELECT DISTINCT ON (c.id) c.id, prior.produced_by_job_id
+            FROM research_dataset_revisions r
+            JOIN research_dataset_constituents c ON c.research_dataset_revision_id = r.id
+            JOIN research_dataset_revisions prior ON prior.research_dataset_id = r.research_dataset_id
+              AND prior.dataset_schema_version = r.dataset_schema_version
+              AND prior.revision_number < r.revision_number AND prior.status IN ('PUBLISHED', 'SUPERSEDED')
+            JOIN research_dataset_constituents original ON original.research_dataset_revision_id = prior.id
+              AND original.instrument_token = c.instrument_token AND original.trading_date = c.trading_date
+              AND original.timeframe = c.timeframe AND original.canonical_instrument_id = c.canonical_instrument_id
+              AND original.source_job_id = c.source_job_id AND original.record_count = c.record_count
+              AND original.availability_status = c.availability_status
+            WHERE r.id = :revisionId ORDER BY c.id, prior.revision_number
+            """;
+        Map<Long, UUID> publishers = new HashMap<>();
+        jdbcTemplate.query(sql, new MapSqlParameterSource("revisionId", revisionId), row -> {
+            publishers.put(row.getLong("id"), row.getObject("produced_by_job_id", UUID.class));
+        });
+        return Map.copyOf(publishers);
     }
 
     private static final RowMapper<ResearchDatasetConstituent> ROW_MAPPER = (ResultSet rs, int rowNum) ->

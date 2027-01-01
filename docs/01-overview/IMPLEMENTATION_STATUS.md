@@ -2,6 +2,15 @@
 
 ## Current release boundary
 
+### VYT-E2E-FINAL-FIX-01
+
+[Coordinated offline remediation](../verification/VYT-E2E-FINAL-FIX-01/README.md)
+changes the master acquisition default, calendar evidence, trade and archive
+eligibility, internal queue distribution, custody and provider recovery.
+Read the upgrade sequence before starting a profile. The historical 10A and
+upstream acceptance results remain evidence for their named revisions.
+Real rights, service capacity during interruption and live approval remain open.
+
 ### VYT-E2E-10A-R1
 
 [Qualification](../verification/VYT-E2E-10A-R1/01-EXECUTIVE.md) covers date-effective index schedules, independently authorized status and corrections, and fenced execution uncertainty. No reviewer grant or notice publication is enabled by default.

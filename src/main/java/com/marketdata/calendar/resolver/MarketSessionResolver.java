@@ -30,8 +30,10 @@ public class MarketSessionResolver {
         LocalDate date = ist.toLocalDate();
         LocalTime time = ist.toLocalTime();
 
-        if (!tradingDayCalculator.isTradingDay(date, segment)) {
-            return MarketSessionState.CLOSED;
+        try {
+            if (!tradingDayCalculator.isTradingDay(date, segment)) return MarketSessionState.CLOSED;
+        } catch (com.marketdata.calendar.service.ContractSessions.MissingTerms unavailable) {
+            return MarketSessionState.UNVERIFIED;
         }
 
         // Special Session Overrides

@@ -124,12 +124,34 @@ public class CommittedCandleReconstruction {
                 .filter(t -> !t.plusSeconds(60).isAfter(now) && (plan==null || plan.permits(t,t.plusSeconds(60)))).ifPresent(starts::add);
         var changes = new ArrayList<Change>();
         for (Instant start : starts) {
+            // Each newly committed minute owns its own work item. Rebase an
+            // existing successor atomically, but do not let an unmaterialized
+            // successor with bad evidence poison an otherwise complete minute.
+            if (plan!=null && !start.equals(key.bucket())
+                    && candles.findForCorrection(key.token(),start,TimeFrame.ONE_MINUTE).isEmpty()) continue;
             var observations = store.observations(key, start, start.plusSeconds(60));
             if (observations.isEmpty()) return INSUFFICIENT;
             String authority = observations.getFirst().authority();
             if (observations.stream().anyMatch(row -> !java.util.Objects.equals(authority, row.authority()))) return INSUFFICIENT;
-            var previous = store.priorVolume(key, plan==null?sessionStart:plan.continuousFrom(start), start, authority);
+            var from = plan==null ? sessionStart : plan.continuousFrom(start);
+            if (plan!=null && plan.tradeRequired() && from.isBefore(start.minusSeconds(60)))
+                from=start.minusSeconds(60);
+            var previous = store.priorVolume(key, from, start, authority,plan);
+            if (plan!=null && start.equals(plan.open()) && plan.tradeRequired()) {
+                var first=observations.getFirst();
+                previous=sessions.openingCounter(plan,key.provider(),first.generation(),first.master(),now);
+            }
             if (!validCounters(observations, previous)) return INSUFFICIENT;
+            if (plan!=null) {
+                var selected=TradeEvidence.select(plan,start,observations,previous);
+                if (selected.unavailable()!=null) return Optional.of(selected.unavailable());
+                observations=selected.trades();
+                if (observations.isEmpty()) {
+                    if (candles.findForCorrection(key.token(),start,TimeFrame.ONE_MINUTE).isPresent())
+                        return Optional.of("UNRESOLVED_PRIOR_OBSERVATION_BAR");
+                    continue;
+                }
+            }
             CandleBar candidate = computeMinute(key.token(), start, observations, previous, now);
             var change = prepare(key, candidate);
             if (change == null) return INSUFFICIENT;

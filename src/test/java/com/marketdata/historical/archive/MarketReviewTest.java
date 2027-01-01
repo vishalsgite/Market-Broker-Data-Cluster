@@ -55,6 +55,8 @@ class MarketReviewTest {
             db.execute("GRANT INSERT ON market_verdict TO witness");
             owner.initialize();
             var repo=mock(TradingCalendarRepository.class);
+            org.mockito.Mockito.when(repo.attestedVersion(org.mockito.Mockito.anyInt(),org.mockito.Mockito.any(),
+                    org.mockito.Mockito.any())).thenReturn(Optional.of("fixture-version"));
             var days=new TradingDayCalculator(repo);
             var calendar=new TradingCalendarServiceImpl(repo,null,days,null,new MarketSessionResolver(days,repo),
                     null,Clock.systemUTC());
@@ -131,28 +133,94 @@ class MarketReviewTest {
         }
     }
 
+    private static UUID stageQuarantine(Rig f, ReviewStore store, Instant lastTrade, Delivery delivery) throws Exception {
+        var db=f.db;
+        db.execute("""
+                CREATE TABLE market_tick_observations(tick_id uuid,time timestamptz,system_ingress_time timestamptz,
+                 delivery_id text, canonical_instrument_id uuid,instrument_token bigint,candle_provider text,
+                 last_price numeric, volume_traded bigint,open_interest bigint, observation_provenance jsonb,
+                 last_traded_timestamp timestamptz, last_traded_quantity integer)
+                """);
+        var wire=new WireObservation("KITE",MasterOverlapTest.roster(1).versionId(),2,null,delivery);
+        for (int i=0;i<2;i++) db.update("""
+                INSERT INTO market_tick_observations VALUES (?,?,?,?,?,?,'KITE',?,?,11,?::jsonb,?,1)
+                """,UUID.randomUUID(),Timestamp.from(START.plusSeconds(i==0?-1:3)),Timestamp.from(Instant.now()),
+                "prior"+i,ID,TOKEN,100+i,100+i*15,JSON.writeValueAsString(Map.of("wire",wire)),
+                Timestamp.from(START.plusSeconds(i==0?-1:3)));
+        var tick=new NormalizedTick(TOKEN,Instant.now(),BigDecimal.ZERO,2,145L,null,0L,null,null,START.plusSeconds(20),
+                TimestampSource.EXCHANGE_WIRE,null,null,null,lastTrade,wire);
+        var root=UUID.randomUUID();
+        var original=QuarantineEnvelope.create(root,TOKEN,Instant.now(),tick,List.of(new QualityViolationRecord(
+                QualityViolationType.ZERO_OR_NEGATIVE_PRICE,ValidationSeverity.CRITICAL,"price","invalid","0",">0")),
+                "fixture","KITE",ID.toString());
+        f.tx.executeWithoutResult(s->store.retain(original));
+        return root;
+    }
+
+    @Test void reviewedCounterAndPriceSuccessorsKeepTheirOriginalKnowledgeCut() throws Exception {
+        try (var f=new Rig()) {
+            var store=f.store();
+            var delivery=new Delivery("KITE",UUID.randomUUID(),3,2,0);
+            var root=stageQuarantine(f,store,START.plusSeconds(20),delivery);
+            var predecessor=root;
+            var versions=new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+            for (int revision=1;revision<=3;revision++) {
+                var candidate=f.proposal(root,predecessor,null);
+                var p=new ReviewStore.Proposal(candidate.id(),candidate.purpose(),root,predecessor,
+                        candidate.amendment(),candidate.source(),candidate.published(),candidate.received(),
+                        ID,TOKEN,START,null,BigDecimal.valueOf(revision==1?102:103),revision==1?145L:149L,0L);
+                store.propose(p);
+                f.approve(p,revision==3?"WITHDRAW":"APPROVE");
+                var changed=f.tx.execute(s->store.apply(p.id()));
+                var known=Instant.parse(changed.path("availableAt").asText());
+                assertEquals(predecessor.toString(),changed.path("predecessor").textValue());
+                assertEquals(revision,changed.path("revision").intValue());
+                assertFalse(changed.path("analyticsEligible").asBoolean(true));
+                assertFalse(changed.path("currentQuoteEligible").asBoolean(true));
+                if (revision==3) {
+                    assertEquals("WITHDRAW",changed.path("action").textValue());
+                    assertFalse(changed.has("bar"));
+                } else {
+                    assertEquals(revision==1?102:103,changed.at("/bar/close").intValue());
+                    assertEquals(revision==1?45:49,changed.at("/bar/volume").intValue());
+                    assertEquals(2,changed.at("/bar/tickCount").intValue());
+                }
+                var before=store.asOf(root,known.minusNanos(1));
+                if (versions.isEmpty()) assertTrue(before.isNull());
+                else assertEquals(versions.getLast(),before);
+                var visible=store.asOf(root,known);
+                assertEquals(changed.path("id"),visible.path("id"));
+                assertEquals(visible,store.asOf(root,known.plusNanos(1)));
+                versions.add(visible);
+                predecessor=p.id();
+            }
+            for (var version:versions)
+                assertEquals(version,f.store().asOf(root,Instant.parse(version.path("availableAt").asText())));
+            assertEquals(3,f.db.queryForObject("SELECT count(*) FROM market_notice",Integer.class));
+            assertEquals(1,f.db.queryForObject("SELECT count(*) FROM reviewed_delivery",Integer.class));
+            assertEquals(2,f.db.queryForObject("SELECT count(*) FROM market_tick_observations",Integer.class));
+        }
+    }
+
+    @Test void approvalCannotManufactureATradeClock() throws Exception {
+        try (var f=new Rig()) {
+            var store=f.store();
+            var root=stageQuarantine(f,store,START.minusSeconds(1),new Delivery("KITE",UUID.randomUUID(),3,2,0));
+            var proposal=f.proposal(root,root,null);
+            store.propose(proposal);
+            f.approve(proposal,"APPROVE");
+            assertThrows(IllegalStateException.class,()->f.tx.execute(s->store.apply(proposal.id())));
+            assertTrue(store.asOf(root,Instant.now()).isNull());
+            assertEquals(0,f.db.queryForObject("SELECT count(*) FROM reviewed_delivery",Integer.class));
+        }
+    }
+
     @Test void authorizedReplacementSurvivesRollbackAndRepeatedAcknowledgement() throws Exception {
         try (var f=new Rig()) {
             var db=f.db;
-            db.execute("""
-                    CREATE TABLE market_tick_observations(tick_id uuid,time timestamptz,system_ingress_time timestamptz,
-                     delivery_id text, canonical_instrument_id uuid,instrument_token bigint,candle_provider text,
-                     last_price numeric, volume_traded bigint,open_interest bigint, observation_provenance jsonb)
-                    """);
-            var delivery=new Delivery("KITE",UUID.randomUUID(),3,2,0);
-            var wire=new WireObservation("KITE",MasterOverlapTest.roster(1).versionId(),2,null,delivery);
-            for (int i=0;i<2;i++) db.update("""
-                    INSERT INTO market_tick_observations VALUES (?,?,?,?,?,?,'KITE',?,?,11,?::jsonb)
-                    """,UUID.randomUUID(),Timestamp.from(START.plusSeconds(i==0?-1:3)),Timestamp.from(Instant.now()),
-                    "prior"+i,ID,TOKEN,100+i,100+i*15,JSON.writeValueAsString(Map.of("wire",wire)));
-            var tick=new NormalizedTick(TOKEN,Instant.now(),BigDecimal.ZERO,2,145L,null,0L,null,null,START.plusSeconds(20),
-                    TimestampSource.EXCHANGE_WIRE,null,null,null,null,wire);
-            var root=UUID.randomUUID();
-            var original=QuarantineEnvelope.create(root,TOKEN,Instant.now(),tick,List.of(new QualityViolationRecord(
-                    QualityViolationType.ZERO_OR_NEGATIVE_PRICE,ValidationSeverity.CRITICAL,"price","invalid","0",">0")),
-                    "fixture","KITE",ID.toString());
             var store=f.store();
-            f.tx.executeWithoutResult(s->store.retain(original));
+            var delivery=new Delivery("KITE",UUID.randomUUID(),3,2,0);
+            var root=stageQuarantine(f,store,START.plusSeconds(20),delivery);
             var p=f.proposal(root,root,null);
             assertThrows(org.springframework.dao.EmptyResultDataAccessException.class,
                     ()->store.propose(f.proposal(UUID.randomUUID(),root,null)));

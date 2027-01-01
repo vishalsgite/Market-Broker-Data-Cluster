@@ -41,6 +41,21 @@ class DhanRequestRateLimiterTest {
         assertThat(limiter).isNotNull();
     }
 
+    @Test
+    void longSharedEmbargoRefusesWithinBudgetAndSmallerHintCannotShortenIt() {
+        var limiter = new DhanRequestRateLimiter(withRate(5));
+        limiter.defer(new DhanHttpException(429,true,null,"3600").retryAfter());
+        limiter.defer(new DhanHttpException(429,true,null,"1").retryAfter());
+        assertThatThrownBy(limiter::acquire)
+                .isInstanceOf(com.marketdata.historical.rateLimit.RateLimitExhaustedException.class);
+        assertThat(new DhanHttpException(429,true,null,"Sun, 06 Nov 1994 08:49:37 GMT").retryAfter()).isZero();
+        assertThat(new DhanHttpException(429,true,null,"bad").retryAfter()).isZero();
+        assertThat(new DhanHttpException(403,false,null,"3600").retryAfter()).isZero();
+        String next=java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).plusHours(1)
+                .format(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+        assertThat(new DhanHttpException(429,true,null,next).retryAfter()).isPositive();
+    }
+
     private static ApplicationProperties withRate(int rate) {
         ApplicationProperties base = HistoricalTestProperties.create();
         ApplicationProperties.Dhan baseDhan = base.provider().dhan();

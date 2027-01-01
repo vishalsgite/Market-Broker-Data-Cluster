@@ -245,6 +245,31 @@ public class GatewayGenerationTest {
         }
     }
 
+    @Test void dhanTransportGapRetainsOwnerWarningWithoutInventingAKiteInterruption() throws Exception {
+        try (var pg=EmbeddedPostgres.builder().start()) {
+            var db=database(pg,true);
+            db.execute(new ClassPathResource("db/migration/V60__candle_coverage_evidence.sql")
+                    .getContentAsString(UTF_8));
+            var owner=gateway(db);
+            owner.initialize();
+            owner.dhanTransportInterrupted();
+            owner.checkRegistration();
+            owner.dhanTransportInterrupted();
+            owner.checkRegistration();
+            assertEquals(Boolean.TRUE,db.queryForObject("SELECT local_gap FROM gateway_execution",Boolean.class));
+            assertEquals("UNRESOLVED",owner.health().getDetails().get("marketCoverage"));
+            assertEquals(1,db.queryForObject("""
+                    SELECT count(*) FROM candle_coverage_evidence WHERE provider='DHAN'
+                    AND reason='TRANSPORT_INTERRUPTED' AND gateway_owner=?
+                    """,Integer.class,owner.executionId()));
+            String kite="SELECT count(*) FROM candle_coverage_evidence WHERE provider IS NULL OR provider='KITE'";
+            assertEquals(0,db.queryForObject(kite,Integer.class));
+            owner.coverageLost();
+            owner.checkRegistration();
+            assertEquals(1,db.queryForObject(kite,Integer.class));
+        }
+    }
+
     @Test void rejectedFrameIsCoverageUncertaintyEvenAfterDrainAndReplacement() throws Exception {
         try (var pg=EmbeddedPostgres.builder().start()) {
             var db=database(pg,true);

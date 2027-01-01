@@ -350,6 +350,45 @@ class DhanHistoricalClientTest {
     }
 
     @Test
+    void localRetryAfterDefersTheHistoricalRetryWithoutRejectingSession() throws Exception {
+        var local=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        var arrivals=new java.util.concurrent.CopyOnWriteArrayList<Long>();
+        local.createContext("/",exchange -> {
+            try (exchange) {
+                arrivals.add(System.nanoTime());
+                exchange.getRequestBody().readAllBytes();
+                if (arrivals.size()==1) {
+                    exchange.getResponseHeaders().set("Retry-After","1");
+                    exchange.sendResponseHeaders(429,-1);
+                    return;
+                }
+                var body=JSON.writeValueAsBytes(response("1704167100"));
+                exchange.getResponseHeaders().set("Content-Type","application/json");
+                exchange.sendResponseHeaders(200,body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        local.start();
+        try {
+            var localApi=new RestClientDhanHistoricalHttpTransport(RestClient.builder()
+                    .baseUrl("http://127.0.0.1:"+local.getAddress().getPort()).build());
+            var credentials=new DhanAuthServiceImpl(properties);
+            var session=credentials.current().orElseThrow();
+            var client=new DhanHistoricalClient(properties,localApi,resolver,
+                    new DhanRequestRateLimiter(properties),meters,credentials);
+            assertEquals(1,client.fetchCandles(TOKEN,FROM,TO,HistoricalInterval.MINUTE,false,false).size());
+            assertEquals(2,arrivals.size());
+            assertTrue(credentials.active(session));
+            assertFalse(credentials.dataDenied());
+            long delay=arrivals.getLast()-arrivals.getFirst();
+            System.out.println("FF01 Retry-After=1 elapsedNs="+delay);
+            assertTrue(delay>=1_000_000_000L);
+        } finally {
+            local.stop(0);
+        }
+    }
+
+    @Test
     void retriesTransientProviderFailureAndMapsTerminalHttpFailure() {
         when(transport.post(anyString(), anyString(), any()))
                 .thenThrow(new DhanHttpException(503, true))

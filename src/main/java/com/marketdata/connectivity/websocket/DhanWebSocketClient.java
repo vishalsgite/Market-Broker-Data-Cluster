@@ -34,6 +34,9 @@ public interface DhanWebSocketClient {
 
     CompletableFuture<Void> disconnect(WebSocketConnection connection, int statusCode, String reason);
 
+    /** A charged transport cannot be replaced on a local close or timeout. */
+    default boolean peerClosurePending(WebSocketConnection connection) { return true; }
+
     default CompletableFuture<Void> awaitPeerClose(WebSocketConnection connection) {
         return CompletableFuture.failedFuture(new IllegalStateException("Dhan closure unconfirmed"));
     }

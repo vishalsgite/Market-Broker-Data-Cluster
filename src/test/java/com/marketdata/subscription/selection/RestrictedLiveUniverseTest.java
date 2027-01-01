@@ -10,7 +10,10 @@ import com.marketdata.instrument.model.Instrument;
 import com.marketdata.instrument.model.InstrumentType;
 import com.marketdata.instrument.model.OptionType;
 import com.marketdata.instrument.resolver.InstrumentResolver;
+import com.marketdata.connectivity.ownership.LiveGatewayOwnership;
+import com.marketdata.connectivity.websocket.KiteWebSocketClient;
 import com.marketdata.subscription.model.SubscriptionTarget;
+import com.marketdata.subscription.service.SubscriptionServiceImpl;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -144,12 +147,33 @@ class RestrictedLiveUniverseTest {
         var before = engine(props, guard, resolver, context, BEFORE);
         when(context.snapshot()).thenReturn(context(underlying, null));
         assertThat(tokens(before.evaluate())).containsExactlyInAnyOrder(1L, 2L, 104L);
-        for (int mid : List.of(100, 110, 120)) {
+        for (int mid : List.of(100, 110, 120, 110, 100)) {
             when(context.snapshot()).thenReturn(context(underlying, mid));
             var selection = before.evaluate();
             assertThat(tokens(selection)).containsExactlyInAnyOrder(1L, 2L, 101L, 102L, 103L, 104L);
             assertThat(selection.targets()).allMatch(target -> target.requestedMode()
                     == com.marketdata.subscription.model.SubscriptionMode.FULL);
+        }
+        // An inactive underlying may be known to the resolver. Neither a new token
+        // nor a reused selected token authorizes a manual override of the pinned cohort.
+        if (underlying.equals("NIFTY")) {
+            when(resolver.resolveBySymbol("NIFTY BANK")).thenReturn(Optional.of(spot(300, "NIFTY BANK")));
+            when(resolver.getActiveOptionChain("BANKNIFTY", date))
+                    .thenReturn(List.of(derivative(301, date, 48000, "BANKNIFTY")));
+            var socket = mock(KiteWebSocketClient.class);
+            var service = new SubscriptionServiceImpl(null, List.of(), null, null, null, socket,
+                    props, before, null, null, mock(LiveGatewayOwnership.class));
+            var allowed = before.evaluate().targets().stream()
+                    .filter(t -> t.instrumentToken() == 102L).findFirst().orElseThrow();
+            for (long token : List.of(301L, 101L)) {
+                var inactive = new SubscriptionTarget(token, "BANKNIFTY48000CE", allowed.exchange(),
+                        allowed.requestedMode(), allowed.priority(), "manual");
+                assertThatThrownBy(() -> service.subscribeManual(java.util.Set.of(allowed, inactive)))
+                        .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                        .hasMessageContaining("current verified live selection");
+            }
+            org.mockito.Mockito.verifyNoInteractions(socket);
+            assertThat(tokens(before.evaluate())).containsExactlyInAnyOrder(1L, 2L, 101L, 102L, 103L, 104L);
         }
         var after = engine(props, guard, resolver, context, CLOSE);
         assertThat(tokens(after.evaluate())).containsExactlyInAnyOrder(1L, 2L, 103L, 104L);

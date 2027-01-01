@@ -81,6 +81,7 @@ public class QualifiedCandleReader {
         var bars = new ArrayList<CandleBar>();
         var references = new ArrayList<UUID>();
         HistoricalArchiveRecord first = null;
+        com.marketdata.calendar.service.ContractSessions.Schedule plan = null;
         UUID master = null;
         UUID source = null;
         Long lastVolume = null;
@@ -97,11 +98,11 @@ public class QualifiedCandleReader {
             if (first == null) {
                 first = row;
                 var segment = segment(row);
-                var window = segment == null ? null : calendar.getSessionWindow(
+                var window = sessions != null || segment == null ? null : calendar.getSessionWindow(
                         time.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(), segment);
                 if (sessions != null) {
                     try {
-                        var plan = sessions.at(time.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(),
+                        plan = sessions.at(time.atZone(MarketTimeConstants.IST_ZONE_ID).toLocalDate(),
                                 row.providerInstrumentToken(),id,cutoff);
                         window = plan.hours();
                         if (segment!=window.segment() || !plan.permits(start,start.plus(frame.getDuration())))
@@ -154,7 +155,7 @@ public class QualifiedCandleReader {
             source = origin;
             lastVolume = inventory.previousVolume();
             for (var item : inventory.expected()) if (item.cumulative() != null) lastVolume = item.cumulative();
-            var verified = verify(id, row, inventory);
+            var verified = verify(id, row, inventory, plan);
             if (verified == null) return withheld(Coverage.INVALID, view.status(), SessionBuckets.Alignment.FULL, references);
             recovered |= !issues.isEmpty() || inventory.reconciled().contains(receipt.owner());
             bars.add(verified);
@@ -196,7 +197,8 @@ public class QualifiedCandleReader {
                 Timestamp.from(row.bucketEndTime()), receipt.inventory().reconciled().contains(receipt.owner())));
     }
 
-    private CandleBar verify(UUID id, HistoricalArchiveRecord row, Inventory proof) {
+    private CandleBar verify(UUID id, HistoricalArchiveRecord row, Inventory proof,
+                             com.marketdata.calendar.service.ContractSessions.Schedule plan) {
         var start = row.bucketStartTime();
         long token = row.providerInstrumentToken();
         var key = new CommittedCandleStore.Key(row.provider(), id, token, start);
@@ -214,8 +216,10 @@ public class QualifiedCandleReader {
                 || i.exchange().isBefore(start) || !i.exchange().isBefore(row.bucketEndTime())
                 || i.price().signum() < 0 || i.oi() != null && i.oi() < 0
                 || i.cumulative() != null && i.cumulative() < 0)) return null;
+        var ordered = new ArrayList<CommittedCandleStore.Observation>();
         var ticks = db.query("""
-                SELECT last_price, volume_traded, open_interest, delivery_id, observation_provenance::text
+                SELECT last_price, volume_traded, open_interest, delivery_id, observation_provenance::text,
+                       last_traded_timestamp,last_traded_quantity
                 FROM market_tick_observations WHERE candle_provider=? AND canonical_instrument_id=?
                   AND instrument_token=? AND time>=? AND time<?
                 ORDER BY
@@ -226,17 +230,29 @@ public class QualifiedCandleReader {
                 if (p.wire() == null || p.wire().delivery() == null || !proof.master().equals(p.wire().masterVersion())
                         || p.source() != TimestampSource.EXCHANGE_WIRE || p.effectiveExchange() == null
                         || p.receipt().isAfter(row.knownAt()) || !p.wire().delivery().key().equals(r.getString(4))) return null;
-                return new Input(p.wire().delivery(), r.getBigDecimal(1), r.getObject(2, Long.class),
+                var input=new Input(p.wire().delivery(), r.getBigDecimal(1), r.getObject(2, Long.class),
                         r.getObject(3, Long.class), p.receipt(), p.effectiveExchange());
+                var trade=r.getTimestamp(6);
+                ordered.add(new CommittedCandleStore.Observation(input.price(),input.cumulative(),input.oi(),null,
+                        input.delivery().generation(),proof.master(),input.exchange(),
+                        trade==null || p.exactLastTrade()!=null ? null : trade.toInstant(),r.getObject(7,Integer.class)));
+                return input;
             } catch (JsonProcessingException invalid) {
                 throw new IllegalStateException("Corrupt committed provenance", invalid);
             }
         }, row.provider(), id, token, Timestamp.from(start), Timestamp.from(row.bucketEndTime()),
                 Math.addExact(expected.size(), 1));
         if (!expected.equals(ticks)) return null;
-        var observations = ticks.stream().map(t -> new CommittedCandleStore.Observation(t.price(),
-                t.cumulative(), t.oi())).toList();
+        List<CommittedCandleStore.Observation> observations=ordered;
         if (!CommittedCandleReconstruction.validCounters(observations, proof.previousVolume())) return null;
+        if (plan!=null) {
+            if (plan.tradeRequired() && start.equals(plan.open())
+                    && !Objects.equals(proof.previousVolume(),sessions.openingCounter(plan,row.provider(),
+                    ordered.getFirst().generation(),proof.master(),row.knownAt()))) return null;
+            var selection=TradeEvidence.select(plan,start,ordered,proof.previousVolume());
+            if (selection.unavailable()!=null || selection.trades().isEmpty()) return null;
+            observations=selection.trades();
+        }
         var result = CommittedCandleReconstruction.computeMinute(token, start, observations,
                 proof.previousVolume(), row.knownAt());
         if (result.open().compareTo(row.open()) != 0 || result.high().compareTo(row.high()) != 0

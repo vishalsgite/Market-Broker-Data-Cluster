@@ -56,7 +56,8 @@ public class RestClientDhanHistoricalHttpTransport implements DhanHistoricalHttp
         } catch (RestClientResponseException responseError) {
             int status = responseError.getStatusCode().value();
             throw new DhanHttpException(status, status == 429 || status >= 500,
-                    responseError.getResponseBodyAsByteArray());
+                    responseError.getResponseBodyAsByteArray(),
+                    responseError.getResponseHeaders()==null ? null : responseError.getResponseHeaders().getFirst("Retry-After"));
         } catch (ResourceAccessException networkError) {
             throw new DhanHttpException(true);
         } catch (RestClientException invalidResponse) {

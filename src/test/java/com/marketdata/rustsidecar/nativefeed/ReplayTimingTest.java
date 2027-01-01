@@ -52,6 +52,49 @@ class ReplayTimingTest {
                 "DIGEST", "DECODE", "SELECT", "VALIDATE", "DELETE")), names.toString());
     }
 
+    @Test void timedOutRetirementRetainsLeaseAndBothInputsUntilReplay() throws Exception {
+        var settings = cfg(directory);
+        var spool = new NativeSpool(settings);
+        spool.seal(List.of(input(settings,1),input(settings,2)));
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var blocked = worker.submit(() -> assertThrows(IOException.class, () -> spool.stepGroup(items -> {
+                entered.countDown();
+                try {
+                    if (!release.await(15, java.util.concurrent.TimeUnit.SECONDS)) throw new IOException("barrier");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(interrupted);
+                }
+                throw new IOException("acknowledgement unavailable");
+            })));
+            try {
+                assertTrue(entered.await(10,java.util.concurrent.TimeUnit.SECONDS));
+                long start = System.nanoTime();
+                var failure = assertThrows(IOException.class,spool::close);
+                assertInstanceOf(java.util.concurrent.TimeoutException.class,failure.getCause());
+                assertTrue(spool.holdsLease());
+                assertEquals(2,spool.pending());
+                assertThrows(java.nio.channels.OverlappingFileLockException.class, () -> new NativeSpool(settings));
+                System.out.printf("FF01 native forced timeoutNs=%d pending=%d lease=%b%n",
+                        System.nanoTime()-start,spool.pending(),spool.holdsLease());
+            } finally {
+                release.countDown();
+            }
+            blocked.get(10,java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            spool.close();
+        }
+        assertFalse(spool.holdsLease());
+        try (var recovered = new NativeSpool(settings)) {
+            assertEquals(2,recovered.pending());
+            assertEquals(2,recovered.stepGroup(items -> items.stream().map(OwnershipReviewTest::ack).toList()));
+            assertEquals(0,recovered.pending());
+            assertEquals(0,recovered.stepGroup(items -> fail("duplicate replay")));
+        }
+    }
+
     @Test void missingReadyFileCannotBeReplayedFromAdmissionMemory() throws Exception {
         var s = cfg(directory);
         try (var spool = new NativeSpool(s)) {

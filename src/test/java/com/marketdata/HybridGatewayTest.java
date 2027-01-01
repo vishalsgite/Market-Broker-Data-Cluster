@@ -192,12 +192,23 @@ class HybridGatewayTest {
     @Autowired JdbcTimescaleTickRepository ticks;
     // The packaged transport fixture runs at arbitrary wall times, including weekends.
     static void syntheticSession(JdbcTemplate db) {
+        var day=LocalDate.now(ZoneId.of("Asia/Kolkata"));
         db.update("""
             INSERT INTO special_trading_sessions(session_date,trading_start,trading_end,reason,affected_segments,session_type)
             VALUES (?,time '00:00',time '23:59:59','Loopback rehearsal',ARRAY['NSE_EQUITY','NSE_FNO'],'MUHURAT')
             ON CONFLICT(session_date) DO UPDATE SET trading_start=excluded.trading_start,trading_end=excluded.trading_end,
               session_type=excluded.session_type,affected_segments=excluded.affected_segments
-            """,LocalDate.now(ZoneId.of("Asia/Kolkata")));
+            """,day);
+        // The fixture controls both the exception set and this special session.
+        // Its authority is restricted to the isolated test schema.
+        db.execute("INSERT INTO market_reviewer VALUES(session_user,'loopback','STATUS') ON CONFLICT DO NOTHING");
+        assertEquals(2,db.update("""
+            INSERT INTO market_calendar_attestation
+              (id,calendar_year,segment,source,version,evidence,complete,expected_digest)
+            SELECT gen_random_uuid(),?,s,'loopback',gen_random_uuid()::text,
+                   'Synthetic session only',true,calendar_exception_digest(?,s)
+              FROM (VALUES ('NSE_FNO'),('NSE_EQUITY')) AS segments(s)
+            """,day.getYear(),day.getYear()));
     }
 
     static final LocalDate EXPIRY = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(6);
@@ -485,18 +496,43 @@ class HybridGatewayTest {
         await().atMost(Duration.ofSeconds(20)).until(() -> db.queryForObject(
                 "SELECT count(*) FROM dhan_acquisition WHERE acknowledged_at IS NOT NULL",Integer.class)==19);
         verifyCommitted(broker,json,db,mappings,8,19);
-        await().atMost(Duration.ofSeconds(80)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
-            assertEquals(6,db.queryForObject("SELECT count(*) FROM historical_archive_outbox " +
-                    "WHERE provider='KITE' AND revision=0",Integer.class));
-            assertEquals(1,db.queryForObject("SELECT count(*) FROM market_candles_1m WHERE instrument_token=1026 "+
-                    "AND open_price=100.25 AND high_price=100.25 AND low_price=100.25 AND close_price=100.25 "+
-                    "AND tick_count=3 AND volume=0 AND open_interest=5000000",Integer.class));
-        });
+        // The fixture socket has no network pump. Keep that independent transport alive
+        // while waiting for the minute boundary, without injecting a single market tick.
+        try (var keepalive = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()) {
+            var pings = keepalive.scheduleAtFixedRate(
+                    () -> heartbeat.recordActivity(primary.getConnectionId()), 0, 1,
+                    java.util.concurrent.TimeUnit.SECONDS);
+            await().atMost(Duration.ofSeconds(80)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() -> {
+                // Three distinct transport receipts at a repeated cumulative counter
+                // cannot establish three trades. No opening balance was supplied.
+                assertEquals(3,db.queryForObject("""
+                        SELECT count(DISTINCT delivery_id) FROM market_tick_observations
+                        WHERE instrument_token=1026 AND candle_provider='KITE' AND last_price=100.25
+                          AND volume_traded=1000000 AND open_interest=5000000
+                        """,Integer.class));
+                assertEquals(4,db.queryForObject("""
+                        SELECT count(DISTINCT instrument_token) FROM live_candle_rebuild
+                        WHERE provider='KITE' AND instrument_token IN (769,1026,1282,1538)
+                          AND last_error='UNKNOWN_COUNTER_BASELINE'
+                        """,Integer.class));
+                assertEquals(0,db.queryForObject("""
+                        SELECT count(*) FROM market_candles_1m WHERE instrument_token IN (769,1026,1282,1538)
+                        """,Integer.class));
+                assertEquals(List.of(257,513),db.queryForList("""
+                        SELECT instrument_token FROM historical_archive_outbox
+                        WHERE provider='KITE' AND revision=0 ORDER BY instrument_token
+                        """,Integer.class));
+            });
+            assertFalse(pings.isDone());
+            pings.cancel(false);
+        }
+        heartbeat.recordActivity(primary.getConnectionId());
         assertEquals(0,db.queryForObject("SELECT count(*) FROM historical_archive_outbox WHERE provider='DHAN'",Integer.class));
         if (sessions!=null) {
             assertEquals(1,db.queryForObject("select count(*) from dhan_acquisition where product='ROSTER' "
                     +"and evidence#>>'{brokerSession,generation}'='1'",Integer.class));
             var credential=dhanAuth.current().orElseThrow();
+            assertEquals("KITE",authority.current(1026,key).at("/decision/selection/selected/PRICE/source").asText());
             send(feed,dhan(50,10,0,0).putShort((short)806));
             assertTrue(dhanAuth.active(credential));
             assertTrue(dhanAuth.dataDenied());
@@ -514,6 +550,11 @@ class HybridGatewayTest {
             assertEquals("KITE",authority.current(1026,key).at("/decision/selection/selected/PRICE/source").asText());
             assertFalse(authority.current(1026,key).at("/decision/selection/selected/OI").isObject());
             System.out.println("E09 hybrid local withdrawal fenced Dhan, Kite price retained");
+            // No independent source remains after Kite also becomes unavailable.
+            primary.setState(ConnectionState.SUSPENDED);
+            var unavailable = authority.current(1026,key);
+            assertFalse(unavailable.path("currentPriceEligible").asBoolean(true));
+            assertFalse(unavailable.at("/decision/selection/selected/OI").isObject());
         }
         System.out.println("E07 EVENTS kite=8 dhanOrdinary=8 dhanDepth=6 pairs=6 price=6 changedOI=1 fallback=1 restoration=1 doubleCount=0");
     }

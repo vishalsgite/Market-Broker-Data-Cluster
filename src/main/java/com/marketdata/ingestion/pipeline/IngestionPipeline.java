@@ -69,6 +69,7 @@ public class IngestionPipeline {
 
     @PostConstruct
     public synchronized void start() {
+        if (router != null) throw new IllegalStateException("Ingestion already initialized");
         log.info("Starting Ingestion Pipeline: 1 FIFO dispatcher + {} per-instrument ordering lanes", laneCount);
 
         router = new InstrumentPartitionRouter(laneCount, laneQueueCapacity, laneSubmitTimeoutMillis, adapter, metrics);
@@ -95,9 +96,11 @@ public class IngestionPipeline {
             try {
                 if (!dispatcherExecutor.awaitTermination(SHUTDOWN_DRAIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
                     log.warn("Ingestion dispatcher did not fully drain within shutdown deadline; forcing shutdown");
+                    metrics.recordEnvelopeProcessingFailure("dispatcher_drain_timeout");
                     dispatcherExecutor.shutdownNow();
                 }
             } catch (InterruptedException e) {
+                metrics.recordEnvelopeProcessingFailure("dispatcher_drain_interrupted");
                 Thread.currentThread().interrupt();
                 dispatcherExecutor.shutdownNow();
             }
@@ -106,6 +109,10 @@ public class IngestionPipeline {
             router.stop(SHUTDOWN_DRAIN_TIMEOUT_MILLIS);
         }
         log.info("Ingestion Pipeline stopped (dispatcher and all lanes drained or forcibly terminated)");
+    }
+
+    public java.util.List<com.marketdata.ingestion.routing.InstrumentLane.State> laneStatus() {
+        return router == null ? java.util.List.of() : router.snapshot();
     }
 
     // Visible for tests that need to inspect routing behavior directly.

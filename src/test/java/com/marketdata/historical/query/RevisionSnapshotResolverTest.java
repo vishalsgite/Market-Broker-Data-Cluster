@@ -58,10 +58,14 @@ class RevisionSnapshotResolverTest {
     }
 
     private ResearchDatasetRevision publishedRevision() {
+        return publishedRevision(sourceJobId);
+    }
+
+    private ResearchDatasetRevision publishedRevision(UUID producer) {
         return new ResearchDatasetRevision(
                 revisionId, datasetId, 1, 1, Instant.parse("2024-01-01T00:00:00Z"),
                 Instant.parse("2024-01-31T00:00:00Z"), RevisionCompletenessStatus.COMPLETE,
-                "hash", RevisionStatus.PUBLISHED, sourceJobId, Instant.now(), Instant.now());
+                "hash", RevisionStatus.PUBLISHED, producer, Instant.now(), Instant.now());
     }
 
     private ResearchDatasetConstituent constituent(LocalDate tradingDate) {
@@ -119,20 +123,19 @@ class RevisionSnapshotResolverTest {
 
     @Test
     void resolvesTheTrueLatestSnapshotViaTheInspectorWhenMultipleSourceJobsContribute() {
-        // Task 1.5 / KI-09: when two distinct source-job snapshot ids exist, the resolver must
-        // defer to the inspector's sequence-number-based resolution rather than numeric max().
-        when(revisionRepository.findById(revisionId)).thenReturn(Optional.of(publishedRevision()));
+        // A carried-forward member retains its earlier pin. The inspector must use
+        // sequence order, not the numeric order of the two snapshot ids.
+        when(revisionRepository.findById(revisionId)).thenReturn(Optional.of(publishedRevision(secondSourceJobId)));
         when(constituentRepository.findByRevision(revisionId)).thenReturn(List.of(
-                constituent(LocalDate.of(2024, 1, 2), sourceJobId),
-                constituent(LocalDate.of(2024, 1, 3), secondSourceJobId)));
+                constituent(LocalDate.of(2024, 1, 2)),
+                constituent(LocalDate.of(2024, 1, 3), UUID.randomUUID())));
+        when(constituentRepository.findEarlierPublishers(revisionId)).thenReturn(java.util.Map.of(1L, sourceJobId));
         when(processingJobRepository.findById(sourceJobId)).thenReturn(Optional.of(
                 new DatasetProcessingJob(sourceJobId, ProcessingJobType.TIMEFRAME_DERIVATION, datasetId,
                         ProcessingJobStatus.COMPLETED, "key", Instant.now(), Instant.now(), null, "flink-1", 999L, null, null, null, null)));
         when(processingJobRepository.findById(secondSourceJobId)).thenReturn(Optional.of(
                 new DatasetProcessingJob(secondSourceJobId, ProcessingJobType.TIMEFRAME_DERIVATION, datasetId,
                         ProcessingJobStatus.COMPLETED, "key2", Instant.now(), Instant.now(), null, "flink-2", 500L, null, null, null, null)));
-        // Numerically smaller id (500) is the true latest per sequence number -- proves the
-        // resolver is not simply taking max().
         when(snapshotInspectorClient.resolveLatest(List.of(500L, 999L))).thenReturn(Optional.of(500L));
 
         RevisionSnapshotResolver.Resolution resolution = resolver.resolve(
@@ -144,10 +147,11 @@ class RevisionSnapshotResolverTest {
 
     @Test
     void throwsIcebergQueryFailedWhenTheInspectorCannotResolveMultipleCandidates() {
-        when(revisionRepository.findById(revisionId)).thenReturn(Optional.of(publishedRevision()));
+        when(revisionRepository.findById(revisionId)).thenReturn(Optional.of(publishedRevision(secondSourceJobId)));
         when(constituentRepository.findByRevision(revisionId)).thenReturn(List.of(
-                constituent(LocalDate.of(2024, 1, 2), sourceJobId),
-                constituent(LocalDate.of(2024, 1, 3), secondSourceJobId)));
+                constituent(LocalDate.of(2024, 1, 2)),
+                constituent(LocalDate.of(2024, 1, 3), UUID.randomUUID())));
+        when(constituentRepository.findEarlierPublishers(revisionId)).thenReturn(java.util.Map.of(1L, sourceJobId));
         when(processingJobRepository.findById(sourceJobId)).thenReturn(Optional.of(
                 new DatasetProcessingJob(sourceJobId, ProcessingJobType.TIMEFRAME_DERIVATION, datasetId,
                         ProcessingJobStatus.COMPLETED, "key", Instant.now(), Instant.now(), null, "flink-1", 999L, null, null, null, null)));
@@ -224,5 +228,35 @@ class RevisionSnapshotResolverTest {
         assertThatThrownBy(() -> resolver.resolve(datasetId, revisionId, instrumentId, "1m",
                 Instant.parse("2024-01-02T00:00:00Z"), Instant.parse("2024-01-03T00:00:00Z")))
                 .isInstanceOf(IcebergQueryFailedException.class);
+    }
+
+    @Test
+    void distinctBackfillCannotReplaceAnUnconfirmedOrForeignProducer() {
+        UUID producer = UUID.randomUUID();
+        when(revisionRepository.findById(revisionId)).thenReturn(Optional.of(publishedRevision(producer)));
+        when(constituentRepository.findByRevision(revisionId)).thenReturn(
+                List.of(constituent(LocalDate.of(2024, 1, 2))));
+        var from = Instant.parse("2024-01-02T00:00:00Z");
+        var to = from.plusSeconds(60);
+        for (var status : List.of(ProcessingJobStatus.RUNNING, ProcessingJobStatus.COMPLETED)) {
+            when(processingJobRepository.findById(producer)).thenReturn(Optional.of(
+                    new DatasetProcessingJob(producer, ProcessingJobType.TIMEFRAME_DERIVATION,
+                            status == ProcessingJobStatus.RUNNING ? datasetId : UUID.randomUUID(),
+                            status, "key", from, to, null, "flink", 81L, null, null, null, null)));
+            assertThatThrownBy(() -> resolver.resolve(datasetId, revisionId, instrumentId, "1m", from, to))
+                    .isInstanceOf(IcebergQueryFailedException.class);
+        }
+        org.mockito.Mockito.verifyNoInteractions(snapshotInspectorClient);
+        when(processingJobRepository.findById(producer)).thenReturn(Optional.of(
+                new DatasetProcessingJob(producer, ProcessingJobType.TIMEFRAME_DERIVATION, datasetId,
+                        ProcessingJobStatus.COMPLETED, "key", from, to, null, "flink", 81L, null, null, null, null)));
+        when(snapshotInspectorClient.resolveLatest(List.of(81L))).thenReturn(Optional.of(82L));
+        assertThatThrownBy(() -> resolver.resolve(datasetId, revisionId, instrumentId, "1m", from, to))
+                .isInstanceOf(IcebergQueryFailedException.class);
+        when(snapshotInspectorClient.resolveLatest(List.of(81L))).thenReturn(Optional.of(81L));
+        var actual = resolver.resolve(datasetId, revisionId, instrumentId, "1m", from, to);
+        assertThat(actual.pinnedSnapshotId()).isEqualTo(81L);
+        assertThat(actual.matchingConstituents().getFirst().sourceJobId()).isEqualTo(sourceJobId);
+        org.mockito.Mockito.verify(processingJobRepository, org.mockito.Mockito.never()).findById(sourceJobId);
     }
 }

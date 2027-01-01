@@ -20,6 +20,9 @@ public class TradingDayCalculator {
     }
 
     public boolean isTradingDay(LocalDate date, MarketSegment segment) {
+        if ((segment == MarketSegment.NSE_EQUITY || segment == MarketSegment.NSE_FNO)
+                && repository.attestedVersion(date.getYear(), segment, java.time.Instant.now()).isEmpty())
+            throw new com.marketdata.calendar.service.ContractSessions.MissingTerms();
         // 1. Check for explicit Special Trading Session (e.g. Saturday DR drill or Muhurat trading)
         Optional<SpecialTradingSession> specialOpt = repository.findSpecialSession(date);
         if (specialOpt.isPresent() && specialOpt.get().segments().contains(segment)) {

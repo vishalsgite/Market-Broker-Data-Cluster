@@ -30,6 +30,9 @@ class ContractSessionsTest {
     static final Instant CLOSE=OPEN.plusSeconds(375*60);
     static final UUID FIRST=new UUID(1,1);
     final TradingCalendarRepository repo=mock(TradingCalendarRepository.class);
+    ContractSessionsTest() {
+        when(repo.attestedVersion(anyInt(),any(),any())).thenReturn(Optional.of("fixture-version"));
+    }
     final TradingDayCalculator days=new TradingDayCalculator(repo);
     final MarketSessionResolver state=new MarketSessionResolver(days,repo);
     final TradingCalendarService calendar=new TradingCalendarServiceImpl(repo,null,days,null,state,null,Clock.systemUTC());
@@ -135,6 +138,77 @@ class ContractSessionsTest {
             status(db,incident,UUID.randomUUID(),notice,"WITHDRAW",OPEN,CLOSE);
             assertEquals(UNCERTAIN,service.at(DATE,1L,null,Instant.now()).status(OPEN,CLOSE));
             assertEquals(CoverageStatus.MISSING,coverage.reconcileDay(1,"spot",false,ONE_MINUTE,DATE).status());
+        }
+    }
+
+    @Test void annualProofIsScopedVersionedAndRecheckedAfterDeletion() throws Exception {
+        try(var pg=EmbeddedPostgres.builder().setServerConfig("listen_addresses","127.0.0.1").start()) {
+            var db = new JdbcTemplate(pg.getPostgresDatabase());
+            setup(db);
+            db.execute("""
+                    CREATE TABLE exchange_holidays(holiday_date date PRIMARY KEY, description text,
+                        affected_segments text[], is_clearing_only boolean);
+                    CREATE TABLE special_trading_sessions(session_date date PRIMARY KEY, pre_open_start time,
+                        trading_start time, trading_end time, reason text, affected_segments text[], session_type text)
+                    """);
+            db.execute(Files.readString(Path.of("src/main/resources/db/migration/V68__financial_evidence.sql")));
+            var live = new com.marketdata.calendar.repository.JdbcTradingCalendarRepository(
+                    new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(db));
+            var calc = new TradingDayCalculator(live);
+            var session = new MarketSessionResolver(calc, live);
+            var service = new ContractSessions(new TradingCalendarServiceImpl(live,null,calc,null,session,null,
+                    Clock.systemUTC()),live,db,Set.of("NIFTY"));
+            var approval = """
+                    INSERT INTO market_calendar_attestation(id,calendar_year,segment,source,version,evidence,
+                       complete,expected_digest) VALUES (gen_random_uuid(),2026,'NSE_FNO','test','v1',
+                       'independent synthetic exception list',true,calendar_exception_digest(2026,'NSE_FNO'))
+                    """;
+            assertThrows(ContractSessions.MissingTerms.class,()->service.at(DATE,2L,null,Instant.now()));
+            assertThrows(org.springframework.dao.DataAccessException.class,()->db.update(approval));
+            db.execute("INSERT INTO market_reviewer VALUES(session_user,'test','STATUS')");
+            assertThrows(org.springframework.dao.DataAccessException.class,()->db.update(approval));
+            db.execute("INSERT INTO exchange_holidays VALUES ('2026-12-25','test closure',ARRAY['NSE_FNO'],false)");
+            assertThrows(org.springframework.dao.DataAccessException.class,()->db.update(
+                    approval.replace("calendar_exception_digest(2026,'NSE_FNO')","repeat('0',64)")));
+            db.update(approval);
+            var known=db.queryForObject("SELECT known_at FROM market_calendar_attestation",Timestamp.class).toInstant();
+            assertThrows(ContractSessions.MissingTerms.class,()->service.at(DATE,2L,null,known.minusNanos(1)));
+            assertTrue(service.at(DATE,2L,null,known).permits(OPEN,CLOSE));
+            assertFalse(calc.isTradingDay(LocalDate.of(2026,12,25),NSE_FNO));
+            assertThrows(ContractSessions.MissingTerms.class,()->service.at(DATE,1L,null,known));
+            for (int year : List.of(2027,2040)) {
+                live.saveHolidays(new NseHolidayProvider().fetchOfficialHolidays(year));
+                assertThrows(ContractSessions.MissingTerms.class,()->calc.isTradingDay(LocalDate.of(year,1,5),NSE_FNO));
+            }
+            db.update("DELETE FROM exchange_holidays WHERE holiday_date='2026-12-25'");
+            assertThrows(ContractSessions.MissingTerms.class,()->service.at(DATE,2L,null,Instant.now()));
+            assertThrows(ContractSessions.MissingTerms.class,()->calc.isTradingDay(LocalDate.of(2026,12,25),NSE_FNO));
+        }
+    }
+
+    @Test void databaseKnowledgeCutsNeverRoundForward() throws Exception {
+        try(var pg=EmbeddedPostgres.builder().setServerConfig("listen_addresses","127.0.0.1").start()) {
+            var db = new JdbcTemplate(pg.getPostgresDatabase());
+            setup(db);
+            var service = new ContractSessions(calendar,repo,db,Set.of("NIFTY"));
+            db.execute("INSERT INTO market_reviewer VALUES(session_user,'exchange-fixture','STATUS')");
+            status(db,UUID.randomUUID(),UUID.randomUUID(),null,"HALT",OPEN,null);
+            db.update("""
+                    INSERT INTO market_day_revision(id,day,canonical,source,evidence,state,opens,closes)
+                    VALUES (?,?,?,'exchange-fixture','short','SCHEDULED','09:15','13:00')
+                    """,UUID.randomUUID(),DATE,FIRST);
+            var statusCut=db.queryForObject("SELECT known_at FROM market_status",Timestamp.class).toInstant();
+            var dayCut=db.queryForObject("SELECT known_at FROM market_day_revision",Timestamp.class).toInstant();
+            var termsCut=OPEN.minusSeconds(60);
+            for (int delta : new int[]{-1000,-501,-500,-1,0,1}) {
+                assertEquals(delta<0 ? SCHEDULED : HALTED,
+                        service.at(DATE,1L,null,statusCut.plusNanos(delta)).status(OPEN,OPEN.plusSeconds(60)));
+                assertEquals(delta<0 ? CLOSE : OPEN.plusSeconds(225*60),
+                        service.at(DATE,1L,null,dayCut.plusNanos(delta)).close());
+                if (delta<0) assertThrows(ContractSessions.MissingTerms.class,
+                        ()->service.at(DATE,1L,null,termsCut.plusNanos(delta)));
+                else assertEquals(FIRST,service.at(DATE,1L,null,termsCut.plusNanos(delta)).canonical());
+            }
         }
     }
 

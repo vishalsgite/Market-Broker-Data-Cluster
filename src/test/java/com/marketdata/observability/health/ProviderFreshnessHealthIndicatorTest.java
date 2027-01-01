@@ -90,6 +90,20 @@ class ProviderFreshnessHealthIndicatorTest {
     }
 
     @Test
+    void missingEvidenceIsNotAClosedOrHealthySession() {
+        var calendar=mock(TradingCalendarService.class);
+        when(calendar.getCurrentSessionState(MarketSegment.NSE_EQUITY)).thenReturn(MarketSessionState.UNVERIFIED);
+        var registry=new LiveProviderRegistry(List.of(stubProvider("kite",true,false,false,60_000),
+                stubProvider("dhan",true,true,true,0)));
+        var health=new ProviderFreshnessHealthIndicator(registry,calendar,MarketSegment.NSE_EQUITY,
+                MAX_SILENCE_SECONDS).health();
+        assertEquals(Status.UNKNOWN,health.getStatus());
+        assertEquals(false,health.getDetails().containsKey("liveFeedExpected"));
+        providerDetail(health,"kite","state","CALENDAR_UNVERIFIED");
+        providerDetail(health,"dhan","state","CALENDAR_UNVERIFIED");
+    }
+
+    @Test
     void disabledProviderNeverCausesUnhealthyStatus() {
         TradingCalendarService calendarService = mock(TradingCalendarService.class);
         when(calendarService.getCurrentSessionState(MarketSegment.NSE_EQUITY))

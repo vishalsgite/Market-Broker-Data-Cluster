@@ -21,6 +21,7 @@ public interface DhanAuthService {
     void denyData(Session session, int reason);
     int dataDenialReason();
     boolean dataDenied();
+    default boolean checkDataDenied() { return dataDenied(); }
     default boolean permitsData(Session session) { return !dataDenied() && active(session); }
     void reject(Session session, int reasonCode);
     int rejectionReasonCode();

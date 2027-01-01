@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit;
 public class MicrometerIngestionMetrics implements IngestionMetricsRecorder {
 
     private final MeterRegistry registry;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.marketdata.connectivity.ownership.LiveGatewayOwnership owner;
     private final Counter totalBytesReceived;
     private final Counter totalPacketsIngested;
     private final Counter unownedGatewayRejections;
@@ -98,12 +100,15 @@ public class MicrometerIngestionMetrics implements IngestionMetricsRecorder {
 
     @Override
     public void recordEnvelopeProcessingFailure(String reason) {
+        if (owner != null) owner.coverageLost();
         envelopeProcessingFailures.increment();
         registry.counter("marketdata.ingestion.envelope.processing_failures.reasons", "reason", reason).increment();
     }
 
     @Override
     public void recordLaneSaturationRejection(long instrumentToken) {
+        if (owner != null) owner.coverageLost(
+                com.marketdata.candle.reconstruction.CandleCoverageLedger.Reason.ADMISSION_REFUSED);
         laneSaturationRejections.increment();
     }
 }

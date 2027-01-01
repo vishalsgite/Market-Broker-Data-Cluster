@@ -79,22 +79,87 @@ class MasterActivationPostgresTest {
         assertThat(option.tickSize()).isEqualByComparingTo(tick);
     }
 
+    private void installMasterSchema() throws IOException {
+        String v1 = ddl("V1__initial_schema");
+        sql.execute(v1.substring(v1.indexOf("CREATE TABLE IF NOT EXISTS instrument_master_versions")));
+        sql.execute(ddl("V3__instrument_master"));
+        sql.execute(ddl("V11__canonical_instrument_mapping"));
+        sql.execute(ddl("V16__provider_instrument_master_snapshots"));
+        String v41 = ddl("V41__reference_data_foundation");
+        sql.execute(v41.substring(v41.indexOf("CREATE TABLE instrument_contract_spec_versions"),
+                v41.indexOf("CREATE TABLE corporate_actions")));
+        sql.execute(ddl("V47__allow_nontradable_index_sizes"));
+        sql.execute(ddl("V63__observed_specification_precision"));
+    }
+
+    @Test
+    void emptyRestartAndScheduledSyncRequireGrantWhileLocalDataSurvivesExpiry() throws Exception {
+        var hits = new java.util.concurrent.atomic.AtomicInteger();
+        var endpoint = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        endpoint.createContext("/master", exchange -> {
+            try (exchange) {
+                hits.incrementAndGet();
+                byte[] bytes = (BASE + OPTION).getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        endpoint.start();
+        try (var db = EmbeddedPostgres.builder().start();
+             var context = new AnnotationConfigApplicationContext();
+             var http = java.net.http.HttpClient.newHttpClient()) {
+            var dataSource = db.getPostgresDatabase();
+            sql = new JdbcTemplate(dataSource);
+            installMasterSchema();
+            context.register(Transactions.class);
+            context.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(dataSource));
+            context.registerBean(NamedParameterJdbcTemplate.class, () -> new NamedParameterJdbcTemplate(dataSource));
+            context.register(JdbcInstrumentRepository.class);
+            context.refresh();
+            repository = context.getBean(InstrumentRepository.class);
+            String url = "http://127.0.0.1:" + endpoint.getAddress().getPort() + "/master";
+            String expired = Instant.EPOCH.toString();
+            String current = Instant.now().plusSeconds(300).toString();
+            for (String grant : List.of("", expired, current, expired)) {
+                try (var child = new AnnotationConfigApplicationContext()) {
+                    child.setParent(context);
+                    child.getEnvironment().getPropertySources().addFirst(
+                            new org.springframework.core.env.MapPropertySource("isolated", Map.of(
+                                    "marketdata.provider.kite.instruments-url", url,
+                                    "marketdata.provider.kite.master-authorized-until", grant,
+                                    "marketdata.provider.live-selection", "KITE")));
+                    child.registerBean(java.net.http.HttpClient.class, () -> http, bd -> bd.setDestroyMethodName(""));
+                    child.register(StreamingCsvInstrumentParser.class, DefaultInstrumentValidator.class,
+                            InMemoryInstrumentResolver.class, com.marketdata.instrument.provider.KiteInstrumentProvider.class,
+                            InstrumentMasterServiceImpl.class, com.marketdata.instrument.scheduler.InstrumentMasterScheduler.class);
+                    int before = hits.get();
+                    child.refresh();
+                    if (!current.equals(grant)) {
+                        var scheduler = child.getBean(com.marketdata.instrument.scheduler.InstrumentMasterScheduler.class);
+                        scheduler.scheduleDailyMasterDownload();
+                        scheduler.scheduleDailyMasterDownload();
+                        assertThat(hits.get()).isEqualTo(before);
+                    } else {
+                        assertThat(hits.get()).isOne();
+                    }
+                    resolver = child.getBean(InMemoryInstrumentResolver.class);
+                    if (hits.get() == 1) active(resolver.getActiveMasterVersion(), "0.05", 1);
+                    else assertThat(repository.getActiveMasterVersion()).isEmpty();
+                }
+            }
+            assertThat(hits.get()).isOne();
+        } finally {
+            endpoint.stop(0);
+        }
+    }
+
     @Test
     void candidateLifecycleAndPointInTimeHistory() throws Exception {
         try (var db = EmbeddedPostgres.builder().start();
              var context = new AnnotationConfigApplicationContext()) {
             var dataSource = db.getPostgresDatabase();
             sql = new JdbcTemplate(dataSource);
-            String v1 = ddl("V1__initial_schema");
-            sql.execute(v1.substring(v1.indexOf("CREATE TABLE IF NOT EXISTS instrument_master_versions")));
-            sql.execute(ddl("V3__instrument_master"));
-            sql.execute(ddl("V11__canonical_instrument_mapping"));
-            sql.execute(ddl("V16__provider_instrument_master_snapshots"));
-            String v41 = ddl("V41__reference_data_foundation");
-            sql.execute(v41.substring(v41.indexOf("CREATE TABLE instrument_contract_spec_versions"),
-                    v41.indexOf("CREATE TABLE corporate_actions")));
-            sql.execute(ddl("V47__allow_nontradable_index_sizes"));
-        sql.execute(ddl("V63__observed_specification_precision"));
+            installMasterSchema();
             context.register(Transactions.class);
             context.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(dataSource));
             context.registerBean(NamedParameterJdbcTemplate.class, () -> new NamedParameterJdbcTemplate(dataSource));

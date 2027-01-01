@@ -217,6 +217,8 @@ public class ReviewStore {
                 && (next.openInterest()==null || next.openInterest()>=0));
         var plan=validate(p,old.bucketEndTime(),old.ingestedAt());
         var frame=com.marketdata.candle.model.TimeFrame.declared(old.interval(),old.provider());
+        require(plan.validPrice(next.open()) && plan.validPrice(next.high())
+                && plan.validPrice(next.low()) && plan.validPrice(next.close()));
         require(frame==com.marketdata.candle.model.TimeFrame.ONE_DAY ? plan.hours().isTradingDay()
                 : SessionBuckets.check(plan.hours(),frame,p.bucket)==SessionBuckets.Alignment.FULL
                 && plan.permits(p.bucket,next.bucketEndTime()));

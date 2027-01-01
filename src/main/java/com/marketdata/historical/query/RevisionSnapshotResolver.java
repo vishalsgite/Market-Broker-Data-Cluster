@@ -3,6 +3,7 @@ package com.marketdata.historical.query;
 import com.marketdata.historical.controller.exception.HistoricalJobNotFoundException;
 import com.marketdata.historical.controller.exception.InvalidHistoricalRequestException;
 import com.marketdata.historical.dataset.DatasetProcessingJob;
+import com.marketdata.historical.dataset.ProcessingJobStatus;
 import com.marketdata.historical.dataset.DatasetProcessingJobRepository;
 import com.marketdata.historical.dataset.ResearchDatasetConstituent;
 import com.marketdata.historical.dataset.ResearchDatasetConstituentRepository;
@@ -18,7 +19,6 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -60,7 +60,7 @@ public class RevisionSnapshotResolver {
      * @throws HistoricalJobNotFoundException if the revision doesn't exist or belongs to a
      *         different dataset
      * @throws InvalidHistoricalRequestException if the revision is not yet published
-     * @throws IcebergQueryFailedException if a matched constituent's source job lacks a
+     * @throws IcebergQueryFailedException if the revision's processing job lacks a
      *         recorded snapshot id (a genuine data-integrity failure, never silently masked)
      */
     public Resolution resolve(
@@ -92,57 +92,47 @@ public class RevisionSnapshotResolver {
             return new Resolution(List.of(), null);
         }
 
-        Long pinnedSnapshotId = resolvePinnedSnapshotId(revisionId, matchingConstituents);
+        Long pinnedSnapshotId = resolvePinnedSnapshotId(revision, matchingConstituents);
         return new Resolution(matchingConstituents, pinnedSnapshotId);
     }
 
     /**
-     * Resolves the single Iceberg snapshot id to pin a query/export to, across every distinct
-     * {@code produced_iceberg_snapshot_id} recorded by the source processing jobs backing the
-     * matched constituents.
-     *
-     * <p><b>Task 1.5 / KI-09 fix</b>: when more than one distinct candidate snapshot id is
-     * present, the true "latest" (i.e. the one whose commit supersedes the others in the
-     * table's actual ancestry) is resolved via {@link IcebergSnapshotInspectorClient#resolveLatest}
-     * using Iceberg's real {@code sequenceNumber()} ordering — raw numeric snapshot-id
-     * comparison was previously used here but is not a valid ordering primitive: Iceberg assigns
-     * snapshot ids essentially at random, with no monotonicity guarantee whatsoever.</p>
-     *
-     * <p><b>Batch 3 / R1.05 fix</b>: a single distinct candidate previously returned directly,
-     * without ever confirming the snapshot still exists in the table — if {@code
-     * IcebergCompactionJob}'s (opt-in) {@code ExpireSnapshots} maintenance had since expired it,
-     * this would silently hand back a pin that no longer resolves to anything, deferring failure
-     * to whichever downstream subprocess happened to dereference it. Every candidate count,
-     * including one, is now routed through {@link IcebergSnapshotInspectorClient#resolveLatest},
-     * which always verifies the candidate(s) still exist in the table and fails loudly (empty
-     * result here, surfaced below as {@link IcebergQueryFailedException}) otherwise.</p>
+     * V22 source_job_id names a historical backfill. V21 produced_by_job_id is the
+     * processing job that published this revision. A backfill can contribute to
+     * many revisions and its UUID conveys no authority to choose a table snapshot.
+     * Require the inspector to confirm the exact pin even for a single candidate.
      */
-    private Long resolvePinnedSnapshotId(UUID revisionId, List<ResearchDatasetConstituent> constituents) {
-        Set<UUID> sourceJobIds = constituents.stream()
-                .map(ResearchDatasetConstituent::sourceJobId)
-                .collect(java.util.stream.Collectors.toSet());
-
-        Set<Long> candidateSnapshotIds = new java.util.TreeSet<>();
-        for (UUID jobId : sourceJobIds) {
-            DatasetProcessingJob job = processingJobRepository.findById(jobId)
-                    .orElseThrow(() -> new IcebergQueryFailedException(
-                            "Revision " + revisionId + " references source job " + jobId
-                                    + " which no longer exists; cannot resolve a trustworthy snapshot pin."));
-            if (job.producedIcebergSnapshotId() == null) {
-                throw new IcebergQueryFailedException(
-                        "Revision " + revisionId + "'s source job " + jobId + " has no recorded Iceberg "
-                                + "snapshot id; cannot resolve a trustworthy snapshot pin for this revision.");
+    private long resolvePinnedSnapshotId(ResearchDatasetRevision revision,
+                                         List<ResearchDatasetConstituent> members) {
+        var earlier = constituentRepository.findEarlierPublishers(revision.id());
+        var publishers = new java.util.HashSet<UUID>();
+        var candidates = new java.util.TreeSet<Long>();
+        for (var member : members) {
+            if (member.sourceJobId() == null || !revision.id().equals(member.researchDatasetRevisionId())) {
+                throw new IcebergQueryFailedException("Missing acquisition provenance for constituent " + member.id());
             }
-            candidateSnapshotIds.add(job.producedIcebergSnapshotId());
+            UUID producer = earlier.getOrDefault(member.id(), revision.producedByJobId());
+            if (publishers.add(producer)) candidates.add(requireSnapshot(revision, producer));
         }
-
-        return snapshotInspectorClient.resolveLatest(List.copyOf(candidateSnapshotIds))
+        // Only the inspector can order multiple candidates by Iceberg sequence number.
+        return snapshotInspectorClient.resolveLatest(List.copyOf(candidates))
+                .filter(candidates::contains)
                 .orElseThrow(() -> new IcebergQueryFailedException(
-                        "Revision " + revisionId + " is backed by " + candidateSnapshotIds.size()
-                                + " distinct source-job snapshot id(s) " + candidateSnapshotIds
-                                + " and the Iceberg snapshot inspector could not confirm a trustworthy pin "
-                                + "(missing/expired snapshot, or ambiguous latest-resolution failure); "
-                                + "refusing to guess or silently substitute the table's current data."));
+                        "Revision " + revision.id() + " requires Iceberg snapshots " + candidates
+                                + " but the snapshot inspector could not confirm a constituent pin."));
+    }
+
+    private long requireSnapshot(ResearchDatasetRevision revision, UUID producer) {
+        DatasetProcessingJob job = processingJobRepository.findById(producer)
+                .orElseThrow(() -> new IcebergQueryFailedException(
+                        "Missing processing job " + producer + " for revision " + revision.id()));
+        Long pin = job.producedIcebergSnapshotId();
+        if (!producer.equals(job.id()) || !revision.researchDatasetId().equals(job.researchDatasetId())
+                || job.status() != ProcessingJobStatus.COMPLETED || pin == null || pin <= 0) {
+            throw new IcebergQueryFailedException(
+                    "Unqualified processing job " + producer + " for revision " + revision.id());
+        }
+        return pin;
     }
 
     /** @param matchingConstituents empty if nothing in the revision matches the requested scope */

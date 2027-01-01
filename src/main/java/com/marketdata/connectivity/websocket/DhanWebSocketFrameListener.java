@@ -53,6 +53,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     private boolean opened;
     private boolean terminal;
     private boolean disconnected;
+    private boolean failedReceipt;
 
     long attempt() { return attempt; }
 
@@ -145,8 +146,22 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
                     return null;
                 }
             }
+            if (failedReceipt && !webSocket.isOutputClosed()) {
+                // Returning an exceptional callback stage here makes JDK WebSocket
+                // signal onError and can prevent the peer close from ever arriving.
+                // Do not abort or release the permit on a local receipt failure.
+                try {
+                    webSocket.sendClose(WebSocket.NORMAL_CLOSURE, "Receipt unavailable")
+                            .exceptionally(error -> {
+                                log.warn("Dhan local close unconfirmed [{}]", connection.getConnectionId());
+                                return null;
+                            });
+                } catch (RuntimeException unavailable) {
+                    log.warn("Dhan local close unavailable [{}]", connection.getConnectionId());
+                }
+            }
         }
-        webSocket.request(1);
+        if (!webSocket.isInputClosed()) webSocket.request(1);
         return null;
     }
 
@@ -205,8 +220,20 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     }
 
     private CompletionStage<Boolean> handleCompleteMessage(byte[] completePayload) {
-        if (gateway != null) gateway.receive(captureConnection(), source, ++position,
-                java.time.Instant.now(), System.nanoTime(), completePayload);
+        if (gateway != null) {
+            try {
+                gateway.receive(captureConnection(), source, ++position,
+                        java.time.Instant.now(), System.nanoTime(), completePayload);
+            } catch (RuntimeException failure) {
+                failedReceipt = true;
+                disconnected = true;
+                gateway.receiverFailed();
+                log.error("Dhan receipt unavailable [{}] source={} frame={} type={} sqlState={}",
+                        connection.getConnectionId(), source, position, failure.getClass().getSimpleName(),
+                        sqlState(failure));
+                // A valid denial in this frame still applies if SQL failed.
+            }
+        }
         // Only a standalone v2 disconnect grants control authority. Mixed frames are evidence only.
         if (Byte.toUnsignedInt(completePayload[0]) == DhanFeedDisconnect.RESPONSE_CODE
                 && !framedSequence(completePayload)) {
@@ -229,6 +256,7 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
             }
             return null;
         }
+        if (failedReceipt) return null;
         connection.recordFrame(completePayload.length);
         heartbeatMonitor.recordActivity(connection.getConnectionId());
         if (gateway != null) return null;
@@ -249,6 +277,14 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
         }
         unforwarded();
         return null;
+    }
+
+    private static String sqlState(Throwable cause) {
+        for (int i = 0; cause != null && i < 16; i++, cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sql && sql.getSQLState() != null
+                    && sql.getSQLState().matches("[0-9A-Z]{5}")) return sql.getSQLState();
+        }
+        return "UNKNOWN";
     }
 
     private void unforwarded() {
@@ -299,13 +335,15 @@ public class DhanWebSocketFrameListener implements WebSocket.Listener {
     }
 
     private void continuityLost(String reason) {
-        if (gateway != null) gateway.interrupted();
+        if (gateway != null) gateway.transportInterrupted();
         else if (rustForwardingBridge!=null) rustForwardingBridge.dhanContinuityLost(captureConnection(),reason);
     }
 
     private void finish(WebSocket socket, int status) {
         synchronized (connection) {
-            if (!owns(socket)) return;
+            // Even during a temporary authority outage the exact transport
+            // ending must be observed. No data or credential authority follows.
+            if (terminal || !opened || connection.dhanAttempt() != attempt || connection.getSocket() != socket) return;
             terminal = true;
             if (!disconnected) {
                 if (fragmentBuffer.size()!=0) continuityLost("TRUNCATED_MESSAGE");

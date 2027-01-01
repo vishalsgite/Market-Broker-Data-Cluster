@@ -1,5 +1,15 @@
 # Known Issues
 
+## VYT-E2E-FINAL-FIX-01
+
+* **KI-117**. The old Kite bootstrap could initiate a remote master request without a separate reference grant. Startup, scheduler, explicit sync and HTTP acquisition now enforce the configured bound. Review [the setting](../09-operations/CONFIGURATION_REFERENCE.md#reference-acquisition-and-incident-identity) before an upgrade.
+* **KI-118**. Unverified calendar exceptions, exchanges without trades, unexplained opening counts, rounding a knowledge cut and inconsistent dated bindings could qualify the wrong financial population. [Evidence rules](../verification/VYT-E2E-FINAL-FIX-01/FINANCIAL-EVIDENCE.md) describe migration and rejection. Existing missing source information cannot be reconstructed automatically.
+* **KI-119**. Sealed Dhan receipts could remain behind an unresolved socket and an unavailable roster could consume a retry. Recovery is now independent for sealed receipts. A known gap still requires review. An unanswered close still holds the provider charge. See [transport controls](../verification/VYT-E2E-FINAL-FIX-01/transport.md).
+* **KI-120**. Structured token bits concentrated four-lane submissions. Redis trace allocation could also interrupt routing. See the same transport controls for the remap and allocation fence. A single key still has a single ordered lane. Reconcile every refusal and gap before approving downstream coverage.
+* **KI-121**. Processing publication IDs and acquisition job IDs could differ on an approved archive. Resolve the pinned processing publication and its actual contributing history, including an earlier approved snapshot at an older knowledge cut. See [lineage](../04-data-processing/DATASET_VERSIONING_AND_LINEAGE.md).
+
+* **KI-122**. The optional retention path previously checked dates before local midnight and requested a database-relative 30 days. It also relied on manifest status without checking the current row set. The candidate rechecks archived content in the retirement transaction and passes the verified instant. No deployed data loss was established. Keep the operation disabled pending an authorized storage rehearsal.
+
 ## VYT-E2E-07
 
 * **KI-109**. A Dhan ordinary packet with a valid unsigned book quantity above signed int previously went to quarantine. The [dual fixture](../verification/VYT-E2E-07/03-HYBRID-RECONCILIATION-AND-REGRESSION.md) checks JVM and schema 2 preservation. Original quarantines, native shadow and actual broker qualification remain separate.

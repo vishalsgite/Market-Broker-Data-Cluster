@@ -24,6 +24,10 @@ final class DhanSpecialists {
     private final LiveGatewayOwnership owner;
     private final List<Channel> channels = new ArrayList<>();
     private DhanRoster roster;
+    // Retired channels can outlive a plan. Never reuse a slot on a local
+    // failure alone, even when other channels have spare capacity.
+    private final Map<UUID,Integer> waiting = new java.util.concurrent.ConcurrentHashMap<>();
+    Map<UUID,Integer> recoveryWaits() { return Map.copyOf(waiting); }
 
     DhanSpecialists(HttpClient http, DhanAuthService auth, DhanStore store, LiveGatewayOwnership owner) {
         this.http = http;
@@ -62,7 +66,7 @@ final class DhanSpecialists {
     }
 
     synchronized void reconnect() {
-        for (var ch : channels) if (ch.attempt == null || ch.attempt.ended && !ch.suspended
+        for (var ch : channels) if (ch.attempt == null || ch.attempt.ended && !ch.attempt.charged && !ch.suspended
                 && Instant.now().isAfter(ch.retry)) {
             ch.attempt = new Listener(ch,roster);
             ch.attempt.open();
@@ -101,6 +105,7 @@ final class DhanSpecialists {
         private final UUID source = UUID.randomUUID();
         private final ByteArrayOutputStream fragments = new ByteArrayOutputStream();
         private volatile boolean ended;
+        private volatile boolean charged;
         private WebSocket socket;
         private DhanAuthService.Session session;
         private DhanAuthService.Permit permit;
@@ -136,7 +141,15 @@ final class DhanSpecialists {
                 session=auth.current().filter(master::accepts).orElseThrow();
                 var uri = URI.create(url+"token="+URLEncoder.encode(session.token(),StandardCharsets.UTF_8)
                         +"&clientId="+URLEncoder.encode(session.clientId(),StandardCharsets.UTF_8)+"&authType=2");
-                permit=auth.reserve(session);
+                var reservation=auth.reserve(session);
+                charged=session.managed();
+                permit=() -> {
+                    synchronized (this) {
+                        reservation.closed();
+                        charged=false;
+                        waiting.remove(source);
+                    }
+                };
                 http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10)).buildAsync(uri,this)
                         .exceptionally(failure -> {
                             auth.failedHandshake(session,permit,failure);
@@ -151,9 +164,10 @@ final class DhanSpecialists {
 
         synchronized void close() {
             if (ended) return;
-            if (fragments.size()>0 || session!=null && session.managed()) owner.coverageLost();
+            if (fragments.size()>0 || session!=null && session.managed()) owner.dhanTransportInterrupted();
             channel.retry = Instant.now().plusSeconds(10);
             ended = true;
+            if (charged) waiting.put(source, channel.depth);
             if (socket!=null) {
                 if (session.managed()) retire(socket);
                 else socket.abort();
@@ -190,6 +204,15 @@ final class DhanSpecialists {
         }
         @Override public void onError(WebSocket ws,Throwable failure) { close(); }
 
+        // Throwing out of a JDK WebSocket callback can suppress a subsequent
+        // onClose. Retire and keep receiving solely to witness the peer close.
+        private void receiptFailed(long frame, RuntimeException failure) {
+            owner.coverageLost();
+            close();
+            LOG.error("Dhan specialist receipt unavailable source={} frame={} type={}",
+                    source, frame, failure.getClass().getSimpleName());
+        }
+
         @Override public synchronized CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
             if (ended || socket!=ws || !auth.permitsData(session) || !owner.acceptsLiveWork() || !master.permitted() || !master.day.equals(LocalDate.now(IST_ZONE_ID))) {
                 close();
@@ -211,8 +234,12 @@ final class DhanSpecialists {
                 } catch (RuntimeException invalid) {
                     owner.coverageLost();
                     close();
-                    store.save(master,List.of(new DhanStore.Sample(source+"/"+frame+"/error",source,now,
-                            "QUARANTINE",null,Map.of("depth",channel.depth),raw,List.of())));
+                    try {
+                        store.save(master,List.of(new DhanStore.Sample(source+"/"+frame+"/error",source,now,
+                                "QUARANTINE",null,Map.of("depth",channel.depth),raw,List.of())));
+                    } catch (RuntimeException failure) {
+                        receiptFailed(frame, failure);
+                    }
                     return null;
                 }
                 // Respect a subscription denial even when its evidence is awaiting SQL recovery.
@@ -232,9 +259,7 @@ final class DhanSpecialists {
                         close();
                     }
                 } catch (RuntimeException failure) {
-                    owner.coverageLost();
-                    close();
-                    throw failure;
+                    receiptFailed(frame, failure);
                 }
             }
             if (!ended) ws.request(1);

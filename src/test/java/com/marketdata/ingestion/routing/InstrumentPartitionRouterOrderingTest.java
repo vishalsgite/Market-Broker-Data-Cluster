@@ -36,6 +36,57 @@ class InstrumentPartitionRouterOrderingTest {
     }
 
     @Test
+    void commonSegmentDoesNotCollapseTheRestrictedDerivativePopulation() {
+        long[] derivative = {1026,1282,1538,2050,2306,2562,2818};
+        var allocation = new int[4];
+        router = new InstrumentPartitionRouter(4,4096,50, ignored -> {},new NoOpMetrics());
+        for (var token : derivative) {
+            assertEquals(2,Math.floorMod(Long.hashCode(token),4));
+            allocation[router.laneIndexFor(token)]++;
+        }
+        assertEquals(1,java.util.Arrays.stream(allocation).min().orElseThrow());
+        assertEquals(2,java.util.Arrays.stream(allocation).max().orElseThrow());
+        System.out.println("FF01 restricted tokens legacy=[0,0,7,0] mixed="+java.util.Arrays.toString(allocation));
+    }
+
+    @Test
+    void routeFailureAndRefusalKeepBoundedEvidenceAndFenceLateAdmissions() {
+        var packet = packetFor(1026,1);
+        var delivery = com.marketdata.observation.Delivery.accept().packet("KITE",0);
+        var origin = new com.marketdata.ingestion.model.KitePacketOrigin(Instant.now(),"fixture",0,8,null,null,delivery);
+        var identified = new RawQuotePacket(packet.instrumentToken(),packet.tickType(),10000,0,0,0,0,0,
+                0,0,0,0,0,0,0,null,null,null,System.nanoTime(),origin);
+        var owner = org.mockito.Mockito.mock(com.marketdata.connectivity.ownership.LiveGatewayOwnership.class);
+        var metrics = new com.marketdata.ingestion.metrics.MicrometerIngestionMetrics(
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        org.springframework.test.util.ReflectionTestUtils.setField(metrics,"owner",owner);
+        router = new InstrumentPartitionRouter(1,2,1, item -> {
+            if (item == packet) throw new IllegalStateException("controlled");
+        },metrics);
+        assertTrue(router.route(identified));
+        assertTrue(router.route(packet));
+        org.junit.jupiter.api.Assertions.assertFalse(router.route(identified));
+        router.start();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,router::start);
+        router.stop(2000);
+        var state = router.snapshot().getFirst();
+        assertEquals(3,state.offered());
+        assertEquals(2,state.admitted());
+        assertEquals(1,state.routed());
+        assertEquals(1,state.rejected());
+        assertEquals(1,state.exceptions());
+        assertEquals(2,state.highWater());
+        assertEquals(0,state.waiting());
+        assertEquals(delivery.key(),state.recent().getFirst().delivery());
+        org.mockito.Mockito.verify(owner).coverageLost();
+        org.mockito.Mockito.verify(owner).coverageLost(
+                com.marketdata.candle.reconstruction.CandleCoverageLedger.Reason.ADMISSION_REFUSED);
+        org.junit.jupiter.api.Assertions.assertFalse(router.route(identified));
+        assertEquals(2,router.snapshot().getFirst().recent().size());
+        assertEquals("STOPPED",router.snapshot().getFirst().recent().getLast().reason());
+    }
+
+    @Test
     void sameInstrumentEventsArePreservedInSubmissionOrder() throws InterruptedException {
         int laneCount = 4;
         int eventsPerInstrument = 200;

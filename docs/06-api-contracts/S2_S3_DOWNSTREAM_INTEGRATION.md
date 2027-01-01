@@ -75,9 +75,11 @@ For consumers that prefer pull-based access over Kafka event-driven ingestion:
   **only from a `PUBLISHED` revision**; polling `GET .../exports/{exportJobId}`
   returns a `downloadUrl`/`downloadUrlExpiresAt` once `COMPLETED`.
 - `GET /api/v1/historical/research-datasets/{datasetId}/revisions/{revisionId}/lineage`
-  — per-constituent provenance (source job, Flink job id, Iceberg snapshot id,
-  whether a live correction triggered reprocessing), useful for S2/S3 audit/dispute
-  resolution without needing their own copy of S1's internal job-tracking tables.
+  — per-constituent provenance. The sourceJobId field is the acquisition
+  identifier. The processing metadata and Iceberg snapshot identify the first
+  publication of that exact contribution. The top-level revisionProducedByJobId
+  identifies the requested revision's publisher. A correction link applies only
+  to its matching instrument, trading date and timeframe.
 
 All of the above require the same `ServiceApiTokenFilter` bearer-token
 authentication as every other non-permitted endpoint (see `REST_API_REFERENCE.md`).

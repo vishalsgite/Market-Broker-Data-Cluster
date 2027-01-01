@@ -90,7 +90,9 @@ public class QualifiedExport {
                 require(!row.bucketStartTime().isBefore(last) && !row.bucketEndTime().isAfter(close)
                         && c.timeframe().equals(row.timeframe()) && row.provider().equalsIgnoreCase(binding.path("provider").asText()),"ORDER");
                 last=row.bucketEndTime();
-                group.add(join(c,row,source.pin.path("interval").asText(),request.cutoff));
+                var item=join(c,row,source.pin.path("interval").asText(),request.cutoff);
+                validateGrid(binding,item.original(),item.amendment());
+                group.add(item);
                 if(group.size()==request.pageRows) {
                     pages.add(seal(directory,request.maxBytes,new Page(revision.id(),c.id(),result.resolvedSnapshotId(),pages.size(),group)));
                     group.clear();
@@ -113,7 +115,7 @@ public class QualifiedExport {
         var raw=db.queryForObject("""
                 SELECT payload::text FROM historical_archive_outbox WHERE logical_event_id=? AND revision=0
                   AND source_system='S1-HISTORICAL-BACKFILL' AND created_at<=?
-                """,String.class,root,Timestamp.from(cutoff));
+                """,String.class,root,Timestamp.from(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
         var original=JSON.readValue(raw,HistoricalArchiveRecord.class);
         original.checkCompletion();
         require(original.sourceJobId().equals(c.sourceJobId()) && c.instrumentToken()==original.providerInstrumentToken()
@@ -123,11 +125,31 @@ public class QualifiedExport {
         var amendment=db.queryForList("""
                 SELECT payload::text FROM market_revision WHERE root=? AND available_at<=?
                   ORDER BY revision DESC LIMIT 1
-                """,String.class,root,Timestamp.from(cutoff));
+                """,String.class,root,Timestamp.from(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MICROS)));
         JsonNode review=amendment.isEmpty()?null:JSON.readTree(amendment.getFirst());
         var decision=candles.at(c.canonicalInstrumentId(),provider,frame,row.bucketStartTime(),cutoff);
         return new Item(row,root,original,review,decision);
     }
+    static void validateGrid(JsonNode binding, HistoricalArchiveRecord original, JsonNode amendment) {
+        String product=binding.path("product").asText();
+        if ("SPOT".equals(product)) return;
+        require(("OPTION".equals(product) || "FUTURE".equals(product)) && binding.path("tickSize").isNumber(),
+                "MISSING_TICK_TERMS");
+        if (amendment!=null && "WITHDRAW".equals(amendment.path("action").asText())) return;
+        var step=binding.path("tickSize").decimalValue();
+        if (amendment==null) {
+            for (var price:List.of(original.open(),original.high(),original.low(),original.close()))
+                require(com.marketdata.instrument.canonical.TradedPrice.onGrid(price,step),"OFF_TICK_GRID");
+        } else {
+            require("REPLACE".equals(amendment.path("action").asText()),"UNKNOWN_AMENDMENT");
+            for (String field:List.of("open","high","low","close")) {
+                var price=amendment.path("bar").path(field);
+                require(price.isNumber() && com.marketdata.instrument.canonical.TradedPrice
+                        .onGrid(price.decimalValue(),step),"OFF_TICK_GRID");
+            }
+        }
+    }
+
     static boolean matches(HistoricalCandleRow r,HistoricalArchiveRecord a) {
         return r.bucketStartTime().equals(a.bucketStartTime()) && r.bucketEndTime().equals(a.bucketEndTime())
                 && r.open().compareTo(a.open())==0 && r.high().compareTo(a.high())==0

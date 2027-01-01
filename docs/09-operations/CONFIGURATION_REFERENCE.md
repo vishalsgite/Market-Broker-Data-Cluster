@@ -1,5 +1,39 @@
 # Configuration Reference
 
+## Optional retention
+
+Keep `marketdata.archive.enable-chunk-drop=false` unless retention has independent
+operator approval and the archived objects are protected. During the end-of-day
+operation the repository must recheck the same set of dates, exact archive proofs,
+row counts and serialized content under a database transaction. The target is
+the verified midnight in Asia/Kolkata. A busy writer, missing proof or mismatched
+content prevents retirement. The transaction timeout
+`marketdata.archive.retention-timeout-seconds` defaults to 30 seconds.
+Use a maintenance window. Failed verification needs review and a later safe attempt.
+The offline recorder exercised the request boundary only.
+
+## Reference acquisition and incident identity
+
+The Kite network master is opt-in even on an empty database. Set
+`marketdata.provider.kite.master-authorized-until` (environment variable
+`KITE_MASTER_AUTHORIZED_UNTIL`) to the exclusive ISO instant of an independently
+approved reference grant. A blank setting, an expired grant or a different
+live selection forbids download. A malformed instant prevents startup.
+The active local version remains readable. A request to sync without a grant
+returns forbidden and creates no version. Operators must review the source,
+license, exact validity and selection before each activation. A BSS generation
+or a subscription manifest cannot grant reference access. Leave the setting
+empty for an inactive instance. The feed and historical roles have their own
+checks. Keep all provider destinations on loopback during rehearsals.
+
+The notice producer writes one ASCII `mbdc.publisher.v1` Kafka header.
+`marketdata.notice.publisher` defaults to `MBDC` and permits 1?96 letters,
+digits, underscores, dots and hyphens. Restrict the dedicated topic to the
+approved writer principal independently. The header is an assertion and
+cannot authenticate its sender. Verify it before enabling the matching
+strict receiver. Retain older records with their original provenance.
+See [the upgrade sequence](../verification/VYT-E2E-FINAL-FIX-01/README.md).
+
 ## Hybrid reference selection
 
 [Hybrid configuration](../verification/VYT-E2E-07/04-CONFIGURATION-AND-REMAINING-GAPS.md) describes the optional `hybrid-reference` profile, separate Dhan v2 topic and versioned authority rules. The profile restricts configured groups to NIFTY and India VIX. Hybrid and Dhan switches default off. The restricted QFAE manifest grants Kite only. Dual ingress also requires a separately pinned companion for that IST session. See [Phase 8 operational controls](../verification/VYT-E2E-08/04-NATIVE-AND-OPERATIONAL-READINESS.md) for the approval fields, recovery and rollback. Keep `MBDC_HYBRID_APPROVAL_FILE` and `MBDC_HYBRID_APPROVAL_SHA256` unset outside approved restricted hybrid deployments.
@@ -252,9 +286,21 @@ DHAN_SUBSCRIPTION_MODE=FULL
 
 ### Dhan entitlement denial
 
-On feed disconnect 806 or an explicit Dhan Data API denial DH-902, check `entitlement=DENIED` and `ENTITLEMENT_DENIED`. MBDC suspends Dhan Data API access for that binding in the receiving process, including its REST and history clients. BSS credential validity is independent. A fresh token cannot clear the denial.
+Feed disconnect 806 and explicit DH-902 both block Dhan Data API access without revoking the BSS login. Check `entitlement=DENIED` and the reason (806, DH-902 or unavailable denial evidence). A different session, retry or ordinary restart cannot clear a retained denial.
 
-Stop retries across affected consumers, including separately deployed workers. The denial is process-local. Confirm Data API entitlement and product permissions for the account with the provider. Fence old transports and confirm closure before an authorized restart of the affected consumers. Verify allocation, roster, modes and fresh data. Keep interruption evidence unresolved. A restart clears local state and grants no entitlement. See the [offline evidence](../verification/VYT-E2E-09-R1/README.md).
+1. Mount persistent `marketdata.provider.dhan.pro.receipt-directory` (default `data/dhan`) across all roles using the same Dhan account. Each denial creates a forced, content-addressed file under `data-denials/<account-hash>/<digest>.denied`. The hash identifies the account, independently of the credential generation. Do not delete or replace this directory. Keep the existing single gateway custody lease. Sibling processes check the shared ledger at `marketdata.provider.dhan.pro.denial-refresh-ms` (default 2000 ms). Historical API sessions check it around requests. This is asynchronous across processes. Fence affected roles immediately on denial or if the ledger is missing, damaged, unshared or cannot be written. A local persistence failure blocks the current process but cannot protect an uncoordinated restart on an empty volume.
+2. Establish product rights independently with the provider. Resolve each retained denial with an accountable owner review. Configure `marketdata.provider.dhan.pro.entitlement-reviews` as a separate absolute directory controlled only by the reviewer and mounted read-only in MBDC. Each approved `<digest>.approved` is a single UTF-8 record containing the exact denial digest, canonical lower-case review UUID and UTC approval instant separated by single spaces. The instant must fall between denial and startup. Missing evidence keeps acquisition blocked. A malformed record or unreadable ledger also blocks access. A review for one denial cannot clear a later one. Retain approval provenance outside the service.
+3. After verified closure, perform a controlled cold restart with the reviews in place. No live reload restores access. Recheck credentials, allocation, product grants, date, roster and fresh inputs separately. Preserve missing intervals and unresolved coverage. No acquired Dhan observation becomes candle authority through this procedure.
+
+### Dhan acquisition recovery
+
+A SQL failure after the gateway has forced a frame leaves that receipt owed to its original roster. The roster worker retries the pending receipt under current ownership without requiring a replacement socket. A recovered record is historical custody evidence with the original identity and clocks. It cannot establish a current quote, restore lost coverage or establish a financial effect. Inspect `pendingReceipts`, `recoveredReceipts`, the publication health indicator, `transportWaits` and `specialistClosurePending` (source ID to channel depth). The ordinary socket manager holds one deferred continuation per attempt until the gateway verifies the prerequisites. Treat transport errors, local close attempts and timeouts as ambiguous. Leave the BSS allocation charged unless the peer closes or a definitive handshake failure resolves it. If a charge persists, isolate the gateway and follow the owner fencing procedure above. Never manually release a slot to force a retry.
+
+### Kite ordering and refusal diagnostics
+
+The deployed defaults under `marketdata.ingestion` use `worker-threads=4` for the FIFO lane count, `lane-queue-capacity=4096` per lane and `lane-submit-timeout=50ms` per offer. Decoding remains single-threaded. Waiting on one saturated lane can defer dispatch to other lanes. A single hot instrument still has one consumer. Raising the timeout increases this potential delay.
+
+Routing folds the provider token bytes before taking the lane modulus. Lane count is fixed for the gateway lifetime. To change it or deploy a new distribution, drain pending work and confirm the old owner is fenced before a replacement starts. Kafka keys and instrument identities are unchanged. Inspect `IngestionPipeline.laneStatus()` locally for each lane's offers, admissions, route returns, refusals, exceptions, sampled high water, oldest pending age and maximum wait. Recent refusal details are bounded to lane capacity. Snapshot counters can change during inspection. Correlate the delivery key with durable quote evidence before inferring acceptance. A routing failure or drain timeout marks market coverage unresolved. See [trace reservation](../05-data-platform/REDIS_USAGE.md) for the separate Redis coordination budget.
 
 ## QFAE-12A private historical evidence
 

@@ -65,6 +65,24 @@ class QualifiedExportTest {
         assertThrows(IllegalArgumentException.class,()->seal(dir,4096,page));
     }
 
+    @Test void derivativeTickAppliesToTheSelectedRevisionOnly() {
+        var terms=JSON.createObjectNode().put("product","OPTION").put("tickSize",new java.math.BigDecimal("0.05"));
+        var original=mock(com.marketdata.historical.archive.HistoricalArchiveRecord.class);
+        when(original.open()).thenReturn(java.math.BigDecimal.TEN);
+        when(original.high()).thenReturn(java.math.BigDecimal.TEN);
+        when(original.low()).thenReturn(java.math.BigDecimal.ONE);
+        when(original.close()).thenReturn(new java.math.BigDecimal("9.03"));
+        assertThrows(IllegalArgumentException.class,()->QualifiedExport.validateGrid(terms,original,null));
+        var review=JSON.createObjectNode().put("action","REPLACE");
+        var replacement=review.putObject("bar");
+        for (String field:List.of("open","high","low","close")) replacement.put(field,new java.math.BigDecimal("9.05"));
+        QualifiedExport.validateGrid(terms,original,review);
+        replacement.put("low",new java.math.BigDecimal("9.03"));
+        assertThrows(IllegalArgumentException.class,()->QualifiedExport.validateGrid(terms,original,review));
+        QualifiedExport.validateGrid(terms,original,JSON.createObjectNode().put("action","WITHDRAW"));
+        QualifiedExport.validateGrid(terms.put("product","SPOT"),original,null);
+    }
+
     /** Cross-build witness. Source doubles stand in for SQL, Iceberg and local coverage only. */
     public static void main(String[] args) throws Exception {
         var file=JSON.readTree(Path.of(args[0]).toFile());

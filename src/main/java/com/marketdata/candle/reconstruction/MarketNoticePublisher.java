@@ -22,11 +22,21 @@ public class MarketNoticePublisher {
     private final KafkaTemplate<String,Object> kafka;
     private final String topic;
     private final long timeout;
+    private final String publisher;
 
+    public MarketNoticePublisher(JdbcTemplate db,ObjectMapper mapper,KafkaTemplate<String,Object> kafka,
+            String topic,long timeout) {
+        this(db,mapper,kafka,topic,timeout,"MBDC");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public MarketNoticePublisher(JdbcTemplate db,ObjectMapper mapper,
             @Qualifier("durableKafkaTemplate") KafkaTemplate<String,Object> kafka,
             @Value("${marketdata.notice.topic:mbdc.market.notice.v1}") String topic,
-            @Value("${marketdata.notice.timeout-ms:5000}") long timeout) {
+            @Value("${marketdata.notice.timeout-ms:5000}") long timeout,
+            @Value("${marketdata.notice.publisher:MBDC}") String publisher) {
+        if (!publisher.matches("[A-Za-z0-9_.-]{1,96}")) throw new IllegalArgumentException("Invalid notice publisher");
+        this.publisher=publisher;
         if (topic.isBlank() || timeout<1) throw new IllegalArgumentException("Invalid notice configuration");
         this.db=db;
         this.mapper=mapper;
@@ -47,7 +57,11 @@ public class MarketNoticePublisher {
                 """,(rs,i)->new Item(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3)));
         if (head.isEmpty()) return;
         var item=head.getFirst();
-        var meta=kafka.send(topic,item.stream,mapper.readTree(item.body))
+        // Identity is meaningful only on the dedicated publisher-ACL topic. Preserve the v1 body.
+        var record=new org.apache.kafka.clients.producer.ProducerRecord<String,Object>(
+                topic,item.stream,mapper.readTree(item.body));
+        record.headers().add("mbdc.publisher.v1",publisher.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var meta=kafka.send(record)
                 .get(timeout,TimeUnit.MILLISECONDS).getRecordMetadata();
         if (!meta.hasOffset() || db.update("""
                 UPDATE market_notice SET sent_at=clock_timestamp(),kafka_partition=?,kafka_offset=?

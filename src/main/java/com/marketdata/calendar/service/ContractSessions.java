@@ -23,7 +23,14 @@ public final class ContractSessions {
                            String version, TradingSessionWindow hours, Instant open, Instant close,
                            Instant settlementReferenceStart, Instant settlementReferenceEnd,
                            Auction auction, Instant auctionEnd, Instant confirmationEnd,
-                           Instant uncertainFrom, List<Interval> exceptions) {
+                           Instant uncertainFrom, List<Interval> exceptions,
+                           @com.fasterxml.jackson.annotation.JsonIgnore java.math.BigDecimal tickSize) {
+        public boolean validPrice(java.math.BigDecimal price) {
+            return product == InstrumentClass.INDEX ? price != null && price.signum() > 0
+                    : com.marketdata.instrument.canonical.TradedPrice.onGrid(price,tickSize);
+        }
+        public boolean tradeRequired() { return product != InstrumentClass.INDEX; }
+
         public Status status(Instant from, Instant until) {
             if (!hours.isTradingDay() || !from.isBefore(until) || from.isBefore(open) || until.isAfter(close))
                 return Status.CLOSED;
@@ -70,7 +77,13 @@ public final class ContractSessions {
      * availability independent for later contracts and reference products. */
     public LocalDate firstLiveExpiry(LocalDate day, Instant now) {
         if (!day.equals(now.atZone(IST_ZONE_ID).toLocalDate())) return day;
-        var base=calendar.getSessionWindow(day,MarketSegment.NSE_FNO);
+        TradingSessionWindow base;
+        try {
+            base=calendar.getSessionWindow(day,MarketSegment.NSE_FNO);
+        } catch (MissingTerms unavailable) {
+            // Never certify the expiring series while the actual close is unknown.
+            return day.plusDays(1);
+        }
         var rule=NseSchedule.forDay(day);
         var close=rule!=null && repository.findSpecialSession(day)
                 .filter(x->x.segments().contains(MarketSegment.NSE_FNO)).isEmpty()
@@ -78,7 +91,7 @@ public final class ContractSessions {
         return !base.isTradingDay() || !now.isBefore(at(day,close)) ? day.plusDays(1) : day;
     }
 
-    private record Terms(UUID id,long token,InstrumentClass product,String underlying,LocalDate expiry,String exchange) {}
+    private record Terms(UUID id,long token,InstrumentClass product,String underlying,LocalDate expiry,String exchange,java.math.BigDecimal tickSize) {}
 
     public Schedule at(LocalDate date, Long token, UUID id, Instant cutoff) {
         if (id==null && token==null) throw new IllegalArgumentException("Missing instrument");
@@ -92,7 +105,7 @@ public final class ContractSessions {
                    AND valid_from<? AND coalesce(valid_to,'infinity')>?
                 """,(rs,i)->new Terms(rs.getObject(1,UUID.class),rs.getLong(2),
                         InstrumentClass.valueOf(rs.getString(3)),rs.getString(4),rs.getObject(5,LocalDate.class),
-                        rs.getString(6)),token,id,Timestamp.from(cutoff),Timestamp.from(at(date.plusDays(1),LocalTime.MIN)),
+                        rs.getString(6),rs.getBigDecimal("tick_size")),token,id,Timestamp.from(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MICROS)),Timestamp.from(at(date.plusDays(1),LocalTime.MIN)),
                 Timestamp.from(at(date,LocalTime.MIN)));
         if (rows.size()!=1) throw new MissingTerms();
         var k=rows.getFirst();
@@ -100,6 +113,7 @@ public final class ContractSessions {
         if (fo && (!"NFO".equals(k.exchange) || k.expiry==null || date.isAfter(k.expiry)
                 || !indexNames.contains(k.underlying)) || !fo && !"NSE".equals(k.exchange)) throw new MissingTerms();
         var segment=fo ? MarketSegment.NSE_FNO : MarketSegment.NSE_EQUITY;
+        String approval=repository.attestedVersion(date.getYear(),segment,cutoff).orElseThrow(MissingTerms::new);
         var window=calendar.getSessionWindow(date,segment);
         var rule=NseSchedule.forDay(date);
         boolean special=repository.findSpecialSession(date).filter(s->s.segments().contains(segment)).isPresent();
@@ -114,7 +128,7 @@ public final class ContractSessions {
                 ORDER BY known_at DESC LIMIT 1
                 """,(rs,i)->new Revision(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,LocalTime.class),
                 rs.getObject(4,LocalTime.class),rs.getObject(5,LocalTime.class),
-                rs.getObject(6,LocalTime.class)),date,k.id,Timestamp.from(cutoff)).stream().findFirst();
+                rs.getObject(6,LocalTime.class)),date,k.id,Timestamp.from(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MICROS))).stream().findFirst();
         // The cash CAS identifier is independent of FO series, benchmark and index membership.
         boolean cash=k.product==InstrumentClass.EQUITY;
         var auction=normal && cash ? Auction.UNCONFIRMED : Auction.NOT_APPLICABLE;
@@ -148,16 +162,30 @@ public final class ContractSessions {
                  WHERE starts_at<? AND (ends_at IS NULL OR ends_at>?) ORDER BY event_id
                 """,(rs,i)->new Interval(rs.getObject(1,UUID.class),rs.getString(2),rs.getTimestamp(3).toInstant(),
                 rs.getTimestamp(4)==null ? null : rs.getTimestamp(4).toInstant(),rs.getTimestamp(5).toInstant()),
-                segment.name(),k.id,Timestamp.from(cutoff),Timestamp.from(close),Timestamp.from(open));
-        String version=revision.map(x->x.id().toString()).orElse(rule==null ? "BASE" : rule.version())+"/"+date+"/"+open+"/"+close;
+                segment.name(),k.id,Timestamp.from(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MICROS)),Timestamp.from(close),Timestamp.from(open));
+        String version=approval+"/"+revision.map(x->x.id().toString()).orElse(rule==null ? "BASE" : rule.version())+"/"+date+"/"+open+"/"+close;
         return new Schedule(k.id,k.token,k.expiry,k.product,version,window,open,close,
                 expiring ? at(date,rule.settlementStart()) : null,expiring ? at(date,rule.cashEnd()) : null,
                 auction,auctionEnd,confirmation,uncertain,
-                List.copyOf(exceptions));
+                List.copyOf(exceptions),k.tickSize);
+    }
+
+    /** A session start requires an independently attested counter. No seed carries
+     * across source generations, master versions, halts or calendar revisions. */
+    public Long openingCounter(Schedule plan, String provider, UUID generation, UUID master, Instant cutoff) {
+        if (generation==null || master==null || !plan.tradeRequired()) return null;
+        return db.query("""
+                SELECT c.counter FROM market_open_counter c
+                JOIN market_reviewer r ON r.actor=c.actor AND r.source=c.provider AND r.purpose='HISTORY'
+                WHERE c.canonical=? AND c.token=? AND c.session_open=? AND c.provider=?
+                  AND c.generation=? AND c.master=? AND c.known_at<=least(?,statement_timestamp())
+                """, (rs,i)->rs.getLong(1),plan.canonical(),plan.token(),Timestamp.from(plan.open()),
+                provider,generation,master,Timestamp.from(cutoff.truncatedTo(java.time.temporal.ChronoUnit.MICROS)))
+                .stream().findFirst().orElse(null);
     }
 
     public static final class MissingTerms extends IllegalStateException {
-        public MissingTerms() { super("Missing or ambiguous applicable NSE contract"); }
+        public MissingTerms() { super("Missing or ambiguous applicable NSE contract or calendar evidence"); }
     }
     private static Instant at(LocalDate date, LocalTime time) {
         return date.atTime(time).atZone(IST_ZONE_ID).toInstant();

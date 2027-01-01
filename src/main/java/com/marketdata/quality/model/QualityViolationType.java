@@ -3,6 +3,7 @@ package com.marketdata.quality.model;
 public enum QualityViolationType {
     ZERO_OR_NEGATIVE_PRICE,
     PRICE_OUT_OF_CIRCUIT_BOUNDS,
+    PRICE_OFF_TICK_GRID,
     ABNORMAL_PRICE_SPIKE,
     CROSSED_MARKET_DEPTH,
     NEGATIVE_VOLUME_DELTA,

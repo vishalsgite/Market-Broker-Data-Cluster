@@ -83,14 +83,7 @@ public class GzipJsonlLocalArchiver implements ColdStorageArchiver {
                  DigestOutputStream dos = new DigestOutputStream(fos, sha256);
                  GZIPOutputStream gzos = new GZIPOutputStream(new BufferedOutputStream(dos, 65536))) {
 
-                recordCount = tickRepository.streamTicksByTimeRange(dayStart, dayEnd, tick -> {
-                    try {
-                        byte[] line = (objectMapper.writeValueAsString(tick) + "\n").getBytes(StandardCharsets.UTF_8);
-                        gzos.write(line);
-                    } catch (Exception e) {
-                        throw new RuntimeException("Failed writing tick record to local archive stream", e);
-                    }
-                });
+                recordCount = writeTicks(dayStart, dayEnd, gzos);
                 gzos.finish();
                 gzos.flush();
                 fos.getFD().sync();
@@ -139,6 +132,37 @@ public class GzipJsonlLocalArchiver implements ColdStorageArchiver {
             );
             manifestRepository.save(failedManifest);
             throw new RuntimeException("Cold storage local staging failed: " + e.getMessage(), e);
+        }
+    }
+
+    private long writeTicks(Instant dayStart, Instant dayEnd, GZIPOutputStream output) {
+        return tickRepository.streamTicksByTimeRange(dayStart, dayEnd, tick -> {
+            try {
+                output.write((objectMapper.writeValueAsString(tick) + "\n").getBytes(StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException("Cannot serialize tick for archive", e);
+            }
+        });
+    }
+
+    @Override
+    public boolean matchesVerifiedTicks(ArchiveManifestEntity manifest) {
+        LocalDate day = manifest.tradingDate();
+        Instant start = day.atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
+        Instant end = day.plusDays(1).atStartOfDay(MarketTimeConstants.IST_ZONE_ID).toInstant();
+        // Stream the exact same ordered bytes without staging another file or changing the manifest.
+        // A late arrival, an equal-count replacement or an unrepeatable encoding must stop retirement.
+        try {
+            var checksum = MessageDigest.getInstance("SHA-256");
+            long count;
+            try (var digest = new DigestOutputStream(java.io.OutputStream.nullOutputStream(), checksum);
+                 var gzip = new GZIPOutputStream(digest)) {
+                count = writeTicks(start, end, gzip);
+            }
+            return count == manifest.recordCount()
+                    && HexFormat.of().formatHex(checksum.digest()).equalsIgnoreCase(manifest.checksumSha256());
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("Cannot verify archive for " + day, failure);
         }
     }
 }

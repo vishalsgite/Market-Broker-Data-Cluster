@@ -1,6 +1,7 @@
 package com.marketdata.historical.dataset;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -12,4 +13,7 @@ public interface ResearchDatasetConstituentRepository {
     void insertAll(UUID researchDatasetRevisionId, List<ConstituentDeduplicator.Winner> dedupedWinners);
 
     List<ResearchDatasetConstituent> findByRevision(UUID researchDatasetRevisionId);
+
+    /** Carried-forward immutable contributions retain their first publisher in this dataset schema. */
+    Map<Long, UUID> findEarlierPublishers(UUID researchDatasetRevisionId);
 }

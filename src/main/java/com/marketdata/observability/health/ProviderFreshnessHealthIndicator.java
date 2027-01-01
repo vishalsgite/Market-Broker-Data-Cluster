@@ -74,6 +74,7 @@ public class ProviderFreshnessHealthIndicator implements HealthIndicator, Subsys
         boolean liveFeedExpected = sessionState.isLiveFeedAllowed();
 
         boolean anyUnhealthy = false;
+        boolean anyUnverified = false;
         Map<String, Object> perProvider = new LinkedHashMap<>();
 
         for (LiveMarketDataProvider provider : providerRegistry.all()) {
@@ -92,6 +93,14 @@ public class ProviderFreshnessHealthIndicator implements HealthIndicator, Subsys
             detail.put("authenticated", authenticated);
             detail.put("millisSinceLastFrame", silenceMs);
             detail.put("marketSessionState", sessionState.name());
+
+            if (sessionState == MarketSessionState.UNVERIFIED) {
+                // Neither connectivity nor silence establishes a market closure.
+                anyUnverified = true;
+                detail.put("state", "CALENDAR_UNVERIFIED");
+                perProvider.put(provider.providerId(), detail);
+                continue;
+            }
 
             if (!liveFeedExpected) {
                 // No ticks are expected outside the trading session: never fail on
@@ -119,10 +128,9 @@ public class ProviderFreshnessHealthIndicator implements HealthIndicator, Subsys
             perProvider.put(provider.providerId(), detail);
         }
 
-        Health.Builder builder = anyUnhealthy ? Health.down() : Health.up();
-        builder.withDetail("marketSessionState", sessionState.name())
-                .withDetail("liveFeedExpected", liveFeedExpected)
-                .withDetail("providers", perProvider);
+        Health.Builder builder = anyUnhealthy ? Health.down() : anyUnverified ? Health.unknown() : Health.up();
+        if (sessionState != MarketSessionState.UNVERIFIED) builder.withDetail("liveFeedExpected", liveFeedExpected);
+        builder.withDetail("marketSessionState", sessionState.name()).withDetail("providers", perProvider);
         return builder.build();
     }
 }

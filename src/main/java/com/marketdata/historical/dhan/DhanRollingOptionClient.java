@@ -180,6 +180,7 @@ public class DhanRollingOptionClient {
             try {
                 return session.post(transport, ROLLING_OPTION_ENDPOINT, body);
             } catch (DhanHttpException failure) {
+                requestLimiter.defer(failure.retryAfter());
                 if (failure.retryable() && attempt < MAX_RETRIES) {
                     meters.counter("historical.provider.requests", "provider", "dhan-rolling-option", "outcome", "retry")
                             .increment();

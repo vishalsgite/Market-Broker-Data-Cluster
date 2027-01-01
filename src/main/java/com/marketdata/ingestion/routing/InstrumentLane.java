@@ -10,6 +10,9 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.ArrayDeque;
+import java.util.List;
 
 /**
  * A single-consumer, bounded, strictly-FIFO processing lane for one shard of the
@@ -27,7 +30,18 @@ public final class InstrumentLane implements Runnable {
     private static final Logger log = LoggerFactory.getLogger(InstrumentLane.class);
 
     private final int laneIndex;
-    private final BlockingQueue<RawQuotePacket> queue;
+    private record Waiting(RawQuotePacket packet, long offeredAt) {}
+    public record Refusal(String delivery, long token, String reason, long waitNanos) {}
+    public record State(int lane, long offered, long admitted, long routed, long rejected, long exceptions,
+                        int waiting, int highWater, long oldestNanos, long maxWaitNanos, List<Refusal> recent) {}
+    private final BlockingQueue<Waiting> queue;
+    private final ArrayDeque<Refusal> refusals = new ArrayDeque<>();
+    private final int capacity;
+    private final AtomicLong admitted = new AtomicLong(), rejected = new AtomicLong();
+    private final AtomicLong routed = new AtomicLong(), exceptions = new AtomicLong();
+    private volatile int highWater;
+    private volatile long maxWait;
+    private volatile Waiting active;
     private final MarketDataAdapter adapter;
     private final IngestionMetricsRecorder metrics;
     private final long submitTimeoutMillis;
@@ -41,6 +55,7 @@ public final class InstrumentLane implements Runnable {
             IngestionMetricsRecorder metrics
     ) {
         this.laneIndex = laneIndex;
+        this.capacity = queueCapacity;
         this.queue = new LinkedBlockingQueue<>(queueCapacity);
         this.submitTimeoutMillis = submitTimeoutMillis;
         this.adapter = adapter;
@@ -55,12 +70,43 @@ public final class InstrumentLane implements Runnable {
      *         after waiting the submit timeout (caller must treat this as an explicit,
      *         observable overload - never a silent drop).
      */
-    public boolean submit(RawQuotePacket packet) {
+    public synchronized boolean submit(RawQuotePacket packet) {
+        long start = System.nanoTime();
         try {
-            return queue.offer(packet, submitTimeoutMillis, TimeUnit.MILLISECONDS);
+            if (running.get() && queue.offer(new Waiting(packet,start), submitTimeoutMillis, TimeUnit.MILLISECONDS)) {
+                admitted.incrementAndGet();
+                highWater = Math.max(highWater, Math.max(1, queue.size()));
+                return true;
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
+        }
+        rejected.incrementAndGet();
+        record(packet, !running.get() ? "STOPPED" : Thread.currentThread().isInterrupted()
+                ? "INTERRUPTED" : "SATURATED", System.nanoTime() - start);
+        return false;
+    }
+
+    static String identity(RawQuotePacket packet) {
+        var origin = packet.origin();
+        return origin == null || origin.delivery() == null ? "UNAVAILABLE" : origin.delivery().key();
+    }
+
+    private void record(RawQuotePacket packet, String reason, long elapsed) {
+        synchronized (refusals) {
+            if (refusals.size() == capacity) refusals.removeFirst();
+            refusals.addLast(new Refusal(identity(packet),packet.instrumentToken(),reason,elapsed));
+        }
+    }
+
+    State snapshot() {
+        var head = active;
+        if (head == null) head = queue.peek();
+        long age = head == null ? 0 : System.nanoTime() - head.offeredAt();
+        long count = admitted.get(), refused = rejected.get();
+        synchronized (refusals) {
+            return new State(laneIndex,count+refused,count,routed.get(),refused,exceptions.get(),queue.size(),
+                    highWater,age,maxWait,List.copyOf(refusals));
         }
     }
 
@@ -77,18 +123,26 @@ public final class InstrumentLane implements Runnable {
         log.info("Instrument lane {} started on thread {}", laneIndex, Thread.currentThread().getName());
         while (running.get() || !queue.isEmpty()) {
             try {
-                RawQuotePacket packet = queue.poll(200, TimeUnit.MILLISECONDS);
-                if (packet == null) {
-                    continue;
-                }
+                var job = queue.poll(200, TimeUnit.MILLISECONDS);
+                if (job == null) continue;
+                active = job;
+                long wait = System.nanoTime() - job.offeredAt();
+                maxWait = Math.max(maxWait,wait);
+                var packet = job.packet();
                 try {
                     metrics.recordPacketIngested(packet.tickType());
                     adapter.routeRawPacket(packet);
+                    routed.incrementAndGet();
                 } catch (Exception e) {
                     // One bad packet in a lane must not stop the lane from processing
                     // the remaining, independent packets behind it.
-                    log.error("Lane {} failed to route packet for instrument {}", laneIndex, packet.instrumentToken(), e);
+                    exceptions.incrementAndGet();
+                    record(packet,e.getClass().getSimpleName(),wait);
+                    log.error("Lane {} routing exception token={} delivery={} type={}",
+                            laneIndex,packet.instrumentToken(),identity(packet),e.getClass().getSimpleName());
                     metrics.recordEnvelopeProcessingFailure("lane_route_failure");
+                } finally {
+                    active = null;
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -100,7 +154,7 @@ public final class InstrumentLane implements Runnable {
     }
 
     /** Signals the lane to stop accepting new work once drained; does not discard pending packets. */
-    public void stop() {
+    public synchronized void stop() {
         running.set(false);
     }
 }

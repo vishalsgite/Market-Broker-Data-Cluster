@@ -44,7 +44,7 @@ class DhanRetirementTest {
     enum Traffic {
         DIRECT(), BINARY(0x82), PING(0x89), PONG(0x8a), TEXT(0x81),
         FRAGMENTS(1,0x89,0x80,2,0x8a,0x80), MIXED(0x82,0x81,0x89,0x8a,0x82),
-        DELAYED(0x89), HANDSHAKE(0x81), HANDSHAKE_DIRECT(), DISCONNECT(0x89,0x8a,0x81);
+        DELAYED(0x89), HANDSHAKE(0x81), HANDSHAKE_DIRECT(), LOST_AUTHORITY(0x82), DISCONNECT(0x89,0x8a,0x81);
         final int[] frames;
         Traffic(int... frames) { this.frames=frames; }
     }
@@ -89,12 +89,15 @@ class DhanRetirementTest {
                 peer.setSoTimeout(5000);
                 String key=readUpgrade(peer);
                 java.net.http.WebSocket original=null;
-                if (traffic==Traffic.HANDSHAKE || traffic==Traffic.HANDSHAKE_DIRECT) {
+                if (traffic==Traffic.HANDSHAKE || traffic==Traffic.HANDSHAKE_DIRECT || traffic==Traffic.LOST_AUTHORITY) {
                     when(bss.current()).thenReturn(grant(2));
-                    wire.disconnect(connection,1000,"replaced").get(2,TimeUnit.SECONDS);
+                    if (traffic!=Traffic.LOST_AUTHORITY)
+                        wire.disconnect(connection,1000,"replaced").get(2,TimeUnit.SECONDS);
                     upgrade(peer,key);
                     assertThrows(ExecutionException.class,()->opening.get(5,TimeUnit.SECONDS));
                     assertNull(connection.getSocket());
+                    assertEquals(com.marketdata.connectivity.model.ConnectionState.DISCONNECTED,connection.getState());
+                    assertTrue(wire.peerClosurePending(connection));
                 } else {
                     upgrade(peer,key);
                     opening.get(5,TimeUnit.SECONDS);

@@ -69,9 +69,20 @@ class ReviewDeliveryTest {
         return buf.array();
     }
 
+    @Test
+    void offGridPremiumCannotEnterTheDeliveryWindow() {
+        var quality = validator();
+        var invalid = event(full(12000,12001,10),10).tick();
+        assertEquals(new BigDecimal("120.01"), invalid.lastPrice());
+        assertFalse(quality.validate(invalid,"fixture",INSTRUMENT).isValid());
+        var valid = event(full(12000,12005,10),10).tick();
+        assertTrue(quality.validate(valid,"fixture",INSTRUMENT).isValid());
+    }
+
+    // Vary the book independently of the on-grid trade price.
     static List<RawQuotePacket> pair(){
         var b=ByteBuffer.allocate(374).putShort((short)2);
-        for(int i=0;i<2;i++) b.put(full(12000+i,12001,10),2,186);
+        for(int i=0;i<2;i++) b.put(full(12000+i,12005,10),2,186);
         return new KiteBinaryPacketDecoder().decode(new RawPacketEnvelope(b.array(),0,b.capacity(),0,BASE.plusSeconds(10),"one"));
     }
 
@@ -119,7 +130,7 @@ class ReviewDeliveryTest {
         var packets=pair();
         var a=mapped(packets.getFirst()).tick();
         var b=mapped(packets.getLast()).tick();
-        var c=event(full(12002,12001,10),10).tick();
+        var c=event(full(12002,12005,10),10).tick();
         for(var tick:List.of(a,b,c))assertTrue(v.validate(tick,"fixture",INSTRUMENT).isValid());
         assertFalse(v.validate(a,"fixture",INSTRUMENT).isValid());
         var altered=new NormalizedTick(a.instrumentToken(),a.systemIngressTimestamp(),a.lastPrice(),

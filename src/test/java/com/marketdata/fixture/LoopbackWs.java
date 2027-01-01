@@ -16,7 +16,9 @@ public final class LoopbackWs implements AutoCloseable {
     private volatile boolean closed;
     private final CompletableFuture<Void> finished = new CompletableFuture<>();
 
-    public LoopbackWs() throws IOException {
+    public LoopbackWs() throws IOException { this(CompletableFuture.completedFuture(null)); }
+
+    public LoopbackWs(CompletableFuture<Void> allowCloseReply) throws IOException {
         Thread.ofVirtual().start(() -> {
             try (var client=server.accept()) {
                 client.setTcpNoDelay(true);
@@ -49,6 +51,7 @@ public final class LoopbackWs implements AutoCloseable {
                     if (code==0x81) messages.add(new String(data,StandardCharsets.UTF_8));
                     if (code==0x89) send(0x8a,data);
                     if (code==0x88) {
+                        allowCloseReply.get(30,TimeUnit.SECONDS);
                         send(0x88,data);
                         break;
                     }
